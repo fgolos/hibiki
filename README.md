@@ -16,7 +16,7 @@ Hibiki is a private, cloud-first audio lesson library. ChatGPT authors the lesso
 ## MVP: one complete vertical slice
 
 - One owner, private access to application, MCP, database and audio. Separate production/dev resources; no unauthenticated read/write/audio endpoints. Never put credentials in code or logs.
-- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private object storage for audio (evaluate Vercel Blob with authenticated byte-range playback on iPhone). Azure Speech TTS is the initial candidate, subject to live verification. No LLM API.
+- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private Neon Object Storage for audio, with expiring signed URLs and byte-range playback; no Vercel Blob or Supabase. Azure Speech TTS is the initial candidate, subject to live verification. No LLM API.
 - One concise validated scenario format; ordered utterances with stable IDs, locale, display text, optional translation and confirmed pronunciation override, voice, pace and pause after. Explicit repetitions via the ordered script, not a pedagogical algorithm.
 - Minimal catalog: episode stable ID, title, description, timestamps, multiple categories, script, current playable revision and render job state. No raw conversation or textbook uploads.
 - MCP: create from script, get including script and status, list/search, update metadata/script, retry rendering, manage categories, delete with owner intent. Use stable IDs, bounded inputs, idempotent create and retry. Tool availability and OAuth acceptance must be proven in actual ChatGPT.
@@ -35,4 +35,4 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Project inception. Architecture and MVP boundaries agreed in principle; no working cloud resources or audio generation verified yet. See Issues for the first vertical slice.
+Development infrastructure provisioned. Neon database and private audio storage connected from the application code in a local smoke test (upload, exact download, anonymous denial and byte-range response). Vercel Preview credentials configured; first deployment was incorrectly classified as Production by Vercel and canceled. No active deployment or real TTS yet. See Issues for the first vertical slice.
