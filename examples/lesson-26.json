@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "title": "～んです — объясняем причины",
+  "description": "Мини-фрагмент для первого технического теста, не полноценный урок.",
+  "categories": ["Minna II", "Урок 26", "Грамматика"],
+  "utterances": [
+    {"id":"intro","locale":"ru-RU","text":"Послушайте, как собеседник спрашивает о причине.","pauseAfterMs":700},
+    {"id":"q","locale":"ja-JP","text":"どうして今日は早く帰るんですか。","reading":"どうして きょうは はやく かえるんですか。","translation":"Почему сегодня уходишь рано?","voice":"speaker-a","rate":0.9,"pauseAfterMs":900},
+    {"id":"prompt","locale":"ru-RU","text":"Ответьте: завтра я еду в Японию.","pauseAfterMs":6000},
+    {"id":"answer","locale":"ja-JP","text":"明日、日本へ行くんです。","reading":"あした、にほんへ いくんです。","translation":"Дело в том, что завтра я еду в Японию.","voice":"speaker-b","rate":0.9,"pauseAfterMs":1500}
+  ]
+}
