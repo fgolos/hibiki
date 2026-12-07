@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { catalog } from '../src/catalog.mjs';
+const script = JSON.parse(await readFile(new URL('../examples/lesson-26.json', import.meta.url)));
+const result = { id: 'b6b9eee4-1746-4e73-a0f6-e92cf08bb41d', revision: 1, status: 'queued' };
+test('valid create passes bound values and returns stable id', async () => {
+  const calls = [];
+  const c = catalog(async (strings, ...values) => {
+    calls.push(values);
+    return [result];
+  });
+  assert.deepEqual(await c.create(script, 'fixture-key'), result);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes('fixture-key'));
+  assert.ok(calls[0].includes(JSON.stringify(script)));
+});
+test('identical retry returns original episode; different script conflicts', async () => {
+  let calls = 0;
+  const c = catalog(async () => ++calls === 1 ? [] : [{ ...result, same: true }]);
+  assert.deepEqual(await c.create(script, 'fixture-key'), result);
+  const conflict = catalog(async () => []);
+  await assert.rejects(conflict.create(script, 'fixture-key'), /conflict/);
+});
+test('validation rejects malformed inputs before doing SQL', async () => {
+  const c = catalog(() => { throw new Error('Unexpected SQL call'); });
+  await assert.rejects(c.create({}, 'fixture-key'));
+  await assert.rejects(c.create(script, 'bad key'), /idempotency/);
+  await assert.rejects(c.get('bad id'), /episode ID/);
+  await assert.rejects(c.list({ limit: 1000 }), /Invalid search/);
+});
