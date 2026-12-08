@@ -1,4 +1,26 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Hibiki · 響き</title>
-<style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:5rem auto;padding:0 1.5rem;color:#27252a;background:#faf9f6}h1{font-size:3rem;letter-spacing:-.06em;margin-bottom:.25rem}p{line-height:1.6;color:#555}small{letter-spacing:.12em;text-transform:uppercase;color:#777}a{color:inherit} @media(prefers-color-scheme:dark){body{background:#1c1b20;color:#f5f2ed}p,small{color:#bdb9b6}}</style>
-<small>Development preview</small><h1>Hibiki · 響き</h1><p>Your personal Japanese audio classroom.</p><p>The private library is under construction. This preview checks the infrastructure, not lesson quality.</p><p><a href="/api/preview-check">Run infrastructure check</a></p></html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Hibiki · 響き</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f4ef;--panel:#fffefa;--ink:#25272a;--sub:#686963;--line:#dfdfd6;--accent:#9f3b2c}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:32px 20px 64px}.eyebrow{font-size:11px;letter-spacing:.17em;text-transform:uppercase;color:var(--sub)}h1{font-size:48px;letter-spacing:-.065em;margin:0;line-height:1.2}h2{line-height:1.3;font-size:22px;margin:0 0 8px}p{margin:8px 0 18px;color:var(--sub)}.tag{font-size:12px;border:1px solid var(--line);border-radius:30px;padding:3px 9px;color:var(--sub);display:inline-block;margin:0 5px 6px 0}.card{background:var(--panel);border:1px solid var(--line);padding:20px;border-radius:18px;margin:12px 0}button{font:inherit;color:var(--ink);padding:10px 15px;border:1px solid var(--line);background:var(--panel);border-radius:12px;cursor:pointer}button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}button.episode{display:block;text-align:left;width:100%;padding:20px;border-radius:18px;margin:12px 0}button.episode strong{display:block;font-size:18px}.status{color:var(--sub);font-size:14px}audio{width:100%;margin:12px 0 8px}details{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}summary{cursor:pointer}.utterance{margin:12px 0;border-bottom:1px solid var(--line);padding-bottom:12px}.ja{font-size:21px}a{color:var(--accent)}@media(prefers-color-scheme:dark){:root{--bg:#1e2022;--panel:#292b2d;--ink:#f8f6ef;--sub:#b9b9b0;--line:#454642;--accent:#eeb8a8}}
+</style></head>
+<body><main><header><span class="eyebrow">Личная аудиоклассная · Preview</span><h1>Hibiki · 響き</h1><p>Японский, который остаётся с тобой.</p></header><section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
+<script>
+const host=document.querySelector('#library');
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+async function read(id){const r=await fetch('/api/library'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});if(!r.ok)throw Error('Не удалось загрузить библиотеку');return r.json()}
+function status(e){return ({ready:'Готов к прослушиванию',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания'})[e.status]||'Ожидает'}
+function tags(e,p){const n=el('div');for(const c of e.categories||[])n.append(el('span',c,'tag'));p.append(n)}
+function err(){host.replaceChildren(el('p','Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить');b.onclick=refresh;host.append(b)}
+async function refresh(){host.replaceChildren(el('p','Загрузка…'));try {
+const id=location.hash.substring(1);const data=await read(id);
+if(!id){host.replaceChildren(el('h2','Моя библиотека'));if(!data.episodes.length)host.append(el('p','Первый подкаст пока готовится.'));
+for(const e of data.episodes){const b=el('button',undefined,'episode');b.append(el('strong',e.title),el('span',status(e),'status'));tags(e,b);b.onclick=()=>{location.hash=e.id};host.append(b)}return}
+const back=el('button','← Библиотека');back.onclick=()=>{location.hash=''};const card=el('article',undefined,'card');card.append(el('h2',data.title),el('p',data.description),el('p',status(data),'status'));tags(data,card);
+if(data.audioUrl){const a=el('audio');a.controls=true;a.preload='metadata';a.src=data.audioUrl;card.append(a);if(data.duration_ms)card.append(el('p',Math.floor(Number(data.duration_ms)/60000)+':'+String(Math.floor(Number(data.duration_ms)/1000)%60).padStart(2,'0'),'status'))}
+else{const b=el('button','Обновить статус');b.onclick=refresh;card.append(b)}
+const details=el('details');details.append(el('summary','Текст урока'));for(const u of data.script.utterances){const row=el('div',undefined,'utterance');row.append(el('div',u.text,u.locale==='ja-JP'?'ja':''));if(u.translation)row.append(el('p',u.translation));details.append(row)}card.append(details);host.replaceChildren(back,card)
+}catch{err()}}
+window.addEventListener('hashchange',refresh);refresh();
+</script>
+</body></html>
