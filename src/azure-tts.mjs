@@ -1,13 +1,13 @@
 import { combineWav, readWav } from './wav.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export const SPEECH_PROFILE = 'azure-masha-mai-encouraging';
+export const SPEECH_PROFILE = 'azure-svetlana-standard-v2';
 export const LIMITS = Object.freeze({maxUtterances:65,maxCharacters:3000,maxFragments:45,maxDurationMs:900000});
 const MAX_FRAGMENT_CHARACTERS=600;
 const MAX_CLIP_MS=120000;
 const REQUEST_INTERVAL_MS=3500; // <=18 starts in any rolling 60s for this one render.
 const DEADLINE_MS=225000;
-const RUSSIAN='ru-RU-Masha:MAI-Voice-2.1';
+const RUSSIAN='ru-RU-SvetlanaNeural';
 const JAPANESE={default:'ja-JP-NanamiNeural','speaker-b':'ja-JP-KeitaNeural'};
 const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const fail=(code,message)=>Object.assign(Error(message),{statusCode:code});
@@ -19,7 +19,7 @@ function speechUtterance(u){
   if(!Number.isFinite(rate)||rate<0.5||rate>1.5)throw Error('Invalid speech rate');
   if(!Number.isInteger(u.pauseAfterMs??0)||(u.pauseAfterMs??0)<0||(u.pauseAfterMs??0)>30000)throw Error('Invalid pause');
   if(u.locale==='ru-RU'){
-    if(u.reading!==undefined||u.voice!==undefined||rate!==1)throw Error('Masha uses default pace and no reading or speaker override');
+    if(u.reading!==undefined||u.voice!==undefined||rate!==1)throw Error('Russian narrator uses default pace and no reading or speaker override');
     if(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))throw Error('Russian speech must not contain Japanese text');
   }else{
     if(u.voice!==undefined&&u.voice!=='speaker-b')throw Error('Unsupported Japanese speaker');
@@ -50,7 +50,7 @@ export function fragmentSSML(f){
   const content=escapeXml(f.text);
   const head='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"';
   if(f.locale==='ru-RU'){
-    return head+' xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="ru-RU"><voice name="'+RUSSIAN+'"><mstts:express-as style="encouraging">'+content+'</mstts:express-as></voice></speak>';
+    return head+' xml:lang="ru-RU"><voice name="'+RUSSIAN+'">'+content+'</voice></speak>';
   }
   const rate=Math.round((f.rate-1)*100);
   return head+' xml:lang="ja-JP"><voice name="'+f.voice+'"><prosody rate="'+(rate>=0?'+':'')+rate+'%">'+content+'</prosody></voice></speak>';

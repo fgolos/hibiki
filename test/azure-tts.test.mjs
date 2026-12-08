@@ -22,10 +22,10 @@ const ja=(id,text,extra)=>u(id,'ja-JP',text,extra);
 const clock=()=>{let t=0;return {now:()=>t,wait:async ms=>{t+=ms;},advance:ms=>{t+=ms;}};};
 const success=bytes=>({ok:true,arrayBuffer:async()=>bytes});
 
-test('three fixed voices, natural Masha encouraging, Japanese reading/rate and escaped XML',()=>{
+test('three fixed voices, standard Svetlana, Japanese reading/rate and escaped XML',()=>{
  const m=utteranceSSML(ru('a','Еду & <'));
- assert.match(m,/ru-RU-Masha:MAI-Voice-2\.1/);
- assert.match(m,/style="encouraging"/);assert.match(m,/Еду &amp; &lt;/);assert.doesNotMatch(m,/prosody/);
+ assert.match(m,/ru-RU-SvetlanaNeural/);
+ assert.doesNotMatch(m,/express-as|MAI-Voice/);assert.match(m,/Еду &amp; &lt;/);assert.doesNotMatch(m,/prosody/);
  const n=utteranceSSML(ja('b','明日',{reading:'あした',rate:0.88}));
  assert.match(n,/ja-JP-NanamiNeural/);assert.match(n,/rate="-12%"/);assert.match(n,/あした/);assert.doesNotMatch(n,/明日|express-as/);
  assert.match(utteranceSSML(ja('c','質問',{voice:'speaker-b'})),/ja-JP-KeitaNeural/);

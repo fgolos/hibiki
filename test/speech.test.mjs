@@ -7,7 +7,7 @@ const id='test-episode',revision=2;
 const approved={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:String(revision),HIBIKI_RENDER_PROFILE:SPEECH_PROFILE};
 test('new profile requires freshly authorized exact episode/revision on Preview only',()=>{
  assert.deepEqual(renderGrant(approved,id,revision),{...LIMITS,profile:SPEECH_PROFILE});
- for(const env of [{...approved,VERCEL_ENV:'production'},{...approved,HIBIKI_RENDER_PROFILE:undefined},{...approved,HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'},{...approved,HIBIKI_RENDER_PROFILE:'azure-svetlana'}])assert.equal(renderGrant(env,id,revision),null);
+ for(const env of [{...approved,VERCEL_ENV:'production'},{...approved,HIBIKI_RENDER_PROFILE:undefined},{...approved,HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'},{...approved,HIBIKI_RENDER_PROFILE:'azure-svetlana'},{...approved,HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging'}])assert.equal(renderGrant(env,id,revision),null);
  assert.equal(renderGrant(approved,'other',revision),null);
  assert.equal(renderGrant(approved,id,1),null);
  assert.equal(renderGrant({VERCEL_ENV:'preview',HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision,profile:'azure-masha-mai-encouraging'}])},id,revision),null);
