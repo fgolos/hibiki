@@ -29,3 +29,15 @@ test('validation rejects malformed inputs before doing SQL', async () => {
   await assert.rejects(c.get('bad id'), /episode ID/);
   await assert.rejects(c.list({ limit: 1000 }), /Invalid search/);
 });
+
+test('list and detail return metadata of the playable revision, never draft duration',async()=>{
+  const calls=[];
+  const c=catalog(async (parts)=>{calls.push(parts.join(' '));return [];});
+  await c.list();await c.get(result.id);
+  for(const query of calls){
+    assert.match(query,/active\.duration_ms/);
+    assert.match(query,/active\.updated_at AS generated_at/);
+    assert.match(query,/active\.revision = e\.active_revision AND active\.status = 'ready'/);
+  }
+  assert.match(calls[1],/CASE WHEN active\.revision <> latest\.revision THEN active\.script END AS active_script/);
+});
