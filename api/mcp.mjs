@@ -17,7 +17,7 @@ const tools=[
   ['create_episode','Save an original complete learning script. No TTS call. Use a stable unique idempotency key for retries. Spoken translations must be separate Russian utterances; translation is display-only.',{script,idempotency_key:z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)},true,false,true],
   ['update_metadata','Rename, describe or recategorize an episode without changing its audio; unspecified fields are preserved.',{id,title:title.optional(),description:description.optional(),categories:categories.optional()},true,false,true],
   ['revise_episode','Save a new immutable script revision; use latest revision from get_episode. Existing playable audio is preserved. Does not render or change catalog metadata.',{id,expected_revision:revision,script},true,false,true],
-  ['render_episode','Render an explicitly authorized queued revision using Azure Speech. One paid attempt; no automatic retry. Never replace working audio on failure.',{id,revision},true,false,false],
+  ['render_episode','Render an explicitly authorized queued revision using the approved voice profile. One paid attempt; no automatic retry. Never replace working audio on failure.',{id,revision},true,false,false],
   ['delete_episode','Soft-delete an episode from the library ONLY after the owner explicitly confirms its exact title. Audio is retained.',{id,confirm_title:title},true,true,true]
 ];
 const safeError=e=>/^(Episode not found|Revision conflict|Invalid script:|Invalid idempotency key|Idempotency key conflict|Provide metadata|Rendering disabled|Render exceeds)/.test(e?.message??'')?e.message:'Operation failed. Read the episode before retrying.';

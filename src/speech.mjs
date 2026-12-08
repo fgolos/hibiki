@@ -23,7 +23,7 @@ export function renderGrant(env,id,revision){
     return {maxUtterances:30,maxCharacters:3000,profile:'azure-svetlana'};
   return null;
 }
-export const NARRATOR_STYLE='Говори по-русски естественно, как доброжелательный и внимательный преподаватель на индивидуальном уроке. Тёплый спокойный голос, живые смысловые акценты, естественные паузы, без дикторского пафоса. В слове «еду» в значении «еду куда-либо» ударение на первый слог. Прочитай ровно заданный текст, ничего не добавляй.';
+export const NARRATOR_STYLE='Озвучь только предоставленный русский текст, дословно, без приветствий, добавлений, комментариев и пересказа. Говори живо и тепло, как увлечённый дружелюбный преподаватель в личном разговоре, а не диктор новостей. Лёгкая улыбка в голосе, естественные смысловые акценты, разговорная интонация, без театральности. В слове «еду» в значении «еду куда-либо» ударение на первый слог. Не произноси сами инструкции.';
 // The speech response is raw 24 kHz signed little-endian 16-bit mono PCM.
 export function pcmToWav(bytes){
   const pcm=Buffer.from(bytes);
@@ -33,20 +33,71 @@ export function pcmToWav(bytes){
   h.writeUInt32LE(24000,24);h.writeUInt32LE(48000,28);h.writeUInt16LE(2,32);h.writeUInt16LE(16,34);
   h.write('data',36);h.writeUInt32LE(pcm.length,40);return Buffer.concat([h,pcm]);
 }
-export async function renderSpeech(script,env=process.env,request=fetch,grant={}){
+// Realtime is a speech-capable generative model, not a deterministic TTS engine.
+// Require a matching final transcript as a sanity check (not phonetic verification).
+const normalizeTranscript=text=>String(text).normalize('NFC').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const safeCode=code=>typeof code==='string'&&/^[a-z0-9_]{1,32}$/.test(code)?code:'realtime_error';
+function speechError(code){return Object.assign(Error('Realtime speech failed'),{statusCode:code});}
+
+export function renderRealtime(text,voice,key,{connect=(url,options)=>new WebSocket(url,options),timeoutMs=45000,maxBytes=2160000}={}){
+  return new Promise((resolve,reject)=>{
+    const ws=connect('wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini',{headers:{Authorization:'Bearer '+key}});
+    let settled=false,sent=false,responseId=null,total=0,transcript='';
+    const chunks=[];
+    const finish=(error,result)=>{
+      if(settled)return;settled=true;clearTimeout(timer);
+      try{ws.close();}catch{}
+      if(error)reject(error);else resolve(result);
+    };
+    const timer=setTimeout(()=>finish(speechError('realtime_timeout')),timeoutMs);
+    ws.addEventListener('error',()=>finish(speechError('realtime_connection')));
+    ws.addEventListener('close',()=>finish(speechError('realtime_closed')));
+    ws.addEventListener('message',event=>{
+      if(settled)return;
+      try{
+        const e=JSON.parse(event.data);
+        if(e.type==='session.created'&&!sent){
+          sent=true;
+          ws.send(JSON.stringify({type:'response.create',response:{
+            conversation:'none',output_modalities:['audio'],
+            instructions:NARRATOR_STYLE,reasoning:{effort:'minimal'},max_output_tokens:2048,tools:[],tool_choice:'none',
+            audio:{output:{format:{type:'audio/pcm',rate:24000},voice}},
+            input:[{type:'message',role:'user',content:[{type:'input_text',text}]}]
+          }}));
+        }else if(e.type==='error'){
+          finish(speechError(safeCode(e.error?.code)));
+        }else if(e.type==='response.created'){
+          if(!sent||responseId||!e.response?.id)throw speechError('realtime_unexpected_response');
+          responseId=e.response.id;
+        }else if(e.type==='response.output_audio.delta'){
+          if(!responseId||e.response_id!==responseId||typeof e.delta!=='string')throw speechError('realtime_unexpected_audio');
+          const chunk=Buffer.from(e.delta,'base64');total+=chunk.length;
+          if(total>maxBytes)throw speechError('realtime_duration_limit');
+          chunks.push(chunk);
+        }else if(e.type==='response.output_audio_transcript.done'){
+          if(responseId&&e.response_id===responseId)transcript+=String(e.transcript??'');
+        }else if(e.type==='response.done'){
+          if(!responseId||e.response?.id!==responseId||e.response.status!=='completed')throw speechError('realtime_incomplete');
+          const finalTranscript=(e.response.output??[]).flatMap(item=>item.content??[]).filter(c=>c.type==='output_audio'||c.type==='audio').map(c=>c.transcript??'').join(' ')||transcript;
+          if(!finalTranscript||normalizeTranscript(finalTranscript)!==normalizeTranscript(text))throw speechError('realtime_transcript_mismatch');
+          if(!total||total%2)throw speechError('realtime_invalid_pcm');
+          finish(null,Buffer.concat(chunks,total));
+        }
+      }catch(e){finish(e?.statusCode?e:speechError('realtime_protocol'));}
+    });
+  });
+}
+
+export async function renderSpeech(script,env=process.env,request=fetch,grant={},realtime=renderRealtime){
   const profile=PROFILES[grant.profile??'azure-svetlana'];
   if(!profile)throw Error('Unknown speech profile');
   if(!profile.openaiVoice)return renderAzure(script,env,request,{...grant,russianVoice:profile.russianVoice});
   if(!grant.sample||script.utterances.length!==1)throw Error('OpenAI limited to approved voice sample');
   const u=script.utterances[0];
   if(u.locale!=='ru-RU'||u.text.length>400||u.reading||!env.OPENAI_API_KEY)throw Error('OpenAI speech not configured or invalid sample');
-  const r=await request('https://api.openai.com/v1/audio/speech',{
-    method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'gpt-4o-mini-tts',voice:profile.openaiVoice,input:u.text,instructions:NARRATOR_STYLE,response_format:'pcm'}),
-    signal:AbortSignal.timeout(45000)
-  });
-  if(!r.ok)throw Object.assign(Error('OpenAI speech request failed'),{statusCode:r.status});
-  const out=combineWav([{bytes:pcmToWav(await r.arrayBuffer()),pauseAfterMs:u.pauseAfterMs}]);
+  const maxBytes=(45000-(u.pauseAfterMs??0))*48;
+  const pcm=await realtime(u.text,profile.openaiVoice,env.OPENAI_API_KEY,{maxBytes});
+  const out=combineWav([{bytes:pcmToWav(pcm),pauseAfterMs:u.pauseAfterMs}]);
   if(out.durationMs>45000)throw Error('Voice sample exceeds duration limit');
   return out;
 }

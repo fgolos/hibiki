@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderGrant,renderSpeech,pcmToWav} from '../src/speech.mjs';
+import {renderGrant,renderSpeech,pcmToWav,renderRealtime} from '../src/speech.mjs';
 import {readWav} from '../src/wav.mjs';
 import {utteranceSSML} from '../src/azure-tts.mjs';
 const id='a',revision=1;
@@ -9,16 +9,56 @@ test('sample grant strict ID, revision, environment and fixed limits',()=>{
  assert.deepEqual(grant,{sample:true,maxUtterances:1,maxCharacters:400,profile:'openai-marin'});
  for(const env of [{VERCEL_ENV:'production'},{VERCEL_ENV:'preview',HIBIKI_VOICE_SAMPLE_GRANTS:'bad'},{VERCEL_ENV:'preview',HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision:2,profile:'openai-marin'}])}])assert.equal(renderGrant(env,id,1),null);
 });
-test('OpenAI speech adapter sends exactly one sample with approved voice, PCM and unchanged text',async()=>{
+test('OpenAI adapter sends bounded sample with approved voice and unchanged text',async()=>{
  const script={utterances:[{locale:'ru-RU',text:'Завтра я еду в Японию.'}]};let calls=0;
- const result=await renderSpeech(script,{OPENAI_API_KEY:'test-key'},async(url,req)=>{
- calls++;assert.equal(url,'https://api.openai.com/v1/audio/speech');const b=JSON.parse(req.body);
- assert.equal(b.input,script.utterances[0].text);assert.equal(b.voice,'marin');assert.equal(b.response_format,'pcm');assert.equal(b.model,'gpt-4o-mini-tts');
- return {ok:true,arrayBuffer:async()=>new Uint8Array(4800).buffer};
- },grant);
+ const result=await renderSpeech(script,{OPENAI_API_KEY:'test-key'},undefined,grant,async(text,voice,key,{maxBytes})=>{
+ calls++;assert.equal(text,script.utterances[0].text);assert.equal(voice,'marin');assert.equal(key,'test-key');assert.equal(maxBytes,2160000);
+ return Buffer.alloc(4800);
+ });
  assert.equal(calls,1);assert.equal(result.durationMs,100);assert.equal(readWav(result.bytes).rate,24000);
- await assert.rejects(renderSpeech(script,{},()=>{throw Error('unexpected')},grant),/not configured/);
+ await assert.rejects(renderSpeech(script,{},undefined,grant,()=>{throw Error('unexpected')}),/not configured/);
  assert.throws(()=>pcmToWav(new Uint8Array(3)),/Invalid PCM/);
+});
+class FakeSocket extends EventTarget{
+ sent=[];closed=false;
+ send(raw){this.sent.push(JSON.parse(raw));}
+ close(){this.closed=true;}
+ emit(e){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(e)}));}
+}
+const text='Завтра я еду в Японию.';
+function session(options={}){
+ const ws=new FakeSocket(),promise=renderRealtime(text,'cedar','test-key',{connect:(url,opts)=>{
+ assert.equal(url,'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');assert.equal(opts.headers.Authorization,'Bearer test-key');return ws;
+ },...options});
+ ws.emit({type:'session.created'});ws.emit({type:'session.created'});
+ assert.equal(ws.sent.length,1);assert.equal(ws.sent[0].type,'response.create');
+ const resp=ws.sent[0].response;
+ assert.equal(resp.audio.output.voice,'cedar');assert.equal(resp.audio.output.format.rate,24000);assert.equal(resp.input[0].content[0].text,text);assert.equal(resp.max_output_tokens,2048);
+ ws.emit({type:'response.created',response:{id:'response-a'}});
+ return {ws,promise};
+}
+test('Realtime assembles one completed audio response with faithful transcript',async()=>{
+ const {ws,promise}=session();
+ for(let i=0;i<2;i++)ws.emit({type:'response.output_audio.delta',response_id:'response-a',delta:Buffer.alloc(2400,i).toString('base64')});
+ ws.emit({type:'response.done',response:{id:'response-a',status:'completed',output:[{content:[{type:'output_audio',transcript:'Завтра я еду в Японию!'}]}]}});
+ assert.equal((await promise).length,4800);assert.equal(ws.closed,true);
+});
+test('Realtime rejects rewritten text and incomplete responses',async()=>{
+ for(const [status,transcript,code] of [['completed','Привет!', 'realtime_transcript_mismatch'],['incomplete',text,'realtime_incomplete']]){
+ const {ws,promise}=session();ws.emit({type:'response.output_audio.delta',response_id:'response-a',delta:Buffer.alloc(2400).toString('base64')});
+ ws.emit({type:'response.done',response:{id:'response-a',status,output:[{content:[{type:'output_audio',transcript}]}]}});
+ await assert.rejects(promise,e=>e.statusCode===code);assert.equal(ws.closed,true);
+ }
+});
+test('Realtime bounds output and suppresses raw errors',async()=>{
+ const {ws,promise}=session({maxBytes:2});ws.emit({type:'response.output_audio.delta',response_id:'response-a',delta:Buffer.alloc(4).toString('base64')});
+ await assert.rejects(promise,e=>e.statusCode==='realtime_duration_limit');assert.equal(ws.closed,true);
+ const s=session();s.ws.emit({type:'error',error:{code:'permission_denied',message:'do not expose raw provider message'}});
+ await assert.rejects(s.promise,e=>e.statusCode==='permission_denied'&&!e.message.includes('raw'));
+});
+test('Realtime timeout closes without retry',async()=>{
+ const {ws,promise}=session({timeoutMs:10});
+ await assert.rejects(promise,e=>e.statusCode==='realtime_timeout');assert.equal(ws.closed,true);assert.equal(ws.sent.length,1);
 });
 test('Azure alternate Russian voice is explicit and does not alter Japanese voices',()=>{
  assert.match(utteranceSSML({locale:'ru-RU',text:'Привет'},'ru-RU-DmitryNeural'),/ru-RU-DmitryNeural/);
