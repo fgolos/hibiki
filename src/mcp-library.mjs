@@ -61,7 +61,8 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         const fragmentIndex=Number.isInteger(e?.fragmentIndex)&&e.fragmentIndex>=1&&e.fragmentIndex<=grant.maxFragments?e.fragmentIndex:null;
         const errorCode=fragmentIndex?code+'_f'+fragmentIndex:code;
         const metrics=e?.audioMetrics;
-        const diagnostic=fragmentIndex?{fragmentIndex,...(metrics&&['durationMs','longestQuietMs','quietPercent'].every(k=>Number.isFinite(metrics[k]))?{durationMs:metrics.durationMs,longestQuietMs:metrics.longestQuietMs,quietPercent:metrics.quietPercent}:{})}:null;
+        const metricKeys=['durationMs','longestQuietMs','longestQuietStartMs','quietPercent'];
+        const diagnostic=fragmentIndex?{fragmentIndex,...(metrics&&metricKeys.every(k=>Number.isFinite(metrics[k]))?Object.fromEntries(metricKeys.map(k=>[k,metrics[k]])):{})}:null;
         await sql`UPDATE episode_revisions SET status='failed',error_code=${errorCode},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
         return {id,revision,status:'failed',url:link(id),code,...(diagnostic?{diagnostic}:{})};
       }

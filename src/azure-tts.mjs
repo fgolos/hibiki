@@ -67,14 +67,19 @@ export function checkSpeechClip(bytes,text){
   const durationMs=wav.data.length/48;
   if(durationMs>MAX_CLIP_MS)throw fail('audio_too_long','Speech clip exceeds duration limit');
   const samples=wav.data.length/2, window=480; // 20ms at 24 kHz
-  let quietSamples=0,continuous=0,longest=0;
+  let quietSamples=0,continuous=0,longest=0,runStart=0,longestStart=0;
   for(let start=0;start<samples;start+=window){
     const end=Math.min(samples,start+window);let peak=0;
     for(let i=start;i<end;i++)peak=Math.max(peak,Math.abs(wav.data.readInt16LE(i*2)));
-    if(peak<328){quietSamples+=end-start;continuous+=end-start;longest=Math.max(longest,continuous);}
+    if(peak<328){
+      if(!continuous)runStart=start;
+      quietSamples+=end-start;continuous+=end-start;
+      if(continuous>longest){longest=continuous;longestStart=runStart;}
+    }
     else continuous=0;
   }
-  if(longest>=24000*4||quietSamples/samples>0.65)throw Object.assign(fail('audio_excess_silence','Speech clip has excessive unplanned silence'),{audioMetrics:{durationMs:Math.round(durationMs),longestQuietMs:Math.round(longest/24),quietPercent:Math.round(100*quietSamples/samples)}});
+  // Onset distinguishes leading/trailing provider padding from a gap after a particular sentence.
+  if(longest>=24000*4||quietSamples/samples>0.65)throw Object.assign(fail('audio_excess_silence','Speech clip has excessive unplanned silence'),{audioMetrics:{durationMs:Math.round(durationMs),longestQuietMs:Math.round(longest/24),longestQuietStartMs:Math.round(longestStart/24),quietPercent:Math.round(100*quietSamples/samples)}});
   const spokenCharacters=[...text].filter(c=>/[\p{L}\p{N}]/u.test(c)).length;
   const activeMs=(samples-quietSamples)/24;
   if(activeMs<Math.max(100,spokenCharacters*18))throw fail('audio_too_short','Speech clip is implausibly short');

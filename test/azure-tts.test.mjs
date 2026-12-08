@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {utteranceSSML,renderAzure,planFragments,checkSpeechClip,LIMITS} from '../src/azure-tts.mjs';
 import {readWav} from '../src/wav.mjs';
 
-function wav(ms=1000,{amplitude=3000,rate=24000,quietFrom=Infinity,quietTo=Infinity}={}){
+function wav(ms=1000,{amplitude=3000,rate=24000,quietFrom=Infinity,quietTo=Infinity,gaps=[]}={}){
  const samples=Math.round(ms*rate/1000), bytes=Buffer.alloc(44+samples*2);
  bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);
  bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);
  bytes.writeUInt32LE(rate,24);bytes.writeUInt32LE(rate*2,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);
  bytes.write('data',36);bytes.writeUInt32LE(samples*2,40);
- for(let i=0;i<samples;i++)if(i/rate*1000<quietFrom||i/rate*1000>=quietTo)bytes.writeInt16LE(i%2?amplitude:-amplitude,44+i*2);
+ for(let i=0;i<samples;i++){
+  const t=i/rate*1000;
+  if((t<quietFrom||t>=quietTo)&&!gaps.some(([a,b])=>t>=a&&t<b))bytes.writeInt16LE(i%2?amplitude:-amplitude,44+i*2);
+ }
  return bytes;
 }
 const env={AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'fake-unit-test-key'};
@@ -82,6 +85,17 @@ test('reject malformed, wrong-format, near-silent, overlong silence and implausi
  assert.throws(()=>checkSpeechClip(wav(100),'Это большой текст, который должен быть полностью прочитан.'),e=>e.statusCode==='audio_too_short');
  assert.equal(checkSpeechClip(wav(1000),'Привет'),1000);
 });
+test('gate passes realistic provider padding and sentence gaps; 4s boundary reports onset of the quiet run',()=>{
+ // Shape measured on a real Azure 24 kHz clip: ~0.2s edges, sentence gaps 1.64s and 1.14s.
+ assert.equal(checkSpeechClip(wav(9340,{gaps:[[0,180],[3000,4640],[6500,7640],[9120,9340]]}),'Это обычная фраза из трёх предложений.'),9340);
+ assert.equal(checkSpeechClip(wav(1820,{gaps:[[0,300],[1380,1820]]}),'んです。'),1820);
+ assert.equal(checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:5980}),'Привет'),10000);
+ assert.throws(()=>checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:6000}),'Привет'),e=>{
+  assert.equal(e.statusCode,'audio_excess_silence');
+  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4000,longestQuietStartMs:2000,quietPercent:40});
+  return true;
+ });
+});
 test('provider rejection, malformed or silent fragment immediately stops the render without retry',async()=>{
  for(const response of [{ok:false,status:429},success(Buffer.alloc(10)),success(wav(1000,{amplitude:0}))]){
   let calls=0;
@@ -107,7 +121,7 @@ test('failed clip identifies request ordinal and safe numeric silence measuremen
  },LIMITS,clock()),e=>{
   assert.equal(e.statusCode,'audio_excess_silence');
   assert.equal(e.fragmentIndex,2);
-  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4800,quietPercent:48});
+  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});
   return true;
  });
  assert.equal(calls,2);

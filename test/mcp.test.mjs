@@ -130,6 +130,24 @@ test('real adapter quality failure is recorded without uploading or changing act
  assert.equal(result.status,'failed');assert.equal(result.code,'audio_invalid');
  assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
 });
+test('later silent clip after a valid one fails the whole revision: no partial upload, old revision stays active',async()=>{
+ const pcm=(ms,quietFromMs=Infinity)=>{const n=ms*24,b=Buffer.alloc(44+n*2);
+  b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+  b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);
+  for(let i=0;i<n&&i/24<quietFromMs;i++)b.writeInt16LE(i%2?3000:-3000,44+i*2);return b;};
+ const calls=[];const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
+ sql.transaction=()=>{throw Error('unexpected transaction');};
+ let requests=0;
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
+ render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,4300)}),g,{now:()=>0,wait:async()=>{}}),
+ storage:()=>{throw Error('unexpected upload');}});
+ const r=await ops.render_episode({id,revision:2});
+ assert.equal(requests,2);assert.equal(r.status,'failed');
+ assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:4700,longestQuietStartMs:4300,quietPercent:52});
+ assert.ok(calls.at(-1).sql.includes("status='failed'")&&calls.at(-1).sql.includes("status='running'"));
+ assert.ok(calls.at(-1).vals.includes('audio_excess_silence_f2'));
+ assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')||c.sql.includes("status='ready'")));
+});
 
 test('MCP rejects oversized or batched requests and oversized collections before Zod',()=>{
  const valid={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'create_episode',arguments:{script,idempotency_key:'test'}}};
@@ -144,10 +162,10 @@ test('clip failure records ordinal and returns only safe numeric diagnostic fiel
  const calls=[];
  const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
  sql.transaction=()=>{throw Error('unexpected transaction');};
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,quietPercent:48,private:'not exposed'}});}});
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48,private:'not exposed'}});}});
  const r=await ops.render_episode({id,revision:2});
  assert.equal(r.status,'failed');assert.equal(r.code,'audio_excess_silence');
- assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,quietPercent:48});
+ assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});
  assert.ok(calls.at(-1).vals.includes('audio_excess_silence_f2'));
  assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')));
  assert.doesNotMatch(JSON.stringify(r),/private/);
