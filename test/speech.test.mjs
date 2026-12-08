@@ -64,3 +64,16 @@ test('Azure alternate Russian voice is explicit and does not alter Japanese voic
  assert.match(utteranceSSML({locale:'ru-RU',text:'Привет'},'ru-RU-DmitryNeural'),/ru-RU-DmitryNeural/);
  assert.match(utteranceSSML({locale:'ja-JP',text:'日本語'},'ru-RU-DmitryNeural'),/ja-JP-NanamiNeural/);
 });
+
+test('three new Azure profiles are one-shot, Russian-only, duration bounded',async()=>{
+ const env={VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'test-key'};
+ for(const [profile,name] of [['azure-masha-mai','ru-RU-Masha:MAI-Voice-2.1'],['azure-lev-mai','ru-RU-Lev:MAI-Voice-2.1'],['azure-dariya','ru-RU-DariyaNeural']]){
+  const g=renderGrant({...env,HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision,profile}])},id,revision);
+  const script={utterances:[{locale:'ru-RU',text:'Завтра я еду в Японию.'}]};let calls=0;
+  const request=async(url,options)=>{calls++;assert.equal(options.method,'POST');assert.ok(options.body.includes(name));return {ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(4800))};};
+  assert.equal((await renderSpeech(script,env,request,g)).durationMs,100);assert.equal(calls,1);
+  await assert.rejects(renderSpeech(script,env,request,{profile}),/approved/);
+  await assert.rejects(renderSpeech({utterances:[{locale:'ja-JP',text:'日本語'}]},env,request,g),/approved/);assert.equal(calls,1);
+  await assert.rejects(renderSpeech(script,env,async()=>({ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(48000*46))}),g),/duration limit/);
+ }
+});

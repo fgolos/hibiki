@@ -1,11 +1,16 @@
 import { combineWav } from './wav.mjs';
 const voices={'ja-JP':'ja-JP-NanamiNeural','ru-RU':'ru-RU-SvetlanaNeural','en-US':'en-US-JennyNeural'};
 const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+const expressiveVoices=new Set(['ru-RU-Masha:MAI-Voice-2.1','ru-RU-Lev:MAI-Voice-2.1']);
 export function utteranceSSML(u, russianVoice=voices["ru-RU"]) {
   if(!voices[u.locale])throw Error('Unsupported voice locale');
   // Use provider-native voices and only the supplied script, never AI rewriting.
-  if(!['ru-RU-SvetlanaNeural','ru-RU-DmitryNeural'].includes(russianVoice))throw Error('Unsupported Russian voice');
+  if(!(['ru-RU-SvetlanaNeural','ru-RU-DmitryNeural','ru-RU-DariyaNeural'].includes(russianVoice)||expressiveVoices.has(russianVoice)))throw Error('Unsupported Russian voice');
   const name=u.locale==='ru-RU'?russianVoice:u.locale==='ja-JP'&&u.voice==='speaker-b'?'ja-JP-KeitaNeural':voices[u.locale];
+  // MAI audition: fixed provider-supported style; no interpolated markup or changes to Japanese.
+  if(u.locale==='ru-RU'&&expressiveVoices.has(name)){
+    return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="ru-RU"><voice name="'+name+'"><mstts:express-as style="friendlycheerful">'+escapeXml(u.reading??u.text)+'</mstts:express-as></voice></speak>';
+  }
   const rate=Math.round(((u.rate??1)-1)*100);
   return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="'+u.locale+'"><voice name="'+name+'"><prosody rate="'+(rate>=0?'+':'')+rate+'%">'+escapeXml(u.reading??u.text)+'</prosody></voice></speak>';
 }

@@ -4,6 +4,9 @@ import {combineWav} from './wav.mjs';
 const PROFILES = {
   'azure-svetlana': {russianVoice:'ru-RU-SvetlanaNeural'},
   'azure-dmitry': {russianVoice:'ru-RU-DmitryNeural'},
+  'azure-masha-mai': {russianVoice:'ru-RU-Masha:MAI-Voice-2.1',sampleOnly:true},
+  'azure-lev-mai': {russianVoice:'ru-RU-Lev:MAI-Voice-2.1',sampleOnly:true},
+  'azure-dariya': {russianVoice:'ru-RU-DariyaNeural',sampleOnly:true},
   'openai-marin': {openaiVoice:'marin'},
   'openai-cedar': {openaiVoice:'cedar'},
 };
@@ -91,7 +94,12 @@ export function renderRealtime(text,voice,key,{connect=(url,options)=>new WebSoc
 export async function renderSpeech(script,env=process.env,request=fetch,grant={},realtime=renderRealtime){
   const profile=PROFILES[grant.profile??'azure-svetlana'];
   if(!profile)throw Error('Unknown speech profile');
-  if(!profile.openaiVoice)return renderAzure(script,env,request,{...grant,russianVoice:profile.russianVoice});
+  if(profile.sampleOnly&&(!grant.sample||script.utterances.length!==1||script.utterances[0].locale!=='ru-RU'||script.utterances[0].reading||script.utterances[0].text.length>400))throw Error('Azure voice limited to approved Russian sample');
+  if(!profile.openaiVoice){
+    const out=await renderAzure(script,env,request,{...grant,russianVoice:profile.russianVoice});
+    if(grant.sample&&out.durationMs>45000)throw Error('Voice sample exceeds duration limit');
+    return out;
+  }
   if(!grant.sample||script.utterances.length!==1)throw Error('OpenAI limited to approved voice sample');
   const u=script.utterances[0];
   if(u.locale!=='ru-RU'||u.text.length>400||u.reading||!env.OPENAI_API_KEY)throw Error('OpenAI speech not configured or invalid sample');
