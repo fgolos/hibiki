@@ -12,6 +12,7 @@ Read README.md, docs/continuation.md, and the relevant open GitHub Issues before
 ## Engineering and safety
 - Neon Postgres + private Neon Object Storage; Vercel web/API/MCP; Azure Speech is the verified Preview TTS adapter. No migration or changes to the old Japanese Shadowing Generator.
 - Production is a protected empty placeholder, and must remain unconnected to working data/credentials until the owner explicitly approves promotion. Use Preview/development only; no new paid services, exposure, credential changes, or weakening auth without owner approval.
+- Neon MCP is project-scoped, not branch-scoped. Before database or schema queries, verify the `development` branch ID and always supply that ID and database `hibiki` explicitly; never rely on the default branch. The configured MCP access is read-only.
 - Never request or print raw credentials, embedded secret URLs, or tokens in chat, code, Git, tests, logs, screenshots, or handoff notes. Store secrets directly in the authorized provider settings; do not assume sensitive Vercel secrets can be retrieved.
 - Develop local UI using `npm run dev` (read-only fixture, no cloud or billable calls); run `npm test`. For cloud integration use the protected Preview. Prefer small scoped changes, test at least the relevant behavior, and keep code in Git.
 - Do not claim successful MCP/OAuth, iPhone behavior, production readiness, a deployed change, or an accepted lesson unless actually verified. Keep unresolved items open, with evidence and limitations.
