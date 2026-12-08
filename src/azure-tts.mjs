@@ -1,7 +1,7 @@
 import { combineWav, readWav } from './wav.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export const SPEECH_PROFILE = 'azure-svetlana-standard-v2';
+export const SPEECH_PROFILE = 'azure-svetlana-listen-v3';
 export const LIMITS = Object.freeze({maxUtterances:65,maxCharacters:3000,maxFragments:45,maxDurationMs:900000});
 const MAX_FRAGMENT_CHARACTERS=600;
 const MAX_CLIP_MS=120000;
@@ -60,7 +60,7 @@ export function utteranceSSML(u){return fragmentSSML(speechUtterance(u));}
 
 // Heuristic rejection of clearly broken clips, not proof of pronunciation or fidelity.
 // Inspect provider audio BEFORE intentional pedagogical pauses are appended.
-export function checkSpeechClip(bytes,text){
+export function checkSpeechClip(bytes,text,onWarning=()=>{}){
   let wav;
   try{wav=readWav(bytes);}catch{throw fail('audio_invalid','Invalid speech WAV');}
   if(wav.channels!==1||wav.rate!==24000)throw fail('audio_format','Unexpected speech WAV format');
@@ -79,10 +79,11 @@ export function checkSpeechClip(bytes,text){
     else continuous=0;
   }
   // Onset distinguishes leading/trailing provider padding from a gap after a particular sentence.
-  if(longest>=24000*4||quietSamples/samples>0.65)throw Object.assign(fail('audio_excess_silence','Speech clip has excessive unplanned silence'),{audioMetrics:{durationMs:Math.round(durationMs),longestQuietMs:Math.round(longest/24),longestQuietStartMs:Math.round(longestStart/24),quietPercent:Math.round(100*quietSamples/samples)}});
+  const metrics={durationMs:Math.round(durationMs),longestQuietMs:Math.round(longest/24),longestQuietStartMs:Math.round(longestStart/24),quietPercent:Math.round(100*quietSamples/samples)};
   const spokenCharacters=[...text].filter(c=>/[\p{L}\p{N}]/u.test(c)).length;
   const activeMs=(samples-quietSamples)/24;
-  if(activeMs<Math.max(100,spokenCharacters*18))throw fail('audio_too_short','Speech clip is implausibly short');
+  if(activeMs<Math.max(100,spokenCharacters*18)||quietSamples/samples>=0.95)throw Object.assign(fail('audio_too_short','Speech clip is practically empty or implausibly short'),{audioMetrics:metrics});
+  if(longest>=24000*4||quietSamples/samples>0.65)onWarning(metrics);
   return durationMs;
 }
 
@@ -92,7 +93,7 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
   const fragments=planFragments(script,limits);
   const deadline=now()+DEADLINE_MS;
   let nextStart=now(),totalMs=0;
-  const clips=[];
+  const clips=[],warnings=[];
   for(const [index,fragment] of fragments.entries()){
     const delay=Math.max(0,nextStart-now());
     if(now()+delay>=deadline)throw fail('render_deadline','Render deadline');
@@ -108,10 +109,10 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
     const bytes=await r.arrayBuffer();
     if(now()>=deadline)throw fail('render_deadline','Render deadline');
     // Numeric diagnostics only: no learner text, SSML, provider response or credentials.
-    try{totalMs+=checkSpeechClip(bytes,fragment.text)+fragment.pauseAfterMs;}
+    try{totalMs+=checkSpeechClip(bytes,fragment.text,metrics=>warnings.push({fragmentIndex:index+1,...metrics}))+fragment.pauseAfterMs;}
     catch(e){e.fragmentIndex=index+1;throw e;}
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
     clips.push({bytes,pauseAfterMs:fragment.pauseAfterMs});
   }
-  return combineWav(clips);
+  return {...combineWav(clips),warnings};
 }

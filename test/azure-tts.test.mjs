@@ -80,8 +80,8 @@ test('reject malformed, wrong-format, near-silent, overlong silence and implausi
  assert.throws(()=>checkSpeechClip(Buffer.alloc(10),'Привет'),e=>e.statusCode==='audio_invalid');
  assert.throws(()=>checkSpeechClip(wav(1000,{rate:16000}),'Привет'),e=>e.statusCode==='audio_format');
  const spike=wav(30000,{amplitude:0});spike.writeInt16LE(3000,44);
- assert.throws(()=>checkSpeechClip(spike,'Привет'),e=>e.statusCode==='audio_excess_silence');
- assert.throws(()=>checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:6800}),'Привет'),e=>e.statusCode==='audio_excess_silence');
+ assert.throws(()=>checkSpeechClip(spike,'Привет'),e=>e.statusCode==='audio_too_short');
+ assert.equal(checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:6800}),'Привет'),10000);
  assert.throws(()=>checkSpeechClip(wav(100),'Это большой текст, который должен быть полностью прочитан.'),e=>e.statusCode==='audio_too_short');
  assert.equal(checkSpeechClip(wav(1000),'Привет'),1000);
 });
@@ -90,11 +90,12 @@ test('gate passes realistic provider padding and sentence gaps; 4s boundary repo
  assert.equal(checkSpeechClip(wav(9340,{gaps:[[0,180],[3000,4640],[6500,7640],[9120,9340]]}),'Это обычная фраза из трёх предложений.'),9340);
  assert.equal(checkSpeechClip(wav(1820,{gaps:[[0,300],[1380,1820]]}),'んです。'),1820);
  assert.equal(checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:5980}),'Привет'),10000);
- assert.throws(()=>checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:6000}),'Привет'),e=>{
-  assert.equal(e.statusCode,'audio_excess_silence');
-  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4000,longestQuietStartMs:2000,quietPercent:40});
-  return true;
- });
+ const warnings=[];
+ assert.equal(checkSpeechClip(wav(10000,{quietFrom:2000,quietTo:6000}),'Привет',m=>warnings.push(m)),10000);
+ assert.deepEqual(warnings,[{durationMs:10000,longestQuietMs:4000,longestQuietStartMs:2000,quietPercent:40}]);
+ const drill=[];
+ assert.equal(checkSpeechClip(wav(5300,{gaps:[[0,1000],[1600,2700],[3200,4300],[4800,5200]]}),'行きます。行く。行くんです。',m=>drill.push(m)),5300);
+ assert.equal(drill.length,1);
 });
 test('provider rejection, malformed or silent fragment immediately stops the render without retry',async()=>{
  for(const response of [{ok:false,status:429},success(Buffer.alloc(10)),success(wav(1000,{amplitude:0}))]){
@@ -113,16 +114,10 @@ test('bounded deadline and total duration stop before succeeding or issuing furt
  assert.equal(calls,1);
 });
 
-test('failed clip identifies request ordinal and safe numeric silence measurements; stops before later calls',async()=>{
+test('suspicious silence warns and render continues without retry',async()=>{
  const script={utterances:[ru('a','Привет'),ja('b','明日。'),ru('c','Пока.')]};
  let calls=0;
- await assert.rejects(renderAzure(script,env,async()=>{
-  ++calls;return success(calls===1?wav():wav(10000,{quietFrom:2000,quietTo:6800}));
- },LIMITS,clock()),e=>{
-  assert.equal(e.statusCode,'audio_excess_silence');
-  assert.equal(e.fragmentIndex,2);
-  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});
-  return true;
- });
- assert.equal(calls,2);
+ const r=await renderAzure(script,env,async()=>success(++calls===2?wav(10000,{quietFrom:2000,quietTo:6800}):wav()),LIMITS,clock());
+ assert.equal(calls,3);
+ assert.deepEqual(r.warnings,[{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48}]);
 });

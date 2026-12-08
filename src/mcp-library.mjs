@@ -55,7 +55,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
           sql`UPDATE episode_revisions SET status='ready',audio_key=${key},duration_ms=${output.durationMs},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`,
           sql`UPDATE episodes SET active_revision=${revision},updated_at=now() WHERE id=${id}::uuid AND deleted_at IS NULL AND (active_revision IS NULL OR active_revision<${revision}) AND EXISTS(SELECT 1 FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='ready')`
         ]);
-        return {id,revision,status:'ready',durationMs:output.durationMs,url:link(id)};
+        return {id,revision,status:'ready',durationMs:output.durationMs,url:link(id),...(output.warnings?.length?{warnings:output.warnings}:{})};
       }catch(e){
         const code=String(e?.statusCode??e?.name??'error').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,36);
         const fragmentIndex=Number.isInteger(e?.fragmentIndex)&&e.fragmentIndex>=1&&e.fragmentIndex<=grant.maxFragments?e.fragmentIndex:null;

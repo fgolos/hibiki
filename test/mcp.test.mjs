@@ -139,13 +139,13 @@ test('later silent clip after a valid one fails the whole revision: no partial u
  sql.transaction=()=>{throw Error('unexpected transaction');};
  let requests=0;
  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
- render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,4300)}),g,{now:()=>0,wait:async()=>{}}),
+ render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,20)}),g,{now:()=>0,wait:async()=>{}}),
  storage:()=>{throw Error('unexpected upload');}});
  const r=await ops.render_episode({id,revision:2});
  assert.equal(requests,2);assert.equal(r.status,'failed');
- assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:4700,longestQuietStartMs:4300,quietPercent:52});
+ assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:8980,longestQuietStartMs:20,quietPercent:100});
  assert.ok(calls.at(-1).sql.includes("status='failed'")&&calls.at(-1).sql.includes("status='running'"));
- assert.ok(calls.at(-1).vals.includes('audio_excess_silence_f2'));
+ assert.ok(calls.at(-1).vals.includes('audio_too_short_f2'));
  assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')||c.sql.includes("status='ready'")));
 });
 
