@@ -1,1 +1,11 @@
-{"functions":{"api/render-demo.mjs":{"maxDuration":240}}}
+{
+  "rewrites": [
+    {"source":"/mcp","destination":"/api/mcp"},
+    {"source":"/authorize","destination":"/api/oauth?route=authorize"},
+    {"source":"/token","destination":"/api/oauth?route=token"},
+    {"source":"/.well-known/oauth-authorization-server","destination":"/api/oauth?route=metadata"},
+    {"source":"/.well-known/oauth-protected-resource/mcp","destination":"/api/oauth?route=resource"},
+    {"source":"/.well-known/oauth-protected-resource","destination":"/api/oauth?route=resource"}
+  ],
+  "functions":{"api/render-demo.mjs":{"maxDuration":240},"api/mcp.mjs":{"maxDuration":300}}
+}
