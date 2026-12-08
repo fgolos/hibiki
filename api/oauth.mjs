@@ -15,7 +15,9 @@ export default async function(req,res){
   try {
     if(route==='authorize'){
       res.setHeader('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-      res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');
+      // no-referrer on a form document makes Chromium send Origin: null on POST.
+      // Send the origin on same-origin submissions; suppress it on the external callback.
+      res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','same-origin');
       if(req.method==='GET'){
         const q=req.query,scope=authorizationRequest(q,c);
         if(!scope)return res.status(400).send('Invalid OAuth request');
@@ -33,6 +35,7 @@ export default async function(req,res){
       await sql.transaction([sql`DELETE FROM mcp_oauth_codes WHERE expires_at<=now()`,sql`INSERT INTO mcp_oauth_codes(code_hash,challenge,scope,expires_at) VALUES (${hash(code)},${f.challenge},${f.scope},now()+interval '2 minutes')`]);
       res.setHeader('Set-Cookie',cookie+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0');
       const u=new URL(REDIRECT);u.searchParams.set('code',code);u.searchParams.set('state',f.state);u.searchParams.set('iss',c.issuer);
+      res.setHeader('Referrer-Policy','no-referrer');
       return res.redirect(303,u.toString());
     }
     if(route==='token'&&req.method==='POST'){

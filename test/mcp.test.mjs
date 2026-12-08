@@ -54,3 +54,31 @@ test('render failure never issues active revision update',async()=>{
   const ops=libraryOps(sql,{origin:'https://example.test',env:{HIBIKI_RENDER_ENABLED:'true'},render:async()=>{throw Error('provider failed');}});
   const r=await ops.render_episode({id,revision:2});assert.equal(r.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
 });
+
+test('OAuth consent form permits same-origin browser POST, retains nonce and origin checks',async()=>{
+  const {default:handler}=await import('../api/oauth.mjs');
+  const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  Object.assign(process.env,env);
+  const res=()=>({headers:{},statusCode:200,body:null,setHeader(k,v){this.headers[k.toLowerCase()]=v;},status(n){this.statusCode=n;return this;},send(v){this.body=v;return this;},json(v){this.body=v;return this;},end(){return this;}});
+  try {
+    const get=res();
+    await handler({method:'GET',query:{route:'authorize',client_id:CLIENT,redirect_uri:REDIRECT,response_type:'code',resource:config.resource,code_challenge_method:'S256',code_challenge:hash('v'.repeat(43)),state:'test',scope:READ},headers:{}},get);
+    assert.equal(get.statusCode,200);
+    assert.equal(get.headers['referrer-policy'],'same-origin');
+    const cookie=get.headers['set-cookie'].split(';')[0];
+    const flow=get.body.match(/name="flow" value="([^"]+)"/)[1];
+    const post=async(origin,sessionCookie=cookie)=>{
+      const out=res();
+      await handler({method:'POST',query:{route:'authorize'},headers:{origin,cookie:sessionCookie},body:{flow,password:'deliberately-wrong-test-password'}},out);
+      return out;
+    };
+    const same=await post(config.issuer);
+    assert.equal(same.statusCode,403);
+    assert.match(same.body,/Неверный ключ/);
+    assert.equal((await post('https://other.test')).body,'Invalid origin');
+    assert.equal((await post('null')).body,'Invalid origin');
+    assert.equal((await post(config.issuer,'')).body,'Expired session');
+  }finally{
+    for(const [key,value] of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+});
