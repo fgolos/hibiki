@@ -3,6 +3,7 @@
 Read README.md, docs/continuation.md, and the relevant open GitHub Issues before making changes. Treat the repository and issue tracker as the canonical project context, not the current chat history or an old assistant summary. Verify current files, issue state and deployment before assuming any milestone is complete.
 
 ## Product rules
+- Before authoring a lesson, read docs/teaching-protocol.md for the flexible editorial and audio-quality checklist.
 - ChatGPT authors original, useful Japanese learning content in conversation; Hibiki renders the provided script faithfully and provides a private library. Do not add server-side LLM authoring, prompt pipelines, or rigid teaching algorithms.
 - Keep Japanese natural and appropriate to the owner's level. Spoken Russian translation, repetition, pace, and pauses are deliberate script utterances, not auto-reading transcript metadata. Length follows the learning goal; the first 66-second pilot was only a technical test.
 - Mobile-first, audio-first simplicity. Use #2 as the UX feedback inbox. Keep raw ideas there; extract separate actionable issues when appropriate.
