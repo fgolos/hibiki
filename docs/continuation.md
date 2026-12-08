@@ -51,6 +51,10 @@ Owner approved a single clean PR instead of draft PRs [#3](https://github.com/fg
 
 - Owner selected original Svetlana Neural instead of Masha MAI; no additional voice experiments. Changed only Russian voice and SSML (no expressive tag), introduced fresh exact-grant profile `azure-svetlana-standard-v2`; previous MAI and old Svetlana grants rejected. Japanese voices, pacing, pause assembly, quality checks and revision safety unchanged. All 40 offline tests passed. No synthesis authorized for the new revision yet.
 
+## Svetlana full lesson trial (2026-12-08)
+
+- Owner approved one attempt with unchanged full lesson, max 30 requests. Saved revision 2 and verified exact script equality. Isolated MCP Preview `dpl_7DFoarnxGLne1tXwLHZhhKT5srWC` from `c230f9c`, READY, 401/200/404/404 route checks passed; one run returned failed `audio_excess_silence` on fragment 13 (u16, Nanami at 0.88, `行きます。行く。行くんです。`). Duration 5299ms, longest quiet span 1120ms at 860ms, 68% quiet. Previous Masha-failing fragment 12 passed with Svetlana. No continuous >=4s pause; aggregate >65% threshold triggered. Possible false positive for short separated Japanese forms, not verified by listening; raw clip not retained. No retry or publication. Normal MCP alias restored to `dpl_RDYWWW5PXCS2MhuTRHbpwXp8zc4p`, grant profile disabled, Production untouched. Next: review aggregate quiet gate specifically for short form drills (or author separate utterances), retain long-pause check and active speech floor, no repeat paid render before owner approval.
+
 ## Next action
 
 1. Single consolidated [draft PR #6](https://github.com/fgolos/hibiki/pull/6): dependency and clean local install/tests/audit checks passed. No production promotion.
