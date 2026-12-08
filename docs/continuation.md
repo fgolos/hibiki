@@ -41,6 +41,12 @@ Owner approved a single clean PR instead of draft PRs [#3](https://github.com/fg
 - The gate cannot detect unintelligible extra speech without a ≥4s gap; listening remains essential. One bounded diagnostic is proposed in #7, awaiting owner approval.
 - Onset diagnostic patch from `fix/7-azure-silence-investigation` independently reviewed against the draft PR #6 base; all 40 local tests passed again. Integrated into draft PR #6; no main merge, deployment or new synthesis.
 
+## Full lesson trial (2026-12-08)
+
+- Owner chose a realistic longer lesson instead of repeating the short excerpt, approved saved revision 1 of [～んです — от понимания к естественному употреблению](https://hibiki-29wbahlhv-fgolos.vercel.app/#e8ee2672-d282-4eab-9288-77b578fd31ef) and one attempt, max 30 requests. 31 utterances, 2783 spoken UTF-16 units including joins, 30 planned fragments, 46.4s authored pauses; exact saved script verified on readback.
+- Isolated MCP Preview `dpl_6PYU2SvwQSKqyh7ieoQZqyxvhN2Y` built from reviewed `fa76756`, verified READY, MCP 401 without bearer, OAuth discovery 200, /api/library and /api/render-demo 404. One exact grant, one render call. Returned `audio_excess_silence`, fragment 12 (u15, Masha, «Разберём образование. Перед новой конструкцией ставится простая форма. Возьмём глагол идти или ехать. Сначала вежливая форма, затем простая и наконец объясняющая.»), 20476ms clip, longest quiet span 5340ms starting at 1240ms, 52% quiet. No authored pause on this fragment. This onset is early in the clip; the cue-at-end hypothesis does not explain it by itself. No retry; no audio published. Alias restored to `dpl_RDYWWW5PXCS2MhuTRHbpwXp8zc4p`, Preview grant profile disabled. Production untouched.
+- Recommend a practical alternative stable Russian narrator rather than weakening the gate or repeatedly rerendering Masha; owner decision required. No further synthesis authorized.
+
 ## Next action
 
 1. Single consolidated [draft PR #6](https://github.com/fgolos/hibiki/pull/6): dependency and clean local install/tests/audit checks passed. No production promotion.
