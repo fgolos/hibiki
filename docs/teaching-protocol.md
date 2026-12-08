@@ -1,0 +1,33 @@
+# Hibiki Teaching Protocol
+
+**Purpose:** make a real, useful audio lesson, not a spoken grammar catalogue. ChatGPT authors and reviews the content in conversation; Hibiki stores and renders it faithfully. No server-side AI teaching pipeline or rigid episode template.
+
+## Before authoring
+- Consult the learner's current Minna Classroom profile, demonstrated knowledge, current topic, and relevant verified teaching materials. Do not invent textbook text or assume mastery from lesson completion. Use original natural examples.
+- Choose a single learning outcome. A deep explanation, dialogue practice, shadowing, active recall or accessible story can each be a separate episode. Duration follows that outcome; never squeeze explanations to fit a trial cap.
+- Build a coherent spoken script first, then split it into language-specific utterances. Explain the situation and communicative purpose before the form, and show how contrasting expressions differ in context. Distinguish a hard rule from a contextual tendency.
+- Choose examples connected to the same realistic situation and level. A transition must make sense to someone who cannot see the screen. Introduce vocabulary before using it in a task; do not pretend a task is unprompted when it supplies the answer.
+
+## Writing for ears, not screens
+- Russian narration should sound like a patient, interested tutor, not a reference book. Prefer connected paragraphs, short meaningful transitions, natural speech and varied rhythm.
+- Write Japanese in Japanese (kanji/kana), and pronounce it with a Japanese native-language voice. Never write Japanese words in Cyrillic to make Russian TTS read them. Explain terms in Russian, then use short Japanese utterances for the actual forms. Keep interruptions between these parts small.
+- A Japanese translation is optional display metadata. Speak an idiomatic Russian rendering when needed for audio-only comprehension, ideally within the explanation rather than a separate mechanical echo. Do not equate a Japanese construction with one forced Russian phrase.
+- Example: contrast a neutral announcement of travel plans with the same fact offered as context for an open suitcase. Explain what changed and what did not; acknowledge both forms can be grammatical.
+- Verify context-specific kanji readings; use a reading override only if necessary. Verify Russian lexical stress (e.g. е́ду vs еду́) and prefer natural unambiguous rephrasing if an engine misreads a word. Do not claim pitch accent or pronunciation validation from text alone.
+- State tasks clearly, give realistic answer pauses and model responses *after* the pause. Repetition has a learning purpose, not a mechanical quota.
+
+## Before audio generation
+1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.
+2. Check Japanese grammar, readings, deliberate translations and language of every utterance. Remove unneeded repeated translations, abrupt jumps, false contrasts and unexplained terms.
+3. Choose confirmed voice profiles and delivery. For a new profile, compare short samples of identical text before full synthesis; check voice warmth, intelligibility, stress and natural pace.
+4. Preserve the complete original script as a versioned draft. Paid synthesis only for an approved bounded revision. Do not replace playable audio until the new version is ready. Never claim listened or accepted when only rendering was checked.
+5. Record actual listening feedback and adapt these guidelines as the owner's preferences become clearer.
+
+## Flexible formats
+- Grammar Deep Dive: explain meaning and context, formation where useful, contrasts, examples, then application (roughly 8–15 min when warranted).
+- Conversation Practice: realistic turn-taking, response pauses and compact debrief (roughly 5–10 min).
+- Shadowing: natural Japanese, deliberate repetitions and pacing (roughly 3–8 min).
+- Active Recall: retrieval practice of already learned material, task before answer (roughly 5–10 min).
+- Listening Story: accessible narrative, listening comprehension and optional breakdown (roughly 5–15 min).
+
+These are suggestions, never an imposed template. The lesson may be shorter or longer when its goal warrants it.
