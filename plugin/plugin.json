@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hibiki",
+  "version": "0.1.0",
+  "description": "Private Japanese audio lesson library: read, create, organize and revise lessons from ChatGPT.",
+  "author": {"name":"Fyodor Golos"},
+  "repository":"https://github.com/fgolos/hibiki",
+  "extensions":{"com.openai":{"interface":{"displayName":"Hibiki","shortDescription":"Japanese audio classroom","longDescription":"Create and organize personal Japanese audio lessons from your conversations, read previous lessons and request bounded audio rendering.","developerName":"Fyodor Golos","category":"Productivity","capabilities":["Interactive"],"defaultPrompt":"Show my Hibiki audio lesson library.","logo":"./assets/icon.svg","composerIcon":"./assets/icon.svg"}}}
+}

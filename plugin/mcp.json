@@ -1,0 +1,4 @@
+{
+  "$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers":{"hibiki":{"type":"streamable-http","url":"https://hibiki-mcp-fgolos.vercel.app/mcp","extensions":{"com.openai":{"auth":{"type":"oauth","authorizationUrl":"https://hibiki-mcp-fgolos.vercel.app/authorize","tokenUrl":"https://hibiki-mcp-fgolos.vercel.app/token","authorizationServerBase":"https://hibiki-mcp-fgolos.vercel.app","resource":"https://hibiki-mcp-fgolos.vercel.app/mcp","client":{"mode":"provided","clientId":"hibiki-chatgpt","tokenEndpointAuthMethod":"none"},"baseScopes":["library.read","library.write"]}}}}}
+}
