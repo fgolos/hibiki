@@ -74,7 +74,7 @@ export function checkSpeechClip(bytes,text){
     if(peak<328){quietSamples+=end-start;continuous+=end-start;longest=Math.max(longest,continuous);}
     else continuous=0;
   }
-  if(longest>=24000*4||quietSamples/samples>0.65)throw fail('audio_excess_silence','Speech clip has excessive unplanned silence');
+  if(longest>=24000*4||quietSamples/samples>0.65)throw Object.assign(fail('audio_excess_silence','Speech clip has excessive unplanned silence'),{audioMetrics:{durationMs:Math.round(durationMs),longestQuietMs:Math.round(longest/24),quietPercent:Math.round(100*quietSamples/samples)}});
   const spokenCharacters=[...text].filter(c=>/[\p{L}\p{N}]/u.test(c)).length;
   const activeMs=(samples-quietSamples)/24;
   if(activeMs<Math.max(100,spokenCharacters*18))throw fail('audio_too_short','Speech clip is implausibly short');
@@ -88,7 +88,7 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
   const deadline=now()+DEADLINE_MS;
   let nextStart=now(),totalMs=0;
   const clips=[];
-  for(const fragment of fragments){
+  for(const [index,fragment] of fragments.entries()){
     const delay=Math.max(0,nextStart-now());
     if(now()+delay>=deadline)throw fail('render_deadline','Render deadline');
     if(delay)await wait(delay);
@@ -102,7 +102,9 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
     if(!r.ok)throw fail(r.status,'Azure Speech request failed');
     const bytes=await r.arrayBuffer();
     if(now()>=deadline)throw fail('render_deadline','Render deadline');
-    totalMs+=checkSpeechClip(bytes,fragment.text)+fragment.pauseAfterMs;
+    // Numeric diagnostics only: no learner text, SSML, provider response or credentials.
+    try{totalMs+=checkSpeechClip(bytes,fragment.text)+fragment.pauseAfterMs;}
+    catch(e){e.fragmentIndex=index+1;throw e;}
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
     clips.push({bytes,pauseAfterMs:fragment.pauseAfterMs});
   }

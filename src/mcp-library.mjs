@@ -57,9 +57,13 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         ]);
         return {id,revision,status:'ready',durationMs:output.durationMs,url:link(id)};
       }catch(e){
-        const code=String(e?.statusCode??e?.name??'error').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,40);
-        await sql`UPDATE episode_revisions SET status='failed',error_code=${code},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
-        return {id,revision,status:'failed',url:link(id),code};
+        const code=String(e?.statusCode??e?.name??'error').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,36);
+        const fragmentIndex=Number.isInteger(e?.fragmentIndex)&&e.fragmentIndex>=1&&e.fragmentIndex<=grant.maxFragments?e.fragmentIndex:null;
+        const errorCode=fragmentIndex?code+'_f'+fragmentIndex:code;
+        const metrics=e?.audioMetrics;
+        const diagnostic=fragmentIndex?{fragmentIndex,...(metrics&&['durationMs','longestQuietMs','quietPercent'].every(k=>Number.isFinite(metrics[k]))?{durationMs:metrics.durationMs,longestQuietMs:metrics.longestQuietMs,quietPercent:metrics.quietPercent}:{})}:null;
+        await sql`UPDATE episode_revisions SET status='failed',error_code=${errorCode},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
+        return {id,revision,status:'failed',url:link(id),code,...(diagnostic?{diagnostic}:{})};
       }
     }
   };

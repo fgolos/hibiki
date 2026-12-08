@@ -98,3 +98,17 @@ test('bounded deadline and total duration stop before succeeding or issuing furt
  await assert.rejects(renderAzure(script,env,async()=>{calls++;c.advance(225001);return success(wav());},LIMITS,c),e=>e.statusCode==='render_deadline');
  assert.equal(calls,1);
 });
+
+test('failed clip identifies request ordinal and safe numeric silence measurements; stops before later calls',async()=>{
+ const script={utterances:[ru('a','Привет'),ja('b','明日。'),ru('c','Пока.')]};
+ let calls=0;
+ await assert.rejects(renderAzure(script,env,async()=>{
+  ++calls;return success(calls===1?wav():wav(10000,{quietFrom:2000,quietTo:6800}));
+ },LIMITS,clock()),e=>{
+  assert.equal(e.statusCode,'audio_excess_silence');
+  assert.equal(e.fragmentIndex,2);
+  assert.deepEqual(e.audioMetrics,{durationMs:10000,longestQuietMs:4800,quietPercent:48});
+  return true;
+ });
+ assert.equal(calls,2);
+});

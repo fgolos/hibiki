@@ -139,3 +139,16 @@ test('MCP rejects oversized or batched requests and oversized collections before
    {...valid,params:{arguments:{script:{utterances:Array(201).fill({})}}}},
    {...valid,params:{arguments:{categories:Array(13).fill('x')}}}])assert.equal(boundedMcpBody(b),null);
 });
+
+test('clip failure records ordinal and returns only safe numeric diagnostic fields',async()=>{
+ const calls=[];
+ const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
+ sql.transaction=()=>{throw Error('unexpected transaction');};
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,quietPercent:48,private:'not exposed'}});}});
+ const r=await ops.render_episode({id,revision:2});
+ assert.equal(r.status,'failed');assert.equal(r.code,'audio_excess_silence');
+ assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,quietPercent:48});
+ assert.ok(calls.at(-1).vals.includes('audio_excess_silence_f2'));
+ assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')));
+ assert.doesNotMatch(JSON.stringify(r),/private/);
+});
