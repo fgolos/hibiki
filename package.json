@@ -6,8 +6,10 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@ai-sdk/gateway": "4.0.163",
     "@aws-sdk/client-s3": "3.1186.0",
     "@aws-sdk/s3-request-presigner": "3.1186.0",
-    "@neondatabase/serverless": "1.2.2"
+    "@neondatabase/serverless": "1.2.2",
+    "ai": "7.1.1"
   }
 }
