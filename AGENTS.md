@@ -1,0 +1,19 @@
+# Hibiki — instructions for agents and contributors
+
+Read README.md, docs/continuation.md, and the relevant open GitHub Issues before making changes. Treat the repository and issue tracker as the canonical project context, not the current chat history or an old assistant summary. Verify current files, issue state and deployment before assuming any milestone is complete.
+
+## Product rules
+- ChatGPT authors original, useful Japanese learning content in conversation; Hibiki renders the provided script faithfully and provides a private library. Do not add server-side LLM authoring, prompt pipelines, or rigid teaching algorithms.
+- Keep Japanese natural and appropriate to the owner's level. Spoken Russian translation, repetition, pace, and pauses are deliberate script utterances, not auto-reading transcript metadata. Length follows the learning goal; the first 66-second pilot was only a technical test.
+- Mobile-first, audio-first simplicity. Use #2 as the UX feedback inbox. Keep raw ideas there; extract separate actionable issues when appropriate.
+- Preserve stable episode IDs and the last playable revision; an unsuccessful generation must not replace working audio.
+
+## Engineering and safety
+- Neon Postgres + private Neon Object Storage; Vercel web/API/MCP; Azure Speech is the verified Preview TTS adapter. No migration or changes to the old Japanese Shadowing Generator.
+- Production is a protected empty placeholder, and must remain unconnected to working data/credentials until the owner explicitly approves promotion. Use Preview/development only; no new paid services, exposure, credential changes, or weakening auth without owner approval.
+- Never request or print raw credentials, embedded secret URLs, or tokens in chat, code, Git, tests, logs, screenshots, or handoff notes. Store secrets directly in the authorized provider settings; do not assume sensitive Vercel secrets can be retrieved.
+- Develop local UI using `npm run dev` (read-only fixture, no cloud or billable calls); run `npm test`. For cloud integration use the protected Preview. Prefer small scoped changes, test at least the relevant behavior, and keep code in Git.
+- Do not claim successful MCP/OAuth, iPhone behavior, production readiness, a deployed change, or an accepted lesson unless actually verified. Keep unresolved items open, with evidence and limitations.
+
+## Continuity
+For every meaningful implementation milestone or owner decision, update docs/continuation.md and the relevant issue before considering the milestone complete. Keep the handoff short: current state, verified results, active Preview link, decisions, open blockers, next action, and source links. Update technical detail in docs/bootstrap.md only when infrastructure changes. New chats should start by reading these files and issues, not rebuilding the project. Do not wait for the context window to run out; checkpoint at normal milestones. Do not include secrets.
