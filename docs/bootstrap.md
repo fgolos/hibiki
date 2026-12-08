@@ -17,3 +17,9 @@ Provisioned 2026-12-07 (Neon free plan, AWS Frankfurt / aws-eu-central-1, Postgr
 - No paid-tier upgrade or old app change. First real synthesis completed on 2026-12-08; pedagogical and real-device listening acceptance pending.
 
 Do not apply this migration to production until preview acceptance and review have passed. No external user or public access should be enabled.
+
+## Current operational boundary (2026-12-08)
+
+Current protected web library: https://hibiki-29wbahlhv-fgolos.vercel.app/ . Isolated public MCP ingress: https://hibiki-mcp-fgolos.vercel.app/mcp , mapped to Preview `dpl_67r9HWpv1P7b7jEsCGw9YdvGWYr1` from #3. OAuth verified with fixed ChatGPT client callback, PKCE S256, library.read/library.write, seven-day tokens. Additive `db/002_mcp_oauth.sql` was applied only to development. No automatic Git-to-Vercel deployment configured at the previous verified milestone; do not assume promotion on merge. For future approved deploys use physically separate curated artifacts: MCP/OAuth only with deploy/vercel.mcp.json; web/library only with deploy/vercel.web.json. Never put the general repo/web build on the public alias. The old demo endpoint and experimental TTS provider code are retired in the consolidated branch.
+
+The Copilot Neon connection is project-scoped OAuth, read-only, not branch-scoped. Verify development branch ID and explicitly target database hibiki for every query. The public tool list reported read-only and secrets=none, but secret suppression was not tested; the client allowlist of four tools was not enforced. Do not call credential tools. No credentials, resource changes, deployments or migration in the consolidation. See continuation.md for current state.

@@ -37,10 +37,13 @@ export function catalog(sql) {
           !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid search');
       return sql`
         SELECT e.id, e.title, e.description, e.categories, e.created_at,
-               e.active_revision, latest.status, latest.revision
+               e.active_revision, latest.status, latest.revision,
+               active.duration_ms, active.updated_at AS generated_at
         FROM episodes e
         JOIN LATERAL (SELECT revision, status FROM episode_revisions
                       WHERE episode_id = e.id ORDER BY revision DESC LIMIT 1) latest ON true
+        LEFT JOIN episode_revisions active ON active.episode_id = e.id
+          AND active.revision = e.active_revision AND active.status = 'ready'
         WHERE e.deleted_at IS NULL
           AND (${search} = '' OR position(lower(${search}) in lower(e.title || ' ' || e.description)) > 0)
           AND (${category} = '' OR ${category} = ANY(e.categories))
@@ -53,7 +56,8 @@ export function catalog(sql) {
       const rows = await sql`
         SELECT e.id, e.title, e.description, e.categories, e.active_revision,
                latest.revision, latest.status, latest.script, latest.error_code,
-               active.audio_key, active.duration_ms
+               active.audio_key, active.duration_ms, active.updated_at AS generated_at,
+               CASE WHEN active.revision <> latest.revision THEN active.script END AS active_script
         FROM episodes e
         JOIN LATERAL (SELECT revision, status, script, error_code FROM episode_revisions
                       WHERE episode_id = e.id ORDER BY revision DESC LIMIT 1) latest ON true
