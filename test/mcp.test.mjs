@@ -65,6 +65,7 @@ test('OAuth consent form permits same-origin browser POST, retains nonce and ori
     await handler({method:'GET',query:{route:'authorize',client_id:CLIENT,redirect_uri:REDIRECT,response_type:'code',resource:config.resource,code_challenge_method:'S256',code_challenge:hash('v'.repeat(43)),state:'test',scope:READ},headers:{}},get);
     assert.equal(get.statusCode,200);
     assert.equal(get.headers['referrer-policy'],'same-origin');
+    assert.equal(get.headers['content-security-policy'],"default-src 'none'; form-action 'self' "+REDIRECT+"; frame-ancestors 'none'; base-uri 'none'");
     const cookie=get.headers['set-cookie'].split(';')[0];
     const flow=get.body.match(/name="flow" value="([^"]+)"/)[1];
     const post=async(origin,sessionCookie=cookie)=>{

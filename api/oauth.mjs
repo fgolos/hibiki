@@ -14,7 +14,7 @@ export default async function(req,res){
   if(route==='metadata'&&req.method==='GET')return res.json({issuer:c.issuer,authorization_endpoint:c.issuer+'/authorize',token_endpoint:c.issuer+'/token',response_types_supported:['code'],grant_types_supported:['authorization_code'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],scopes_supported:[READ,WRITE],authorization_response_iss_parameter_supported:true});
   try {
     if(route==='authorize'){
-      res.setHeader('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+      res.setHeader('Content-Security-Policy',"default-src 'none'; form-action 'self' "+REDIRECT+"; frame-ancestors 'none'; base-uri 'none'");
       // no-referrer on a form document makes Chromium send Origin: null on POST.
       // Send the origin on same-origin submissions; suppress it on the external callback.
       res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','same-origin');
