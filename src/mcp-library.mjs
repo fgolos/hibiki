@@ -33,19 +33,19 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
       if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
     },
     async render_episode({id,revision}){
-      if(env.HIBIKI_RENDER_ENABLED!=='true')throw Error('Rendering disabled: owner must approve TTS budget');
+      if(env.VERCEL_ENV!=='preview'||env.HIBIKI_RENDER_EPISODE_ID!==id||env.HIBIKI_RENDER_REVISION!==String(revision))throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
-      if(latest.status==='ready'||latest.status==='running')return publicRow(latest);
+      if(latest.status!=='queued')return publicRow(latest);
       const script=latest.script;
-      if(validateScript(script).length||script.utterances.length>12||script.utterances.reduce((n,u)=>n+(u.reading??u.text).length,0)>1500)throw Error('Render exceeds current trial limit');
+      if(validateScript(script).length||script.utterances.length>30||script.utterances.reduce((n,u)=>n+(u.reading??u.text).length,0)>3000)throw Error('Render exceeds current trial limit');
       // Atomic claim: concurrent calls never synthesize the same revision twice.
       const claim=await sql`UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
-      WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status IN ('queued','failed')
+      WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='queued'
       AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=r.episode_id AND e.deleted_at IS NULL)
       RETURNING revision`;
       if(!claim.length)return publicRow(await c.get(id));
       try{
-        const output=await render(script,env),key='episodes/'+id+'/'+revision+'.wav';
+        const output=await render(script,env,undefined,{maxUtterances:30,maxCharacters:3000}),key='episodes/'+id+'/'+revision+'.wav';
         await storage(env).put(key,output.bytes,'audio/wav');
         await sql.transaction([
           sql`UPDATE episode_revisions SET status='ready',audio_key=${key},duration_ms=${output.durationMs},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`,

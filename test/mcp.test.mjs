@@ -51,7 +51,7 @@ test('render disabled before database or provider access',async()=>{
 test('render failure never issues active revision update',async()=>{
   const calls=[];const sql=async(strings,...vals)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
   sql.transaction=()=>{throw Error('unexpected transaction');};
-  const ops=libraryOps(sql,{origin:'https://example.test',env:{HIBIKI_RENDER_ENABLED:'true'},render:async()=>{throw Error('provider failed');}});
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2'},render:async()=>{throw Error('provider failed');}});
   const r=await ops.render_episode({id,revision:2});assert.equal(r.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
 });
 
@@ -82,4 +82,15 @@ test('OAuth consent form permits same-origin browser POST, retains nonce and ori
   }finally{
     for(const [key,value] of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;
   }
+});
+
+test('render grant is exact, preview-only, and failed revisions cannot be retried',async()=>{
+  const grant={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2'};
+  const sql=async()=>[{id,revision:2,status:'failed',script,active_revision:1}];
+  const noRender=async()=>{throw Error('must not synthesize');};
+  const ops=libraryOps(sql,{origin:'https://example.test',env:grant,render:noRender});
+  await assert.rejects(ops.render_episode({id,revision:1}),/Rendering disabled/);
+  await assert.rejects(ops.render_episode({id:'other',revision:2}),/Rendering disabled/);
+  assert.equal((await ops.render_episode({id,revision:2})).status,'failed');
+  await assert.rejects(libraryOps(sql,{env:{...grant,VERCEL_ENV:'production'}}).render_episode({id,revision:2}),/Rendering disabled/);
 });
