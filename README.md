@@ -35,4 +35,4 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Development infrastructure provisioned. Neon database and private audio storage connected from the application code in a local smoke test (upload, exact download, anonymous denial and byte-range response). Vercel Preview credentials configured; first deployment was incorrectly classified as Production by Vercel and canceled. No active deployment or real TTS yet. See Issues for the first vertical slice.
+Protected static Production bootstrap deployed with no working data or secrets. Protected Preview connects to development Neon and private audio storage; live upload, exact download, anonymous denial and byte range verified. Preview catalog and episode page available; first original lesson stored but trial TTS rejected (HTTP 403), no audio published. Azure Speech adapter prepared, awaiting separate owner authorization and credentials. Twelve local tests passed. See Issues for the first vertical slice.
