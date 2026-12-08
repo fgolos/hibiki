@@ -35,7 +35,7 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live; actual ChatGPT OAuth/read/write/render was verified on the original #3 code. The consolidated candidate is not deployed. Selected voices and historical experiments are recorded in [voice research](docs/voice-research.md); see [current handoff](docs/continuation.md) for verified status, remaining integration/quality checks and next action.
+Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live; actual ChatGPT OAuth/read/write/render was verified on the original #3 code. The consolidated candidate has a protected MCP-only Preview; its public alias is unchanged pending authorized integration testing. Selected voices and historical experiments are recorded in [voice research](docs/voice-research.md); see [current handoff](docs/continuation.md) for verified status, remaining integration/quality checks and next action.
 
 ## Work on Hibiki
 
