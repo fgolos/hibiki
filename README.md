@@ -16,7 +16,7 @@ Hibiki is a private, cloud-first audio lesson library. ChatGPT authors the lesso
 ## MVP: one complete vertical slice
 
 - One owner, private access to application, MCP, database and audio. Separate production/dev resources; no unauthenticated read/write/audio endpoints. Never put credentials in code or logs.
-- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private Neon Object Storage for audio, with expiring signed URLs and byte-range playback; no Vercel Blob or Supabase. Azure Speech TTS is the initial candidate, subject to live verification. No LLM API.
+- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private Neon Object Storage for audio, with expiring signed URLs and byte-range playback; no Vercel Blob or Supabase. Azure Speech TTS is verified for the initial Preview pilot. No LLM API.
 - One concise validated scenario format; ordered utterances with stable IDs, locale, display text, optional translation and confirmed pronunciation override, voice, pace and pause after. Explicit repetitions via the ordered script, not a pedagogical algorithm.
 - Minimal catalog: episode stable ID, title, description, timestamps, multiple categories, script, current playable revision and render job state. No raw conversation or textbook uploads.
 - MCP: create from script, get including script and status, list/search, update metadata/script, retry rendering, manage categories, delete with owner intent. Use stable IDs, bounded inputs, idempotent create and retry. Tool availability and OAuth acceptance must be proven in actual ChatGPT.
@@ -35,4 +35,10 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Protected static Production bootstrap deployed with no working data or secrets. Protected Preview connects to development Neon and private audio storage; live upload, exact download, anonymous denial and byte range verified. Preview catalog and episode page available. Initial Fish Audio trial failed (HTTP 403); owner-authorized Azure Speech retry on 2026-12-08 successfully rendered the first original lesson (66.55 seconds, 24 kHz mono PCM WAV). Live download and byte-range verified; first episode: https://hibiki-8w7eauajj-fgolos.vercel.app/#350f22e6-64f0-4879-9741-6c7d93c2ac28. Owner listening feedback, iPhone acceptance, MCP and editing remain outstanding. Twelve local tests passed. See Issues for the first vertical slice.
+Protected static Production bootstrap deployed with no working data or secrets. Protected Preview connects to development Neon and private audio storage; live upload, exact download, anonymous denial and byte range verified. Preview catalog and episode page available. Initial Fish Audio trial failed (HTTP 403); owner-authorized Azure Speech retry on 2026-12-08 successfully rendered the first original lesson (66.55 seconds, 24 kHz mono PCM WAV). Live download and byte-range verified; first episode: https://hibiki-8w7eauajj-fgolos.vercel.app/#350f22e6-64f0-4879-9741-6c7d93c2ac28. Owner listened successfully and reported no audio issues; iPhone-specific acceptance, MCP and editing remain outstanding. Twelve local tests passed. See Issues for the first vertical slice.
+
+## Work on Hibiki
+
+- [Project handoff / local VS Code setup](docs/continuation.md): current checkpoint, tested local mock mode, restart instructions.
+- [AGENTS.md](AGENTS.md): durable working rules for ChatGPT, Copilot, and other coding agents.
+- [MVP tracker #1](https://github.com/fgolos/hibiki/issues/1) and [UX feedback inbox #2](https://github.com/fgolos/hibiki/issues/2).
