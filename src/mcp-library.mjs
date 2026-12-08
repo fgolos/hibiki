@@ -37,12 +37,13 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
       if(latest.status!=='queued')return publicRow(latest);
+      if(grant.singleRequest&&latest.active_revision!==null)throw Error('Single-request audition requires an episode without active audio');
       const script=latest.script;
       if(validateScript(script).length||script.utterances.length>grant.maxUtterances||script.utterances.reduce((n,u)=>n+(u.reading??u.text).length,0)>grant.maxCharacters|| (grant.sample && (script.utterances.length!==1 || script.utterances[0].locale!=='ru-RU')))throw Error('Render exceeds current trial limit');
       // Atomic claim: concurrent calls never synthesize the same revision twice.
       const claim=await sql`UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
       WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='queued'
-      AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=r.episode_id AND e.deleted_at IS NULL)
+      AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=r.episode_id AND e.deleted_at IS NULL AND (${!grant.singleRequest}::boolean OR e.active_revision IS NULL))
       RETURNING revision`;
       if(!claim.length)return publicRow(await c.get(id));
       try{
@@ -51,7 +52,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         await storage(env).put(key,output.bytes,'audio/wav');
         await sql.transaction([
           sql`UPDATE episode_revisions SET status='ready',audio_key=${key},duration_ms=${output.durationMs},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`,
-          sql`UPDATE episodes SET active_revision=${revision},updated_at=now() WHERE id=${id}::uuid AND deleted_at IS NULL AND (active_revision IS NULL OR active_revision<${revision}) AND EXISTS(SELECT 1 FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='ready')`
+          sql`UPDATE episodes SET active_revision=${revision},updated_at=now() WHERE id=${id}::uuid AND deleted_at IS NULL AND (active_revision IS NULL OR (${!grant.singleRequest}::boolean AND active_revision<${revision})) AND EXISTS(SELECT 1 FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='ready')`
         ]);
         return {id,revision,status:'ready',durationMs:output.durationMs,url:link(id)};
       }catch(e){

@@ -55,6 +55,40 @@ test('render failure never issues active revision update',async()=>{
   const r=await ops.render_episode({id,revision:2});assert.equal(r.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
 });
 
+test('invalid one-request lesson audio cannot replace the active revision',async()=>{
+  const {renderSpeech,pcmToWav}=await import('../src/speech.mjs');
+  const calls=[];const sql=async(strings,...vals)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:null}]:[{revision:2}];};
+  sql.transaction=()=>{throw Error('unexpected transaction');};
+  const env={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single',AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'unit-test-key'};
+  const render=(s,e,_request,grant)=>renderSpeech(s,e,async()=>({ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(4800))}),grant);
+  const result=await libraryOps(sql,{origin:'https://example.test',env,render}).render_episode({id,revision:2});
+  assert.equal(result.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
+});
+
+test('one-request audition refuses to render over an active episode',async()=>{
+  let queries=0;const sql=async()=>{queries++;return [{id,revision:2,status:'queued',script,active_revision:1}];};
+  const env={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'};
+  const ops=libraryOps(sql,{env,render:async()=>{throw Error('must not render');}});
+  await assert.rejects(ops.render_episode({id,revision:2}),/without active audio/);
+  assert.equal(queries,1);
+});
+
+test('one-request audition keeps active-audio guards in the claim and publication updates',async()=>{
+  const calls=[];const sql=(strings,...values)=>{
+    const query=strings.join('?');calls.push({query,values});
+    if(query.includes('SELECT e.id, e.title'))return Promise.resolve([{id,revision:1,status:'queued',script,active_revision:null}]);
+    if(query.includes("SET status='running'"))return Promise.resolve([{revision:1}]);
+    return Promise.resolve([]);
+  };
+  sql.transaction=async queries=>Promise.all(queries);
+  const env={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'1',HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'};
+  const ops=libraryOps(sql,{env,origin:'https://example.test',render:async()=>({bytes:Buffer.alloc(1),durationMs:100}),storage:()=>({put:async()=>{}})});
+  assert.equal((await ops.render_episode({id,revision:1})).status,'ready');
+  for(const clause of ["SET status='running'",'SET active_revision']){
+    const call=calls.find(c=>c.query.includes(clause));assert.ok(call);assert.ok(call.values.includes(false));assert.match(call.query,/active_revision IS NULL/);
+  }
+});
+
 test('OAuth consent form permits same-origin browser POST, retains nonce and origin checks',async()=>{
   const {default:handler}=await import('../api/oauth.mjs');
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));

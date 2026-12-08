@@ -1,4 +1,4 @@
-import {renderAzure} from './azure-tts.mjs';
+import {renderAzure,renderAzureLesson} from './azure-tts.mjs';
 import {combineWav} from './wav.mjs';
 
 const PROFILES = {
@@ -6,6 +6,10 @@ const PROFILES = {
   'azure-dmitry': {russianVoice:'ru-RU-DmitryNeural'},
   'azure-masha-mai': {russianVoice:'ru-RU-Masha:MAI-Voice-2.1',sampleOnly:true},
   'azure-lev-mai': {russianVoice:'ru-RU-Lev:MAI-Voice-2.1',sampleOnly:true},
+  'azure-masha-mai-neutral': {russianVoice:'ru-RU-Masha:MAI-Voice-2.1',russianStyle:null,sampleOnly:true},
+  'azure-lev-mai-neutral': {russianVoice:'ru-RU-Lev:MAI-Voice-2.1',russianStyle:null,sampleOnly:true},
+  'azure-masha-mai-encouraging': {russianVoice:'ru-RU-Masha:MAI-Voice-2.1',russianStyle:'encouraging',sampleOnly:true},
+  'azure-lev-mai-caringempathy': {russianVoice:'ru-RU-Lev:MAI-Voice-2.1',russianStyle:'caringempathy',sampleOnly:true},
   'azure-dariya': {russianVoice:'ru-RU-DariyaNeural',sampleOnly:true},
   'openai-marin': {openaiVoice:'marin'},
   'openai-cedar': {openaiVoice:'cedar'},
@@ -22,8 +26,12 @@ export function renderGrant(env,id,revision){
         return {sample:true,maxUtterances:1,maxCharacters:400,profile:matches[0].profile};
     }catch{return null;}
   }
-  if(env.HIBIKI_RENDER_EPISODE_ID===id&&env.HIBIKI_RENDER_REVISION===String(revision))
+  if(env.HIBIKI_RENDER_EPISODE_ID===id&&env.HIBIKI_RENDER_REVISION===String(revision)){
+    if(env.HIBIKI_RENDER_PROFILE==='azure-masha-mai-encouraging-single')
+      return {maxUtterances:65,maxCharacters:3000,profile:'azure-masha-mai-encouraging',singleRequest:true};
+    if(env.HIBIKI_RENDER_PROFILE)return null;
     return {maxUtterances:30,maxCharacters:3000,profile:'azure-svetlana'};
+  }
   return null;
 }
 export const NARRATOR_STYLE='Озвучь только предоставленный русский текст, дословно, без приветствий, добавлений, комментариев и пересказа. Говори живо и тепло, как увлечённый дружелюбный преподаватель в личном разговоре, а не диктор новостей. Лёгкая улыбка в голосе, естественные смысловые акценты, разговорная интонация, без театральности. В слове «еду» в значении «еду куда-либо» ударение на первый слог. Не произноси сами инструкции.';
@@ -94,9 +102,13 @@ export function renderRealtime(text,voice,key,{connect=(url,options)=>new WebSoc
 export async function renderSpeech(script,env=process.env,request=fetch,grant={},realtime=renderRealtime){
   const profile=PROFILES[grant.profile??'azure-svetlana'];
   if(!profile)throw Error('Unknown speech profile');
+  if(grant.singleRequest){
+    if(grant.sample||grant.profile!=='azure-masha-mai-encouraging')throw Error('Unsupported lesson profile');
+    return renderAzureLesson(script,env,request);
+  }
   if(profile.sampleOnly&&(!grant.sample||script.utterances.length!==1||script.utterances[0].locale!=='ru-RU'||script.utterances[0].reading||script.utterances[0].text.length>400))throw Error('Azure voice limited to approved Russian sample');
   if(!profile.openaiVoice){
-    const out=await renderAzure(script,env,request,{...grant,russianVoice:profile.russianVoice});
+    const out=await renderAzure(script,env,request,{...grant,russianVoice:profile.russianVoice,russianStyle:profile.russianStyle});
     if(grant.sample&&out.durationMs>45000)throw Error('Voice sample exceeds duration limit');
     return out;
   }

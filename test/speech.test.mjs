@@ -77,3 +77,45 @@ test('three new Azure profiles are one-shot, Russian-only, duration bounded',asy
   await assert.rejects(renderSpeech(script,env,async()=>({ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(48000*46))}),g),/duration limit/);
  }
 });
+
+test('neutral MAI profiles render one approved Russian sample without expressive styling',async()=>{
+ const env={VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'test-key'};
+ for(const [profile,name] of [['azure-masha-mai-neutral','ru-RU-Masha:MAI-Voice-2.1'],['azure-lev-mai-neutral','ru-RU-Lev:MAI-Voice-2.1']]){
+  const g=renderGrant({...env,HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision,profile}])},id,revision);
+  let calls=0;
+  const request=async(url,options)=>{calls++;assert.ok(options.body.includes(name));assert.doesNotMatch(options.body,/express-as/);return {ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(4800))};};
+  const script={utterances:[{locale:'ru-RU',text:'Завтра я еду в Японию.'}]};
+  assert.equal((await renderSpeech(script,env,request,g)).durationMs,100);assert.equal(calls,1);
+  await assert.rejects(renderSpeech(script,env,request,{profile}),/approved/);
+ }
+});
+
+test('MAI style profiles render one approved Russian sample with the selected style',async()=>{
+ const env={VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'test-key'};
+ for(const [profile,name,style] of [['azure-masha-mai-encouraging','ru-RU-Masha:MAI-Voice-2.1','encouraging'],['azure-lev-mai-caringempathy','ru-RU-Lev:MAI-Voice-2.1','caringempathy']]){
+  const g=renderGrant({...env,HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision,profile}])},id,revision);
+  let calls=0;
+  const request=async(url,options)=>{calls++;assert.ok(options.body.includes(name));assert.ok(options.body.includes('style="'+style+'"'));return {ok:true,arrayBuffer:async()=>pcmToWav(Buffer.alloc(4800))};};
+  const script={utterances:[{locale:'ru-RU',text:'Завтра я еду в Японию.'}]};
+  assert.equal((await renderSpeech(script,env,request,g)).durationMs,100);assert.equal(calls,1);
+  await assert.rejects(renderSpeech(script,env,request,{profile}),/approved/);
+ }
+});
+
+test('unsupported full Masha lesson profile fails closed',()=>{
+ const env={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'1',HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging'};
+ assert.equal(renderGrant(env,id,revision),null);
+ assert.equal(renderGrant({...env,VERCEL_ENV:'production'},id,revision),null);
+ assert.equal(renderGrant(env,'other',revision),null);
+ assert.equal(renderGrant(env,id,2),null);
+ assert.equal(renderGrant({...env,HIBIKI_RENDER_PROFILE:'unknown'},id,revision),null);
+ assert.deepEqual(renderGrant({...env,HIBIKI_RENDER_PROFILE:''},id,revision),{maxUtterances:30,maxCharacters:3000,profile:'azure-svetlana'});
+});
+
+test('one-request lesson grant is preview-only and limited to the exact episode and revision',()=>{
+ const env={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'1',HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'};
+ assert.deepEqual(renderGrant(env,id,revision),{maxUtterances:65,maxCharacters:3000,profile:'azure-masha-mai-encouraging',singleRequest:true});
+ assert.equal(renderGrant({...env,VERCEL_ENV:'production'},id,revision),null);
+ assert.equal(renderGrant(env,'other',revision),null);
+ assert.equal(renderGrant(env,id,2),null);
+});
