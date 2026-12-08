@@ -59,11 +59,15 @@ Owner approved a single clean PR instead of draft PRs [#3](https://github.com/fg
 
 - Owner approved warning-only handling of suspicious silence and one unchanged full lesson attempt, max 30 requests. Keep hard errors for invalid format, implausibly short active speech and >=95% near-silence; retain duration, onset and percentage as numeric warnings returned on successful render. No automatic trimming, retries or voice changes. Fresh profile `azure-svetlana-listen-v3`. All 40 offline tests passed.
 
+## Listening-first successful render (2026-12-08)
+
+- Owner approved one unchanged full lesson attempt, max 30 requests. Saved revision 3 and verified exact script equality. Isolated MCP Preview `dpl_HHPjd5Cniv8zwAVXnivT7gZhRWd8` from `b4d7ce6`, READY, 401/200/404/404 checks passed. One render invocation returned ready, 305099ms, active revision 3 verified by MCP readback. Only warning: fragment 13 Nanami (5299ms total, 1120ms longest quiet span at 860ms, 68% quiet). No retry, trimming or voice changes. Owner listening acceptance pending. Normal alias restored and grant disabled; Production untouched. Stable episode link: https://hibiki-29wbahlhv-fgolos.vercel.app/#e8ee2672-d282-4eab-9288-77b578fd31ef .
+
 ## Next action
 
 1. Single consolidated [draft PR #6](https://github.com/fgolos/hibiki/pull/6): dependency and clean local install/tests/audit checks passed. No production promotion.
 2. Consolidated MCP is live on existing alias; authenticated list/get/create verified. The exact trial failed safely; do not automatically retry or deploy repeatedly.
-3. Use the saved full lesson unchanged for a fresh revision with Svetlana, pending exact bounded render approval. Avoid a new voice laboratory.
+3. Await owner listening feedback on ready full lesson revision 3; do not generate again without explicit request. Avoid a new voice laboratory.
 4. If accepted, generate next revision of ～んです with old audio preserved until ready; verify actual ChatGPT workflow and iPhone playback. Then implement manual library management and UX improvements. Keep [MVP issue #1](https://github.com/fgolos/hibiki/issues/1) open until acceptance.
 
 ## Local development and chat continuity
