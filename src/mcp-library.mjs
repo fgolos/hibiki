@@ -2,14 +2,23 @@ import { catalog } from './catalog.mjs';
 import { validateScript } from './script.mjs';
 import { renderSpeech,renderGrant,validateRenderPlan } from './speech.mjs';
 import { audioStorage } from './storage.mjs';
+import { createRenderApproval,verifyRenderApproval } from './long-render-plan.mjs';
+import { claimRenderJob } from './long-render-jobs.mjs';
 
-export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage,authorizeRender=renderGrant}={}){
+export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage,authorizeRender=renderGrant,startLongRender}={}){
   const c=catalog(sql);
   const link=id=>origin+'/#'+id;
   const publicRow=row=>{const {audio_key,...safe}=row;return {...safe,url:link(row.id)};};
   return {
     async list_episodes(args){return (await c.list(args)).map(publicRow);},
-    async get_episode({id}){const row=await c.get(id);if(!row)throw Error('Episode not found');return publicRow(row);},
+    async get_episode({id}){
+      const row=await c.get(id);if(!row)throw Error('Episode not found');
+      if(startLongRender){
+        const jobs=await sql`SELECT completed_batches,batch_count,warnings,cleanup_pending FROM render_jobs WHERE episode_id=${id}::uuid AND revision=${row.revision}`;
+        if(jobs.length)row.render_progress=jobs[0];
+      }
+      return publicRow(row);
+    },
     async create_episode({script,idempotency_key}){return publicRow(await c.create(script,idempotency_key));},
     async list_categories(){return sql`SELECT category,count(*)::int AS episodes FROM episodes CROSS JOIN LATERAL unnest(categories) AS category WHERE deleted_at IS NULL GROUP BY category ORDER BY category`;},
     async update_metadata({id,title,description,categories}){
@@ -32,7 +41,24 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       const rows=await sql`UPDATE episodes SET deleted_at=now(),updated_at=now() WHERE id=${id}::uuid AND title=${confirm_title} AND deleted_at IS NULL RETURNING id`;
       if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
     },
-    async render_episode({id,revision}){
+    async prepare_render({id,revision}){
+      if(!startLongRender)throw Error('Rendering disabled: long rendering unavailable');
+      const latest=await c.get(id);
+      if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
+      if(latest.status!=='queued')throw Error('Render unavailable: revision is not queued');
+      return createRenderApproval(env,id,revision,latest.script);
+    },
+    async render_episode({id,revision,planFingerprint}){
+      if(startLongRender){
+        const latest=await c.get(id);
+        if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
+        if(latest.status!=='queued')return publicRow(latest);
+        const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script);
+        await claimRenderJob(sql,id,revision,latest.script,plan);
+        try{await startLongRender(id,revision,plan.batches);}
+        catch{throw Error('Render start outcome unknown; manual investigation required');}
+        return {id,revision,status:'running',url:link(id),requests:plan.requests};
+      }
       const grant=authorizeRender(env,id,revision);
       if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');

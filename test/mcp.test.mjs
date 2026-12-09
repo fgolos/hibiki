@@ -46,10 +46,10 @@ async function connected(scope,ops){
   const client=new Client({name:'test',version:'1'});const [ct,st]=InMemoryTransport.createLinkedPair();
   await server.connect(st);await client.connect(ct);return {client,close:async()=>{await client.close();await server.close();}};
 }
-test('real SDK handshake lists 8 annotated tools; read-only token cannot write',async()=>{
+test('real SDK handshake lists 9 annotated tools; read-only token cannot write',async()=>{
   let calls=0;const {client,close}=await connected(READ,{list_episodes:async()=>[{id}],create_episode:async()=>{calls++;}});
   try{
-    const {tools}=await client.listTools();assert.equal(tools.length,8);
+    const {tools}=await client.listTools();assert.equal(tools.length,9);
     assert.equal(tools.find(t=>t.name==='delete_episode').annotations.destructiveHint,true);
     const r=await client.callTool({name:'list_episodes',arguments:{}});assert.equal(JSON.parse(r.content[0].text)[0].id,id);
     const denied=await client.callTool({name:'create_episode',arguments:{script,idempotency_key:'test'}});assert.equal(denied.isError,true);assert.equal(calls,0);

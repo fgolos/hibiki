@@ -35,10 +35,14 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live. The owner accepted [Active Recall with Svetlana and response cues](https://hibiki-29wbahlhv-fgolos.vercel.app/#63f81334-7a7d-4845-9291-a4f41fdc3efe); [Vocabulary in Context](https://hibiki-29wbahlhv-fgolos.vercel.app/#20621013-470d-415b-987d-4fd883f65423) was rendered locally and awaits listening. Cue support has not been deployed to the MCP Preview. Copilot SDK MCP connectivity remains unverified. See [current handoff](docs/continuation.md) for status and next action.
+Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live. The owner accepted [Active Recall with Svetlana and response cues](https://hibiki-29wbahlhv-fgolos.vercel.app/#63f81334-7a7d-4845-9291-a4f41fdc3efe); [Vocabulary in Context](https://hibiki-29wbahlhv-fgolos.vercel.app/#20621013-470d-415b-987d-4fd883f65423) was rendered locally and awaits listening. Cue support has not been deployed to the MCP Preview. A read-only Copilot SDK MCP call succeeded; ChatGPT's current end-to-end rendering remains unverified. See [current handoff](docs/continuation.md) for status and next action.
 
 ## Work on Hibiki
 
 - [Project handoff / local VS Code setup](docs/continuation.md): current checkpoint, tested local mock mode, restart instructions.
 - [AGENTS.md](AGENTS.md): durable working rules for ChatGPT, Copilot, and other coding agents.
 - [MVP tracker #1](https://github.com/fgolos/hibiki/issues/1) and [UX feedback inbox #2](https://github.com/fgolos/hibiki/issues/2).
+
+The long-render candidate is local only. It prepares a revision-specific plan before the assistant asks the owner to approve one attempt, then processes bounded batches sequentially. The plan fingerprint binds the request to that plan; it is not independent proof of human consent. Uncertain provider or workflow-start outcomes retain the global render lock for investigation, rather than risking a second synthesis. A successful render keeps the previous audio until the new WAV is stored and activated. Temporary fragments are removed after success when storage permits; `cleanup_pending` reports unfinished cleanup.
+
+The candidate needs development-only migration `db/003_long_render.sql`, an isolated MCP-only Workflow deployment, and actual Preview/ChatGPT validation before use. `scripts/prepare-mcp-build.mjs` prepares a new staging directory outside the repository; do not deploy the combined repository root to the public MCP alias. Never apply the migration to Production.

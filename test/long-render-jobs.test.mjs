@@ -1,0 +1,167 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {PGlite} from '@electric-sql/pglite';
+import {longRenderPlan} from '../src/long-render-plan.mjs';
+import {claimRenderJob,claimRenderBatch} from '../src/long-render-jobs.mjs';
+import {renderBatch,finalizeRender} from '../src/long-render-worker.mjs';
+import {combineWav} from '../src/wav.mjs';
+import {libraryOps} from '../src/mcp-library.mjs';
+
+const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
+const other='450f22e6-64f0-4879-9741-6c7d93c2ac28';
+const env={VERCEL_ENV:'preview'};
+const script={version:1,title:'Lesson',categories:[],utterances:[
+ {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
+ {id:'b',locale:'ja-JP',text:'日本語。'}
+]};
+function wav(){
+ const b=Buffer.alloc(48044);
+ b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);
+ b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+ b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);b.writeUInt16LE(2,32);
+ b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(48000,40);
+ return b;
+}
+async function setup(){
+ const db=new PGlite();
+ await db.exec((await readFile(new URL('../db/001_initial.sql',import.meta.url),'utf8')).replaceAll('\\n','\n'));
+ await db.exec(await readFile(new URL('../db/003_long_render.sql',import.meta.url),'utf8'));
+ const sql=async(strings,...values)=>{
+  const query=strings.reduce((s,part,i)=>s+(i?'$'+i:'')+part,'');
+  return (await db.query(query,values)).rows;
+ };
+ for(const [episode,key] of [[id,'one'],[other,'two']]){
+  await sql`INSERT INTO episodes(id,title,idempotency_key) VALUES (${episode}::uuid,'Lesson',${key})`;
+  await sql`INSERT INTO episode_revisions(episode_id,revision,script,status,audio_key,duration_ms)
+    VALUES (${episode}::uuid,1,${JSON.stringify(script)}::jsonb,'ready','old.wav',1000)`;
+  await sql`UPDATE episodes SET active_revision=1 WHERE id=${episode}::uuid`;
+  await sql`INSERT INTO episode_revisions(episode_id,revision,script) VALUES (${episode}::uuid,2,${JSON.stringify(script)}::jsonb)`;
+ }
+ const rows=await sql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`;
+ return {db,sql,script:rows[0].script};
+}
+function memoryStorage(){
+ const objects=new Map();
+ return {objects,adapter:()=>({
+  put:async(k,b)=>{objects.set(k,Buffer.from(b));},
+  get:async k=>{if(!objects.has(k))throw Error('Missing object');return objects.get(k);},
+  delete:async k=>{objects.delete(k);}
+ })};
+}
+test('one active job and a batch may be claimed only once',async()=>{
+ const {db,sql,script:s}=await setup();
+ try{
+  const p=longRenderPlan(s);
+  const claims=await Promise.allSettled([claimRenderJob(sql,id,2,s,p),claimRenderJob(sql,other,2,s,p)]);
+  assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);
+  const winner=claims[0].status==='fulfilled'?id:other;
+  const batches=await Promise.allSettled([claimRenderBatch(sql,winner,2,0),claimRenderBatch(sql,winner,2,0)]);
+  assert.equal(batches.filter(x=>x.status==='fulfilled').length,1);
+  const rows=await sql`SELECT count(*)::int AS n FROM render_jobs WHERE status='running'`;
+  assert.equal(rows[0].n,1);
+ }finally{await db.close();}
+});
+test('successful batches publish the complete audio and preserve old audio until finalization',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  let calls=0;
+  const render=async fragments=>{
+   calls++;const out=combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause})));
+   return {...out,warnings:[]};
+  };
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  let row=(await sql`SELECT active_revision FROM episodes WHERE id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);assert.equal(calls,1);
+  const out=await finalizeRender(sql,id,2,{env,storage:store.adapter});
+  assert.equal(out.status,'ready');assert.equal(out.durationMs,6056);assert.equal(out.cleanupPending,false);
+  row=(await sql`SELECT e.active_revision,r.status,r.audio_key FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,2);assert.equal(row.status,'ready');
+  assert.ok(store.objects.has(row.audio_key));
+  assert.equal(store.objects.size,1);
+  await assert.rejects(claimRenderJob(sql,id,2,s,longRenderPlan(s)),/unavailable/);
+ }finally{await db.close();}
+});
+test('multi-batch rendering preserves order, cues and pauses across batch boundaries',async()=>{
+ const {db,sql}=await setup(),store=memoryStorage();
+ try{
+  const many={...script,utterances:Array.from({length:31},(_,i)=>({
+   id:String(i),locale:i%2?'ja-JP':'ru-RU',text:i%2?'日。':'Да.',
+   ...(i===29?{pauseAfterMs:2000,responseCueBeforePause:true}:{})
+  }))};
+  await sql`UPDATE episode_revisions SET script=${JSON.stringify(many)}::jsonb WHERE episode_id=${id}::uuid AND revision=2`;
+  const s=(await sql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0].script;
+  const p=longRenderPlan(s);assert.equal(p.batches,2);
+  await claimRenderJob(sql,id,2,s,p);
+  const seen=[];
+  const render=async fragments=>{
+   seen.push(fragments.map(f=>f.utteranceIds[0]));
+   return {...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),warnings:[]};
+  };
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  await assert.rejects(renderBatch(sql,id,2,0,{env,storage:store.adapter,render}),/already claimed/);
+  await renderBatch(sql,id,2,1,{env,storage:store.adapter,render});
+  const out=await finalizeRender(sql,id,2,{env,storage:store.adapter});
+  assert.deepEqual(seen.flat(),Array.from({length:31},(_,i)=>String(i)));
+  assert.equal(out.durationMs,33056);
+ }finally{await db.close();}
+});
+test('cleanup failure is reported without undoing playable audio',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  const render=async fragments=>({...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),warnings:[]});
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  const failingStorage=()=>({...store.adapter(),delete:async()=>{throw Error('cleanup unavailable');}});
+  const result=await finalizeRender(sql,id,2,{env,storage:failingStorage});
+  assert.equal(result.status,'ready');assert.equal(result.cleanupPending,true);
+  const row=(await sql`SELECT e.active_revision,j.cleanup_pending FROM episodes e JOIN render_jobs j ON j.episode_id=e.id AND j.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,2);assert.equal(row.cleanup_pending,true);
+ }finally{await db.close();}
+});
+test('known failure preserves old audio and unknown outcome retains the global lock',async()=>{
+ for(const known of [true,false]){
+  const {db,sql,script:s}=await setup();
+  try{
+   await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+   let calls=0,waited=0;
+   await assert.rejects(renderBatch(sql,id,2,0,{env,storage:memoryStorage().adapter,
+    render:async()=>{calls++;throw Object.assign(Error('provider failure'),known?{statusCode:429}:{});},
+    wait:async ms=>{waited+=ms;}}));
+   const row=(await sql`SELECT e.active_revision,r.status,j.status AS job_status,j.started_batch FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 JOIN render_jobs j ON j.episode_id=r.episode_id AND j.revision=r.revision WHERE e.id=${id}::uuid`)[0];
+   assert.equal(calls,1);assert.equal(row.active_revision,1);
+   assert.equal(row.status,known?'failed':'running');assert.equal(row.job_status,known?'failed':'running');
+   assert.equal(waited,known?60000:0);
+   if(!known)await assert.rejects(claimRenderJob(sql,other,2,s,longRenderPlan(s)),/unavailable/);
+  }finally{await db.close();}
+ }
+});
+test('prepared approval starts the exact revision once and rejects changed or missing approval',async()=>{
+ const {db,sql}=await setup();
+ const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
+ let starts=0;
+ const ops=libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{starts++;}});
+ try{
+  const plan=await ops.prepare_render({id,revision:2});
+  await assert.rejects(ops.render_episode({id,revision:2}),/confirmation missing/);
+  await assert.rejects(ops.render_episode({id:other,revision:2,planFingerprint:plan.planFingerprint}),/confirmation missing/);
+  const [a,b]=await Promise.allSettled([
+   ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint}),
+   ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint})
+  ]);
+  assert.ok([a,b].some(r=>r.status==='fulfilled'&&r.value.status==='running'));
+  assert.equal(starts,1);
+ }finally{await db.close();}
+});
+test('an uncertain workflow start never frees the job for another render',async()=>{
+ const {db,sql}=await setup();
+ const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
+ const ops=libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{throw Error('timeout');}});
+ try{
+  const plan=await ops.prepare_render({id,revision:2});
+  await assert.rejects(ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint}),/outcome unknown/);
+  const otherPlan=await ops.prepare_render({id:other,revision:2});
+  await assert.rejects(ops.render_episode({id:other,revision:2,planFingerprint:otherPlan.planFingerprint}),/another render is running/);
+ }finally{await db.close();}
+});

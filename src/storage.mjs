@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 // Keep object keys (not temporary URLs) in the database. Never return credentials.
@@ -21,6 +21,17 @@ export function audioStorage(env = process.env) {
     },
     async url(Key, expiresIn = 3600) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn });
+    },
+    async get(Key) {
+      const url = await getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: 300 });
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Audio download failed: ' + response.status);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    async delete(Key) {
+      const url = await getSignedUrl(client, new DeleteObjectCommand({ Bucket, Key }), { expiresIn: 300 });
+      const response = await fetch(url, { method: 'DELETE' });
+      if (!response.ok) throw new Error('Temporary audio cleanup failed: ' + response.status);
     }
   };
 }
