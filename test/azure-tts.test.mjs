@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {utteranceSSML,renderAzure,planFragments,checkSpeechClip,LIMITS} from '../src/azure-tts.mjs';
+import {utteranceSSML,renderAzure,planFragments,checkSpeechClip,LIMITS,MASHA_PROFILE} from '../src/azure-tts.mjs';
 import {readWav} from '../src/wav.mjs';
 
 function wav(ms=1000,{amplitude=3000,rate=24000,quietFrom=Infinity,quietTo=Infinity,gaps=[]}={}){
@@ -30,6 +30,18 @@ test('three fixed voices, standard Svetlana, Japanese reading/rate and escaped X
  assert.match(n,/ja-JP-NanamiNeural/);assert.match(n,/rate="-12%"/);assert.match(n,/あした/);assert.doesNotMatch(n,/明日|express-as/);
  assert.match(utteranceSSML(ja('c','質問',{voice:'speaker-b'})),/ja-JP-KeitaNeural/);
 });
+test('Masha profile uses one encouraging Russian voice while keeping Japanese SSML unchanged',()=>{
+ const m=utteranceSSML(ru('a','Привет & <мир>'),MASHA_PROFILE);
+ assert.match(m,/ru-RU-Masha:MAI-Voice-2\.1/);
+ assert.match(m,/<mstts:express-as style="encouraging">Привет &amp; &lt;мир&gt;<\/mstts:express-as>/);
+ assert.doesNotMatch(m,/Svetlana|ja-JP|Keita/);
+ const n=utteranceSSML(ja('b','明日',{rate:.88}),MASHA_PROFILE);
+ assert.match(n,/ja-JP-NanamiNeural/);
+ assert.match(n,/rate="-12%"/);
+ assert.doesNotMatch(n,/Masha|MAI|express-as/);
+ const fragments=planFragments({utterances:[ru('r','Привет.'),ja('j','明日。',{rate:.88})]},LIMITS,MASHA_PROFILE);
+ assert.deepEqual(fragments.map(f=>[f.locale,f.voice]),[['ru-RU','ru-RU-Masha:MAI-Voice-2.1'],['ja-JP','ja-JP-NanamiNeural']]);
+});
 test('group compatible adjacent utterances, never cross explicit pauses, voice, language or rate boundaries',()=>{
  const script={utterances:[ru('a','Вопрос.'),ru('b','Слушай.',{pauseAfterMs:7000}),ru('c','Ответ.'),
  ja('d','明日。',{reading:'あした。',rate:.88}),ja('e','行きます。',{rate:.88,translation:'Не озвучивать'}),
@@ -49,6 +61,8 @@ test('preflight refuses mixed speech, unavailable voices/rates and oversized fra
   Array.from({length:31},(_,i)=>ru(String(i),'Да.',{pauseAfterMs:30000}))
  ];
  for(const utterances of invalid)await assert.rejects(renderAzure({utterances},env,()=>{throw Error('unexpected network');},LIMITS,clock()),e=>e.message!=='unexpected network');
+ const cueLimits={...LIMITS,maxDurationMs:57};
+ await assert.rejects(renderAzure({utterances:[ru('cue','Ответ.',{pauseAfterMs:1,responseCueBeforePause:true})]},env,()=>{throw Error('unexpected network');},cueLimits,clock()),/duration limit/);
 });
 test('Azure client fails closed when unconfigured',async()=>{
  await assert.rejects(renderAzure({utterances:[]},{},()=>{throw Error('unexpected network')}),/not configured/);
@@ -68,6 +82,25 @@ test('sequential F0-paced requests preserve order, one voice per request, local 
  assert.ok(pcm.subarray(48000,48000*8).every(b=>b===0));
  assert.notEqual(pcm.readInt16LE(48000*8),0);
  assert.ok(pcm.subarray(-48000).every(b=>b===0));
+});
+test('Masha render sends separate language-specific requests and never retries',async()=>{
+ const bodies=[];
+ const script={utterances:[ru('r','Привет.',{pauseAfterMs:3000}),ja('j','明日。',{rate:.88})]};
+ const grant={...LIMITS,profile:MASHA_PROFILE};
+ const result=await renderAzure(script,env,async(_url,options)=>{bodies.push(options.body);return success(wav());},grant,clock());
+ assert.equal(bodies.length,2);
+ assert.match(bodies[0],/ru-RU-Masha:MAI-Voice-2\.1/);
+ assert.match(bodies[0],/express-as style="encouraging"/);
+ assert.doesNotMatch(bodies[0],/ja-JP|Nanami/);
+ assert.match(bodies[1],/ja-JP-NanamiNeural/);
+ assert.doesNotMatch(bodies[1],/Masha|MAI|express-as/);
+ assert.equal(result.durationMs,5000);
+});
+test('render assembles response cue before the pause without sending it to Azure',async()=>{
+ const bodies=[];
+ const result=await renderAzure({utterances:[ru('r','Ответь.',{pauseAfterMs:4000,responseCueBeforePause:true})]},env,async(_url,options)=>{bodies.push(options.body);return success(wav());},LIMITS,clock());
+ assert.equal(bodies.length,1);assert.doesNotMatch(bodies[0],/cue|932|responseCue/);
+ assert.equal(result.durationMs,5056);
 });
 test('rate limit holds across a long mock render; no retries or parallelism',async()=>{
  const c=clock(),starts=[];let inflight=0;
@@ -112,6 +145,16 @@ test('bounded deadline and total duration stop before succeeding or issuing furt
  const c=clock();calls=0;
  await assert.rejects(renderAzure(script,env,async()=>{calls++;c.advance(225001);return success(wav());},LIMITS,c),e=>e.statusCode==='render_deadline');
  assert.equal(calls,1);
+});
+
+test('explicit local grant can render past the default processing deadline',async()=>{
+ const c=clock(),starts=[];
+ const script={utterances:Array.from({length:66},(_,i)=>i%2?ja(String(i),'日。'):ru(String(i),'Да.'))};
+ const grant={...LIMITS,maxUtterances:66,maxFragments:66,maxProcessingMs:null};
+ await renderAzure(script,env,async()=>{starts.push(c.now());return success(wav());},grant,c);
+ assert.equal(starts.length,66);
+ assert.ok(starts.at(-1)>225000);
+ for(let i=1;i<starts.length;i++)assert.ok(starts[i]-starts[i-1]>=3500);
 });
 
 test('suspicious silence warns and render continues without retry',async()=>{

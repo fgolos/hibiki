@@ -1,23 +1,33 @@
-import { combineWav, readWav } from './wav.mjs';
+import { combineWav, readWav, RESPONSE_CUE_DURATION_MS } from './wav.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const SPEECH_PROFILE = 'azure-svetlana-listen-v3';
+export const MASHA_PROFILE = 'azure-masha-mai-encouraging-v1';
 export const LIMITS = Object.freeze({maxUtterances:65,maxCharacters:3000,maxFragments:45,maxDurationMs:900000});
 const MAX_FRAGMENT_CHARACTERS=600;
 const MAX_CLIP_MS=120000;
 const REQUEST_INTERVAL_MS=3500; // <=18 starts in any rolling 60s for this one render.
 const DEADLINE_MS=225000;
 const RUSSIAN='ru-RU-SvetlanaNeural';
+const MASHA='ru-RU-Masha:MAI-Voice-2.1';
 const JAPANESE={default:'ja-JP-NanamiNeural','speaker-b':'ja-JP-KeitaNeural'};
+const RUSSIAN_VOICES=Object.freeze({
+  [SPEECH_PROFILE]:{voice:RUSSIAN},
+  [MASHA_PROFILE]:{voice:MASHA,style:'encouraging'}
+});
 const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const fail=(code,message)=>Object.assign(Error(message),{statusCode:code});
 
-function speechUtterance(u){
+function speechUtterance(u,profile){
   if(!['ru-RU','ja-JP'].includes(u.locale))throw Error('Unsupported speech locale');
+  const russian=RUSSIAN_VOICES[profile];
+  if(!russian)throw Error('Unsupported speech profile');
   const rate=u.rate??1, text=u.reading??u.text;
   if(typeof text!=='string'||!/[\p{L}\p{N}]/u.test(text)||text.length>MAX_FRAGMENT_CHARACTERS)throw Error('Invalid speech fragment length');
   if(!Number.isFinite(rate)||rate<0.5||rate>1.5)throw Error('Invalid speech rate');
   if(!Number.isInteger(u.pauseAfterMs??0)||(u.pauseAfterMs??0)<0||(u.pauseAfterMs??0)>30000)throw Error('Invalid pause');
+  if(u.responseCueBeforePause!==undefined&&typeof u.responseCueBeforePause!=='boolean')throw Error('Invalid response cue');
+  if(u.responseCueBeforePause===true&&(u.pauseAfterMs??0)<=0)throw Error('Response cue requires a positive pause');
   if(u.locale==='ru-RU'){
     if(u.reading!==undefined||u.voice!==undefined||rate!==1)throw Error('Russian narrator uses default pace and no reading or speaker override');
     if(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))throw Error('Russian speech must not contain Japanese text');
@@ -25,24 +35,24 @@ function speechUtterance(u){
     if(u.voice!==undefined&&u.voice!=='speaker-b')throw Error('Unsupported Japanese speaker');
     if(/\p{Script=Cyrillic}/u.test(text))throw Error('Japanese speech must not contain Russian text');
   }
-  return {locale:u.locale,voice:u.locale==='ru-RU'?RUSSIAN:JAPANESE[u.voice??'default'],rate,text,pauseAfterMs:u.pauseAfterMs??0};
+  return {locale:u.locale,voice:u.locale==='ru-RU'?russian.voice:JAPANESE[u.voice??'default'],style:u.locale==='ru-RU'?russian.style:undefined,rate,text,pauseAfterMs:u.pauseAfterMs??0,responseCueBeforePause:u.responseCueBeforePause??false};
 }
 
 // Group only adjacent compatible utterances. A pause, speaker, language or rate
 // change is a hard boundary. Never rewrite content or synthesize display translations.
-export function planFragments(script,limits=LIMITS){
+export function planFragments(script,limits=LIMITS,profile=limits.profile??SPEECH_PROFILE){
   if(!Array.isArray(script.utterances)||!script.utterances.length||script.utterances.length>limits.maxUtterances)throw Error('Render exceeds utterance limit');
-  const fragments=[];let pauses=0;
+  const fragments=[];let pauses=0,cueDuration=0;
   for(const u of script.utterances){
-    const f=speechUtterance(u);pauses+=f.pauseAfterMs;
+    const f=speechUtterance(u,profile);pauses+=f.pauseAfterMs;if(f.responseCueBeforePause)cueDuration+=RESPONSE_CUE_DURATION_MS;
     const prev=fragments.at(-1);
-    if(prev&&prev.voice===f.voice&&prev.locale===f.locale&&prev.rate===f.rate&&!prev.pauseAfterMs&&prev.text.length+1+f.text.length<=MAX_FRAGMENT_CHARACTERS){
-      prev.text+=' '+f.text;prev.pauseAfterMs=f.pauseAfterMs;prev.utteranceIds.push(u.id);
+    if(prev&&prev.voice===f.voice&&prev.locale===f.locale&&prev.rate===f.rate&&prev.style===f.style&&!prev.pauseAfterMs&&prev.text.length+1+f.text.length<=MAX_FRAGMENT_CHARACTERS){
+      prev.text+=' '+f.text;prev.pauseAfterMs=f.pauseAfterMs;prev.responseCueBeforePause=f.responseCueBeforePause;prev.utteranceIds.push(u.id);
     }else fragments.push({...f,utteranceIds:[u.id]});
   }
   if(fragments.reduce((n,f)=>n+f.text.length,0)>limits.maxCharacters)throw Error('Render exceeds character limit');
   if(fragments.length>limits.maxFragments)throw Error('Render exceeds fragment limit');
-  if(pauses>=limits.maxDurationMs)throw Error('Render exceeds duration limit');
+  if(pauses+cueDuration>=limits.maxDurationMs)throw Error('Render exceeds duration limit');
   return fragments;
 }
 
@@ -50,13 +60,14 @@ export function fragmentSSML(f){
   const content=escapeXml(f.text);
   const head='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"';
   if(f.locale==='ru-RU'){
+    if(f.style)return head+' xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="ru-RU"><voice name="'+f.voice+'"><mstts:express-as style="'+f.style+'">'+content+'</mstts:express-as></voice></speak>';
     return head+' xml:lang="ru-RU"><voice name="'+RUSSIAN+'">'+content+'</voice></speak>';
   }
   const rate=Math.round((f.rate-1)*100);
   return head+' xml:lang="ja-JP"><voice name="'+f.voice+'"><prosody rate="'+(rate>=0?'+':'')+rate+'%">'+content+'</prosody></voice></speak>';
 }
 
-export function utteranceSSML(u){return fragmentSSML(speechUtterance(u));}
+export function utteranceSSML(u,profile=SPEECH_PROFILE){return fragmentSSML(speechUtterance(u,profile));}
 
 // Heuristic rejection of clearly broken clips, not proof of pronunciation or fidelity.
 // Inspect provider audio BEFORE intentional pedagogical pauses are appended.
@@ -91,7 +102,7 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
   const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
   const fragments=planFragments(script,limits);
-  const deadline=now()+DEADLINE_MS;
+  const deadline=limits.maxProcessingMs===null?Infinity:now()+(limits.maxProcessingMs??DEADLINE_MS);
   let nextStart=now(),totalMs=0;
   const clips=[],warnings=[];
   for(const [index,fragment] of fragments.entries()){
@@ -109,10 +120,10 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
     const bytes=await r.arrayBuffer();
     if(now()>=deadline)throw fail('render_deadline','Render deadline');
     // Numeric diagnostics only: no learner text, SSML, provider response or credentials.
-    try{totalMs+=checkSpeechClip(bytes,fragment.text,metrics=>warnings.push({fragmentIndex:index+1,...metrics}))+fragment.pauseAfterMs;}
+    try{totalMs+=checkSpeechClip(bytes,fragment.text,metrics=>warnings.push({fragmentIndex:index+1,...metrics}))+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);}
     catch(e){e.fragmentIndex=index+1;throw e;}
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
-    clips.push({bytes,pauseAfterMs:fragment.pauseAfterMs});
+    clips.push({bytes,pauseAfterMs:fragment.pauseAfterMs,responseCueBeforePause:fragment.responseCueBeforePause});
   }
   return {...combineWav(clips),warnings};
 }

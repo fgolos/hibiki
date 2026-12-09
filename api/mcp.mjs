@@ -8,7 +8,7 @@ const id=z.string().uuid(), revision=z.number().int().min(1).max(1000000);
 const title=z.string().trim().min(1).max(160), description=z.string().max(2000);
 const categories=z.array(z.string().trim().min(1).max(80)).max(12);
 const script=z.object({version:z.literal(1),title,description:description.optional(),categories,utterances:z.array(z.object({
-  id:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),locale:z.enum(['ja-JP','ru-RU','en-US']),text:z.string().min(1).max(2000),reading:z.string().min(1).max(2000).optional(),translation:z.string().min(1).max(2000).optional(),voice:z.enum(['speaker-b']).optional(),rate:z.number().min(0.5).max(1.5).optional(),pauseAfterMs:z.number().int().min(0).max(30000).optional()
+  id:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),locale:z.enum(['ja-JP','ru-RU','en-US']),text:z.string().min(1).max(2000),reading:z.string().min(1).max(2000).optional(),translation:z.string().min(1).max(2000).optional(),voice:z.enum(['speaker-b']).optional(),rate:z.number().min(0.5).max(1.5).optional(),pauseAfterMs:z.number().int().min(0).max(30000).optional(),responseCueBeforePause:z.boolean().optional()
 }).strict()).min(1).max(200)}).strict();
 const tools=[
   ['list_episodes','Find episodes by title/description or category; returns stable IDs, status and links.',{search:z.string().max(160).optional(),category:z.string().max(80).optional(),limit:z.number().int().min(1).max(100).optional()},false,false,true],

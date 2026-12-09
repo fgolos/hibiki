@@ -16,6 +16,7 @@
 - Example: contrast a neutral announcement of travel plans with the same fact offered as context for an open suitcase. Explain what changed and what did not; acknowledge both forms can be grammatical.
 - Verify context-specific kanji readings; use a reading override only if necessary. Verify Russian lexical stress (e.g. е́ду vs еду́) and prefer natural unambiguous rephrasing if an engine misreads a word. Do not claim pitch accent or pronunciation validation from text alone.
 - State tasks clearly, give realistic answer pauses and model responses *after* the pause. Repetition has a learning purpose, not a mechanical quota.
+- Mark only learner-response pauses with `responseCueBeforePause: true`; leave ordinary transitions unmarked. Hibiki places the short cue before the authored response window.
 
 ## Before audio generation
 1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.

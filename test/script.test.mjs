@@ -15,6 +15,16 @@ test('duplicate IDs, unsupported locale and malformed timing rejected', () => {
   s.utterances[1].pauseAfterMs = -100;
   assert.equal(validateScript(s).length, 4);
 });
+test('response cue is optional and requires a positive learner-response pause',()=>{
+  const s=fixture();
+  s.utterances[1].pauseAfterMs=4000;
+  s.utterances[1].responseCueBeforePause=true;
+  assert.deepEqual(validateScript(s),[]);
+  s.utterances[1].pauseAfterMs=0;
+  assert.ok(validateScript(s).some(e=>e.includes('requires a positive pause')));
+  s.utterances[1].responseCueBeforePause='yes';
+  assert.ok(validateScript(s).some(e=>e.includes('must be boolean')));
+});
 test('unbounded input rejected', () => {
   const s = fixture();
   s.utterances[0].text = 'a'.repeat(30001);
