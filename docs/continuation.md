@@ -1,6 +1,6 @@
 # Hibiki — project handoff
 
-**Last updated: 2026-12-08.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+**Last updated: 2026-12-09.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
 ## Current direction
 
@@ -63,12 +63,11 @@ Owner approved a single clean PR instead of draft PRs [#3](https://github.com/fg
 
 - Owner approved one unchanged full lesson attempt, max 30 requests. Saved revision 3 and verified exact script equality. Isolated MCP Preview `dpl_HHPjd5Cniv8zwAVXnivT7gZhRWd8` from `b4d7ce6`, READY, 401/200/404/404 checks passed. One render invocation returned ready, 305099ms, active revision 3 verified by MCP readback. Only warning: fragment 13 Nanami (5299ms total, 1120ms longest quiet span at 860ms, 68% quiet). No retry, trimming or voice changes. Owner listening acceptance pending. Normal alias restored and grant disabled; Production untouched. Stable episode link: https://hibiki-29wbahlhv-fgolos.vercel.app/#e8ee2672-d282-4eab-9288-77b578fd31ef .
 
-## Next action
+## Owner feedback and merge preparation (2026-12-09)
 
-1. Single consolidated [draft PR #6](https://github.com/fgolos/hibiki/pull/6): dependency and clean local install/tests/audit checks passed. No production promotion.
-2. Consolidated MCP is live on existing alias; authenticated list/get/create verified. The exact trial failed safely; do not automatically retry or deploy repeatedly.
-3. Await owner listening feedback on ready full lesson revision 3; do not generate again without explicit request. Avoid a new voice laboratory.
-4. If accepted, generate next revision of ～んです with old audio preserved until ready; verify actual ChatGPT workflow and iPhone playback. Then implement manual library management and UX improvements. Keep [MVP issue #1](https://github.com/fgolos/hibiki/issues/1) open until acceptance.
+- Owner listened to ready revision 3: audio broadly acceptable (one Russian stress error), but theoretical narration felt fragmented and robotic. No further voice experiments. Prioritize personalized practice over lectures: Active Recall first, then evaluate Dialogue Immersion, Shadowing and Mini Stories on ～んです.
+- Fresh local npm ci --ignore-scripts, 40/40 tests, npm audit --omit=dev --audit-level=high: zero vulnerabilities. Vercel Git deployment context confirms Hibiki is not Git-linked; merge does not itself deploy to Production.
+- Next: consolidate PR #6 into main after owner approval, then prepare one Active Recall script (14 situations, natural Japanese, 8–10s response pauses, 5–7 min target). Validate and obtain exact bounded render authorization; no new paid calls, automatic retries or architecture changes. Current public MCP alias still uses the older disabled candidate, so a separate approved Preview runtime update is needed before rendering. Keep MVP #1 open; iPhone acceptance remains outstanding.
 
 ## Local development and chat continuity
 
