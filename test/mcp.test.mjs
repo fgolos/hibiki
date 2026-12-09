@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {makeServer,boundedMcpBody} from '../api/mcp.mjs';
-import {authConfig,READ,WRITE,CLIENT,REDIRECT,hash,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
-import {SPEECH_PROFILE,renderAzure} from '../src/azure-tts.mjs';
+import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChallenge,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
+import {LIMITS,SPEECH_PROFILE,renderAzure} from '../src/azure-tts.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const config=authConfig(env);
@@ -19,12 +19,26 @@ test('OAuth fails closed in production/unconfigured, checks PKCE and callback',(
   const b={grant_type:'authorization_code',client_id:CLIENT,redirect_uri:REDIRECT,resource:config.resource,code:hash('code'),code_verifier:'v'.repeat(43)};
   assert.ok(tokenRequest(b,config));assert.ok(!tokenRequest({...b,code_verifier:'short'},config));
 });
+test('Copilot OAuth permits only a loopback callback and binds PKCE to its client and redirect',()=>{
+  const redirect='http://127.0.0.1:33418/';
+  const q={client_id:COPILOT_CLIENT,redirect_uri:redirect,response_type:'code',resource:config.resource,code_challenge_method:'S256',code_challenge:hash('v'.repeat(43)),state:'test',scope:READ+' '+WRITE};
+  assert.equal(authorizationRequest(q,config),READ+' '+WRITE);
+  for(const change of [{redirect_uri:'https://example.test/callback'},{redirect_uri:'http://localhost:33418/'},{redirect_uri:'http://127.0.0.1/'},{redirect_uri:'http://127.0.0.1:33418/callback'},{redirect_uri:'http://user@127.0.0.1:33418/'}])assert.ok(!authorizationRequest({...q,...change},config));
+  assert.ok(!authorizationRequest({...q,client_id:CLIENT},config));
+  const bound=bindCodeChallenge(q.code_challenge,COPILOT_CLIENT,redirect);
+  assert.equal(bound,bindCodeChallenge(hash('v'.repeat(43)),COPILOT_CLIENT,redirect));
+  assert.notEqual(bound,bindCodeChallenge(q.code_challenge,COPILOT_CLIENT,'http://127.0.0.1:33419/'));
+  assert.notEqual(bound,bindCodeChallenge(q.code_challenge,CLIENT,redirect));
+  assert.notEqual(bound,bindCodeChallenge(hash('wrong-verifier'),COPILOT_CLIENT,redirect));
+});
 test('access tokens reject tampering, wrong audience and expiry',()=>{
   const claims={iss:config.issuer,aud:config.resource,sub:'owner',client_id:CLIENT,scope:READ,exp:now()+60};
   const token=config.sign('access',claims);
   const access=t=>config.access({headers:{authorization:'Bearer '+t}});
   assert.deepEqual(access(token),claims);assert.ok(!access(token+'x'));
-  for(const change of [{aud:'other'},{exp:now()-1},{sub:'other'},{scope:'admin'}])assert.ok(!access(config.sign('access',{...claims,...change})));
+  const copilotClaims={...claims,client_id:COPILOT_CLIENT};
+  assert.deepEqual(access(config.sign('access',copilotClaims)),copilotClaims);
+  for(const change of [{aud:'other'},{exp:now()-1},{sub:'other'},{scope:'admin'},{client_id:'other'}])assert.ok(!access(config.sign('access',{...claims,...change})));
   assert.ok(!access(config.sign('flow',claims)));
 });
 async function connected(scope,ops){
@@ -43,11 +57,22 @@ test('real SDK handshake lists 8 annotated tools; read-only token cannot write',
 });
 test('write token sends original structured utterances and stable key',async()=>{
   const {client,close}=await connected(READ+' '+WRITE,{create_episode:async args=>args});
-  try{const r=await client.callTool({name:'create_episode',arguments:{script,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script,idempotency_key:'test'});}finally{await close();}
+  const scriptWithCue={...script,utterances:[...script.utterances,{id:'c',locale:'ja-JP',text:'回答。',pauseAfterMs:4000,responseCueBeforePause:true}]};
+  try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
 });
 test('render disabled before database or provider access',async()=>{
   const ops=libraryOps(()=>{throw Error('SQL should not be called');},{origin:'https://example.test',env:{}});
   await assert.rejects(ops.render_episode({id,revision:1}),/Rendering disabled/);
+});
+test('local caller can supply an exact render authorization without changing the default guard',async()=>{
+  let queries=0;
+  const sql=async()=>{queries++;return [{id,revision:1,status:'failed',script,active_revision:null}];};
+  const authorizeRender=(_env,episodeId,revision)=>episodeId===id&&revision===1?{...LIMITS,profile:SPEECH_PROFILE}:null;
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{},authorizeRender});
+  await assert.rejects(ops.render_episode({id,revision:2}),/Rendering disabled/);
+  assert.equal(queries,0);
+  assert.equal((await ops.render_episode({id,revision:1})).status,'failed');
+  assert.equal(queries,1);
 });
 test('render failure never issues active revision update',async()=>{
   const calls=[];const sql=async(strings,...vals)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
@@ -80,6 +105,20 @@ test('OAuth consent form permits same-origin browser POST, retains nonce and ori
     assert.equal((await post('https://other.test')).body,'Invalid origin');
     assert.equal((await post('null')).body,'Invalid origin');
     assert.equal((await post(config.issuer,'')).body,'Expired session');
+    const copilotGet=res();
+    await handler({method:'GET',query:{route:'authorize',client_id:COPILOT_CLIENT,redirect_uri:'http://127.0.0.1:33418/',response_type:'code',resource:config.resource,code_challenge_method:'S256',code_challenge:hash('v'.repeat(43)),state:'copilot',scope:READ+' '+WRITE},headers:{}},copilotGet);
+    assert.equal(copilotGet.statusCode,200);assert.match(copilotGet.body,/Разрешить Copilot читать и редактировать/);
+    const copilotPolicy="default-src 'none'; form-action 'self' "+REDIRECT+" http://127.0.0.1:33418/; frame-ancestors 'none'; base-uri 'none'";
+    assert.equal(copilotGet.headers['content-security-policy'],copilotPolicy);
+    const copilotCookie=copilotGet.headers['set-cookie'].split(';')[0],copilotFlow=copilotGet.body.match(/name="flow" value="([^"]+)"/)[1];
+    const copilotDenied=res();
+    await handler({method:'POST',query:{route:'authorize'},headers:{origin:config.issuer,cookie:copilotCookie},body:{flow:copilotFlow,password:'deliberately-wrong-test-password'}},copilotDenied);
+    assert.equal(copilotDenied.statusCode,403);assert.match(copilotDenied.body,/Разрешить Copilot читать и редактировать/);
+    assert.equal(copilotDenied.headers['content-security-policy'],copilotPolicy);
+    const invalidRedirect=res();
+    await handler({method:'GET',query:{route:'authorize',client_id:COPILOT_CLIENT,redirect_uri:'http://localhost:33418/',response_type:'code',resource:config.resource,code_challenge_method:'S256',code_challenge:hash('v'.repeat(43)),state:'copilot'},headers:{}},invalidRedirect);
+    assert.equal(invalidRedirect.statusCode,400);
+    assert.equal(invalidRedirect.headers['content-security-policy'],get.headers['content-security-policy']);
   }finally{
     for(const [key,value] of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;
   }

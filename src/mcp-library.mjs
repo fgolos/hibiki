@@ -3,7 +3,7 @@ import { validateScript } from './script.mjs';
 import { renderSpeech,renderGrant,validateRenderPlan } from './speech.mjs';
 import { audioStorage } from './storage.mjs';
 
-export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage}={}){
+export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage,authorizeRender=renderGrant}={}){
   const c=catalog(sql);
   const link=id=>origin+'/#'+id;
   const publicRow=row=>{const {audio_key,...safe}=row;return {...safe,url:link(row.id)};};
@@ -33,7 +33,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
     },
     async render_episode({id,revision}){
-      const grant=renderGrant(env,id,revision);
+      const grant=authorizeRender(env,id,revision);
       if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
       if(latest.status!=='queued')return publicRow(latest);

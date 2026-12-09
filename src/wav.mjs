@@ -1,4 +1,7 @@
-// Assemble complete PCM WAVE chunks without re-encoding, preserving exact pauses.
+export const RESPONSE_CUE_DURATION_MS=56;
+const RESPONSE_CUE_FREQUENCY_HZ=932;
+const RESPONSE_CUE_PEAK_AMPLITUDE=0.042;
+
 export function readWav(bytes) {
   const b = Buffer.from(bytes);
   if (b.length < 44 || b.toString('ascii',0,4)!=='RIFF' || b.toString('ascii',8,12)!=='WAVE') throw Error('Expected WAV audio');
@@ -16,15 +19,30 @@ export function readWav(bytes) {
   if(![1,2].includes(channels)||rate<8000||rate>48000||data.length%(channels*2)) throw Error('Invalid PCM format');
   return {channels,rate,data};
 }
+function responseCuePcm(rate,channels) {
+  const sampleCount=Math.round(rate*RESPONSE_CUE_DURATION_MS/1000),frameBytes=channels*2;
+  const pcm=Buffer.alloc(sampleCount*frameBytes);
+  const amplitude=Math.round(32767*RESPONSE_CUE_PEAK_AMPLITUDE);
+  for(let i=0;i<sampleCount;i++){
+    const progress=sampleCount<=1?1:i/(sampleCount-1);
+    const envelope=Math.pow(Math.sin(Math.PI*progress),2.35);
+    const value=Math.round(Math.sin(2*Math.PI*RESPONSE_CUE_FREQUENCY_HZ*i/rate)*amplitude*envelope);
+    for(let channel=0;channel<channels;channel++)pcm.writeInt16LE(value,i*frameBytes+channel*2);
+  }
+  return pcm;
+}
 export function combineWav(clips) {
   if(!clips.length) throw Error('No audio');
-  const decoded=clips.map(x=>({...readWav(x.bytes),pauseAfterMs:x.pauseAfterMs??0}));
+  const decoded=clips.map(x=>({...readWav(x.bytes),pauseAfterMs:x.pauseAfterMs??0,responseCueBeforePause:x.responseCueBeforePause===undefined?false:x.responseCueBeforePause}));
   const {channels,rate}=decoded[0], frameBytes=channels*2;
   const blocks=[];
   for(const clip of decoded) {
     if(clip.channels!==channels||clip.rate!==rate) throw Error('Inconsistent audio format');
     if(!Number.isInteger(clip.pauseAfterMs)||clip.pauseAfterMs<0||clip.pauseAfterMs>30000) throw Error('Invalid pause');
-    blocks.push(clip.data,Buffer.alloc(Math.round(rate*clip.pauseAfterMs/1000)*frameBytes));
+    if(typeof clip.responseCueBeforePause!=='boolean'||(clip.responseCueBeforePause&&clip.pauseAfterMs<=0))throw Error('Invalid response cue');
+    blocks.push(clip.data);
+    if(clip.responseCueBeforePause)blocks.push(responseCuePcm(rate,channels));
+    blocks.push(Buffer.alloc(Math.round(rate*clip.pauseAfterMs/1000)*frameBytes));
   }
   const pcm=Buffer.concat(blocks), head=Buffer.alloc(44);
   head.write('RIFF'); head.writeUInt32LE(36+pcm.length,4); head.write('WAVEfmt ',8);

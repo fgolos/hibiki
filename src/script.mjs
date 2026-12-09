@@ -27,6 +27,8 @@ export function validateScript(s) {
     if (u.voice !== undefined && !text(u.voice, 64)) errors.push(path + '.voice invalid');
     if (u.rate !== undefined && !bounded(u.rate, 0.5, 1.5)) errors.push(path + '.rate outside 0.5–1.5');
     if (u.pauseAfterMs !== undefined && (!Number.isInteger(u.pauseAfterMs) || !bounded(u.pauseAfterMs, 0, 30000))) errors.push(path + '.pauseAfterMs outside 0–30000');
+    if (u.responseCueBeforePause !== undefined && typeof u.responseCueBeforePause !== 'boolean') errors.push(path + '.responseCueBeforePause must be boolean');
+    if (u.responseCueBeforePause === true && (!Number.isInteger(u.pauseAfterMs) || u.pauseAfterMs <= 0)) errors.push(path + '.responseCueBeforePause requires a positive pauseAfterMs');
   }
   if (characters > 30000) errors.push('script exceeds 30000 text characters');
   return errors;

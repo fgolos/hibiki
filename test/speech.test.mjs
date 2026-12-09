@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {renderGrant,renderSpeech,validateRenderPlan} from '../src/speech.mjs';
-import {LIMITS,SPEECH_PROFILE} from '../src/azure-tts.mjs';
+import {LIMITS,SPEECH_PROFILE,MASHA_PROFILE} from '../src/azure-tts.mjs';
 
 const id='test-episode',revision=2;
 const approved={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:String(revision),HIBIKI_RENDER_PROFILE:SPEECH_PROFILE};
 test('new profile requires freshly authorized exact episode/revision on Preview only',()=>{
  assert.deepEqual(renderGrant(approved,id,revision),{...LIMITS,profile:SPEECH_PROFILE});
+ assert.deepEqual(renderGrant({...approved,HIBIKI_RENDER_PROFILE:MASHA_PROFILE},id,revision),{...LIMITS,profile:MASHA_PROFILE});
  for(const env of [{...approved,VERCEL_ENV:'production'},{...approved,HIBIKI_RENDER_PROFILE:undefined},{...approved,HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging-single'},{...approved,HIBIKI_RENDER_PROFILE:'azure-svetlana'},{...approved,HIBIKI_RENDER_PROFILE:'azure-masha-mai-encouraging'}])assert.equal(renderGrant(env,id,revision),null);
  assert.equal(renderGrant(approved,'other',revision),null);
  assert.equal(renderGrant(approved,id,1),null);

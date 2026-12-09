@@ -35,7 +35,7 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live; actual ChatGPT OAuth/read/write/render was verified on the original #3 code. The consolidated MCP-only Preview is now on the existing MCP alias; authenticated read/create verified. The first authorized excerpt render failed a pre-publication silence check, and no faulty audio was published. Selected voices and historical experiments are recorded in [voice research](docs/voice-research.md); see [current handoff](docs/continuation.md) for verified status, remaining integration/quality checks and next action.
+Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live. The owner accepted [Active Recall with Svetlana and response cues](https://hibiki-29wbahlhv-fgolos.vercel.app/#63f81334-7a7d-4845-9291-a4f41fdc3efe); [Vocabulary in Context](https://hibiki-29wbahlhv-fgolos.vercel.app/#20621013-470d-415b-987d-4fd883f65423) was rendered locally and awaits listening. Cue support has not been deployed to the MCP Preview. Copilot SDK MCP connectivity remains unverified. See [current handoff](docs/continuation.md) for status and next action.
 
 ## Work on Hibiki
 
