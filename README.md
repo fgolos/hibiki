@@ -9,18 +9,18 @@ Hibiki is a private, cloud-first audio lesson library. ChatGPT authors the lesso
 1. Discuss Japanese in ChatGPT; request an audio lesson when useful.
 2. ChatGPT authors complete original content: natural Japanese, context, readings, explanations, questions, pauses, voices and categories.
 3. ChatGPT sends a structured script to Hibiki via authenticated MCP.
-4. Hibiki renders exactly that script, persists progress, and returns a stable episode link. No manual transfer or developer involvement.
+4. Hibiki renders that script, persists revision status, and returns a stable episode link. No manual transfer or developer involvement.
 5. Owner listens in the private web app (iPhone first); edits title, categories, or deletes lessons.
 6. ChatGPT can search the same library, read scripts, revise lessons and regenerate affected audio. Failed revisions never replace the last successful audio.
 
 ## MVP: one complete vertical slice
 
 - One owner, private access to application, MCP, database and audio. Separate production/dev resources; no unauthenticated read/write/audio endpoints. Never put credentials in code or logs.
-- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private Neon Object Storage for audio, with expiring signed URLs and byte-range playback; no Vercel Blob or Supabase. Azure Speech TTS is verified for the initial Preview pilot. No LLM API.
+- Vercel web app + server-side API/MCP; Neon Postgres is the source of truth. Private Neon Object Storage for audio, with expiring signed URLs and byte-range playback; no Vercel Blob or Supabase. Azure Speech TTS is verified for the initial Preview pilot. The consolidated candidate uses Svetlana, Nanami and Keita only. No LLM API.
 - One concise validated scenario format; ordered utterances with stable IDs, locale, display text, optional translation and confirmed pronunciation override, voice, pace and pause after. Explicit repetitions via the ordered script, not a pedagogical algorithm.
 - Minimal catalog: episode stable ID, title, description, timestamps, multiple categories, script, current playable revision and render job state. No raw conversation or textbook uploads.
 - MCP: create from script, get including script and status, list/search, update metadata/script, retry rendering, manage categories, delete with owner intent. Use stable IDs, bounded inputs, idempotent create and retry. Tool availability and OAuth acceptance must be proven in actual ChatGPT.
-- Generation: durable task with queued/running/ready/failed state, recoverable errors, bounded spend, per-utterance checkpoints if necessary. Preserve last playable revision until new audio is valid. No automatic rewriting or semantic assumptions.
+- Generation: queued/running/ready/failed revision state, bounded one-shot approval, sequential speech fragments and local exact pauses. No persistent fragment workflow unless real use requires it. Preserve last playable revision until new audio is valid. No automatic rewriting or semantic assumptions.
 - Private responsive library, search/categories, episode detail/shareable-to-owner link, native audio controls and seek; rename, recategorize, delete with confirmation. iPhone foreground/background/lock-screen Bluetooth checks on real device.
 - End-to-end acceptance: ChatGPT creates a small real lesson -> MCP returns job and stable link -> render succeeds -> owner opens link and plays/seeks on iPhone -> ChatGPT reads and revises an existing episode -> old version remains available during render -> updated episode plays. Repeat without opening Copilot. Mock tests plus explicit live TTS budget and real-device acceptance.
 - The first pedagogical experiment is Minna no Nihongo II lesson 26, ～んです. Review naturalness, readings, pacing and active recall with the owner. Content quality is measured by what the owner learns, not by number of generated episodes.
@@ -35,7 +35,7 @@ Only based on actual learning feedback: synchronized transcript/ruby, individual
 
 ## Status
 
-Protected static Production bootstrap deployed with no working data or secrets. Protected Preview connects to development Neon and private audio storage; live upload, exact download, anonymous denial and byte range verified. Preview catalog and episode page available. Initial Fish Audio trial failed (HTTP 403); owner-authorized Azure Speech retry on 2026-12-08 successfully rendered the first original lesson (66.55 seconds, 24 kHz mono PCM WAV). Live download and byte-range verified; first episode: https://hibiki-8w7eauajj-fgolos.vercel.app/#350f22e6-64f0-4879-9741-6c7d93c2ac28. Owner listened successfully and reported no audio issues; iPhone-specific acceptance, MCP and editing remain outstanding. Twelve local tests passed. See Issues for the first vertical slice.
+Protected empty Production remains unconnected to working data. Protected web Preview and separate isolated MCP Preview are live; actual ChatGPT OAuth/read/write/render was verified on the original #3 code. The consolidated MCP-only Preview is now on the existing MCP alias; authenticated read/create verified. The first authorized excerpt render failed a pre-publication silence check, and no faulty audio was published. Selected voices and historical experiments are recorded in [voice research](docs/voice-research.md); see [current handoff](docs/continuation.md) for verified status, remaining integration/quality checks and next action.
 
 ## Work on Hibiki
 

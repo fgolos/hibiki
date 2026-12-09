@@ -9,7 +9,7 @@ const metadata = {
   id, title: 'LOCAL MOCK — ' + lesson.title,
   description: 'Локальный пример для разработки интерфейса. Аудио — 6 секунд тишины, не настоящая озвучка.',
   categories: lesson.categories, status: 'ready',
-  revision: 1, active_revision: 1, duration_ms: durationMs,
+  revision: 1, active_revision: 1, duration_ms: durationMs, generated_at: "2026-12-08T09:04:00Z",
 };
 const htmlPath = new URL('../index.html', import.meta.url);
 const rate = 24000;
@@ -34,6 +34,7 @@ const server = createServer(async (req, res) => {
     try { return send(200, 'text/html; charset=utf-8', await readFile(htmlPath)); }
     catch { return json(500, { error: 'Unable to read index.html' }); }
   }
+  if (url.pathname === '/ui.mjs') return send(200, 'text/javascript; charset=utf-8', await readFile(new URL('../ui.mjs', import.meta.url)));
   if (url.pathname === '/api/library') {
     const requested = url.searchParams.get('id');
     if (!requested) return json(200, { episodes: [metadata] });

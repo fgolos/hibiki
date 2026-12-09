@@ -11,6 +11,7 @@
 ## Writing for ears, not screens
 - Russian narration should sound like a patient, interested tutor, not a reference book. Prefer connected paragraphs, short meaningful transitions, natural speech and varied rhythm.
 - Write Japanese in Japanese (kanji/kana), and pronounce it with a Japanese native-language voice. Never write Japanese words in Cyrillic to make Russian TTS read them. Explain terms in Russian, then use short Japanese utterances for the actual forms. Keep interruptions between these parts small.
+- Keep each spoken utterance monolingual and complete. End the Russian explanation before a Japanese example; do not split one Russian sentence around a Japanese particle or ask the Russian narrator to pronounce it. Resume the Russian explanation after the example. Group whole natural phrases, not isolated word fragments.
 - A Japanese translation is optional display metadata. Speak an idiomatic Russian rendering when needed for audio-only comprehension, ideally within the explanation rather than a separate mechanical echo. Do not equate a Japanese construction with one forced Russian phrase.
 - Example: contrast a neutral announcement of travel plans with the same fact offered as context for an open suitcase. Explain what changed and what did not; acknowledge both forms can be grammatical.
 - Verify context-specific kanji readings; use a reading override only if necessary. Verify Russian lexical stress (e.g. е́ду vs еду́) and prefer natural unambiguous rephrasing if an engine misreads a word. Do not claim pitch accent or pronunciation validation from text alone.
@@ -19,7 +20,7 @@
 ## Before audio generation
 1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.
 2. Check Japanese grammar, readings, deliberate translations and language of every utterance. Remove unneeded repeated translations, abrupt jumps, false contrasts and unexplained terms.
-3. Choose confirmed voice profiles and delivery. For a new profile, compare short samples of identical text before full synthesis; check voice warmth, intelligibility, stress and natural pace.
+3. Use standard Svetlana Neural for Russian and standard Nanami/Keita for Japanese. Svetlana uses default pace. Masha MAI is deferred due to repeated provider silence failures. Set Japanese pace deliberately (0.88 was accepted in the audition). No further voice experiments unless an actual learning need arises.
 4. Preserve the complete original script as a versioned draft. Paid synthesis only for an approved bounded revision. Do not replace playable audio until the new version is ready. Never claim listened or accepted when only rendering was checked.
 5. Record actual listening feedback and adapt these guidelines as the owner's preferences become clearer.
 
