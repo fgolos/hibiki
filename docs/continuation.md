@@ -2,7 +2,17 @@
 
 **Last updated: 2026-12-10.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: long-render Preview on the MCP alias
+## Current checkpoint: long-render PR #11 (2026-12-10)
+
+- PR [#11](https://github.com/fgolos/hibiki/pull/11) is open against `main` from `feat/1-automatic-long-render`. It integrates the already Preview-tested long-render implementation (`e8084b6`) and the deployment-status documentation update (`1a68706`). No merge or deployment has occurred.
+- Validation: `npm test` passed 61/61. A clean curated MCP-only stage built successfully after `npm ci`; dependency audit reported zero vulnerabilities. Nitro emitted a deprecation warning for the `rollup:before` hook. The temporary build directory was removed.
+- The protected web Preview remains at `https://hibiki-dev-fgolos.vercel.app/`; the public MCP alias remains `https://hibiki-mcp-fgolos.vercel.app/mcp`. Vercel confirms the project is not connected to Git, so merging this PR does not trigger an automatic deployment. Production remains the protected empty placeholder.
+- Owner decision: issue [#7](https://github.com/fgolos/hibiki/issues/7) remains open, but its silence investigation is deferred until after PR #11 merges and no longer blocks this PR. No live TTS attempt is authorized by this decision. Issue #1 is closed after Preview and iPhone acceptance.
+- Next: review and merge PR #11 after owner review/approval; then resume issue #7 from the current `main`, following its guardrails. This checkpoint supersedes older status notes below saying #1 is open or iPhone acceptance is pending; those notes are retained as history.
+
+## Deployment and MVP acceptance history (2026-12-10)
+
+The dated deployment and acceptance notes below are historical. The current PR, issue and Production state is summarized above.
 
 - After explicit owner authorization, the public MCP alias `https://hibiki-mcp-fgolos.vercel.app/mcp` was switched from `dpl_GfkoboPRjWFRCT6KU9tg1GBRKTXQ` to the isolated MCP-only long-render Preview `dpl_BNYcG9zNwa52JChPH4PQ82AGcshk` ([Preview URL](https://hibiki-paswc9ijh-fgolos.vercel.app/)). The Preview has the development-only `render_jobs` migration and response cues. On 2026-12-10, after the approved Preview environment cleanup, the same curated MCP-only artifact was redeployed as `dpl_G8WpHbukcbm5JLosSvxsBbhq6o5D` ([Preview URL](https://hibiki-1rs1pakt3-fgolos.vercel.app/)) and the MCP alias was retargeted to it. Unauthenticated alias checks returned 401 for `/mcp`, 200 for OAuth metadata, and 404 for `/api/library`. A subsequent read-only MCP episode search returned the new web alias in its link; the owner also reported ChatGPT's catalog search succeeded without changing the episode, although the pasted response did not expose its link target. The direct deployment URL is SSO-protected. Production and the web alias were not changed by this MCP update; the combined repository root was not deployed to the alias.
 - Owner selected a shorter Vercel web URL while staying on DEV. `https://hibiki-dev-fgolos.vercel.app/` now aliases the protected web Preview deployment `dpl_EuXesCagjeidNfY4CaD4Kw6467Dd` (`hibiki-1ksxi7mbg-fgolos.vercel.app`); Vercel CLI confirms it is Ready and Preview, and anonymous access to both `/` and `/api/library` redirects to Vercel SSO (HTTP 302). This alias is pinned to the current deployment, so retarget it after future web Preview deployments. The Production alias was not changed.
