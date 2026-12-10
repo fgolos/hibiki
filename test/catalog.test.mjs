@@ -28,6 +28,8 @@ test('validation rejects malformed inputs before doing SQL', async () => {
   await assert.rejects(c.create(script, 'bad key'), /idempotency/);
   await assert.rejects(c.get('bad id'), /episode ID/);
   await assert.rejects(c.list({ limit: 1000 }), /Invalid search/);
+  await assert.rejects(c.list({ offset: -1 }), /Invalid search/);
+  await assert.rejects(c.list({ offset: Number.MAX_SAFE_INTEGER + 1 }), /Invalid search/);
 });
 
 test('list and detail return metadata of the playable revision, never draft duration',async()=>{

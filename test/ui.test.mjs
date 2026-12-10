@@ -1,6 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
 import {formatDuration,formatGeneratedAt,transcriptBlocks} from '../ui.mjs';
+for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
+ const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
+ const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks}=helpers;');
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(){}
+  addEventListener(event,handler){this.listeners[event]=handler}
+  set src(value){if(immediate)this.listeners.error?.()}
+ }
+ const host=new Element('section');
+ runInNewContext(script,{
+  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  window:{addEventListener(){}},location:{hash:'#episode'},
+  fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks}
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children.find(child=>child.tag==='article');
+ const playerIndex=card.children.findIndex(child=>child.tag==='audio');
+ if(!immediate)card.children[playerIndex].listeners.error();
+ const notice=card.children[playerIndex+1];
+ assert.ok(notice.textContent?.includes('Не удалось загрузить аудио'));
+ assert.notEqual(notice.hidden,true);
+});
 test('ready audio duration rounds to seconds, including numeric strings',()=>{
   assert.equal(formatDuration('343815'),'5:44');
   assert.equal(formatDuration('66550'),'1:07');

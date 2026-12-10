@@ -31,10 +31,11 @@ export function catalog(sql) {
       return { id, revision, status };
     },
 
-    async list({ search = '', category = '', limit = 50 } = {}) {
+    async list({ search = '', category = '', limit = 50, offset = 0 } = {}) {
       if (typeof search !== 'string' || search.length > 160 ||
           typeof category !== 'string' || category.length > 80 ||
-          !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid search');
+          !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+          !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid search');
       return sql`
         SELECT e.id, e.title, e.description, e.categories, e.created_at,
                e.active_revision, latest.status, latest.revision,
@@ -47,7 +48,7 @@ export function catalog(sql) {
         WHERE e.deleted_at IS NULL
           AND (${search} = '' OR position(lower(${search}) in lower(e.title || ' ' || e.description)) > 0)
           AND (${category} = '' OR ${category} = ANY(e.categories))
-        ORDER BY e.created_at DESC, e.id DESC LIMIT ${limit}`;
+        ORDER BY e.created_at DESC, e.id DESC LIMIT ${limit} OFFSET ${offset}`;
     },
 
     async get(id) {
