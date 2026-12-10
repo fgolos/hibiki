@@ -2,31 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
   setAttribute(){}
-  addEventListener(event,handler){this.listeners[event]=handler}
-  set src(value){if(immediate)this.listeners.error?.()}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
+  set src(value){if(immediate)this.emit('error')}
  }
  const host=new Element('section');
  runInNewContext(script,{
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
  const playerIndex=card.children.findIndex(child=>child.tag==='audio');
- if(!immediate)card.children[playerIndex].listeners.error();
+ if(!immediate){card.children[playerIndex].emit('error');await new Promise(resolve=>setImmediate(resolve))}
  const notice=card.children[playerIndex+1];
  assert.ok(notice.textContent?.includes('Не удалось загрузить аудио'));
  assert.notEqual(notice.hidden,true);
@@ -69,4 +70,358 @@ test('preserve a nonmatching Russian prompt and Japanese translation',()=>{
  const answer={id:'answer',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра лечу в Японию.'};
  const out=transcriptBlocks([prompt,answer]);
  assert.equal(out[1].translation,answer.translation);
+});
+
+class FakeAudio {
+ constructor(){this.listeners={};this.currentTime=42;this.duration=100;this.playbackRate=1;this.paused=false;this.ended=false;this.src='';this.currentSrc='';this.loadCalls=0;this.playCalls=0;this.pauseCalls=0}
+ addEventListener(type,handler,options){(this.listeners[type]??=[]).push({handler,options})}
+ removeEventListener(type,handler){this.listeners[type]=(this.listeners[type]||[]).filter(item=>item.handler!==handler)}
+ emit(type){for(const item of [...(this.listeners[type]||[])]){item.handler({type});if(item.options?.once)this.removeEventListener(type,item.handler)}}
+ set src(value){this._src=value;this.currentSrc=value}
+ get src(){return this._src||''}
+ getAttribute(name){return name==='src'?this.src:''}
+ removeAttribute(name){if(name==='src'){this._src='';this.currentSrc=''}}
+ load(){this.loadCalls++}
+ pause(){this.pauseCalls++;this.paused=true}
+ play(){this.playCalls++;this.paused=false;return Promise.resolve()}
+}
+
+test('Media Session uses episode identity, seek actions and clears on leave',()=>{
+ const handlers={}, metadataValues=[];
+ class MediaMetadata {constructor(value){Object.assign(this,value);metadataValues.push(this)}}
+ const mediaSession={playbackState:'none',setActionHandler(action,handler){handlers[action]=handler},setPositionState(){}};
+ const audio=new FakeAudio();
+ const controller=configureMediaSession({
+  navigator:{mediaSession},MediaMetadata,audio,
+  episode:{id:'episode-a',title:'Episode A'},readDetail:async()=>({id:'episode-a',audioUrl:'/renewed-a'})
+ });
+ assert.equal(mediaSession.metadata.title,'Episode A');
+ assert.equal(mediaSession.metadata.artist,'Hibiki');
+ assert.equal(typeof handlers.play,'function');
+ assert.equal(typeof handlers.seekbackward,'function');
+ assert.equal(typeof handlers.seekforward,'function');
+ assert.equal(typeof handlers.seekto,'function');
+ handlers.seekforward({seekOffset:12});
+ assert.equal(audio.currentTime,54);
+ controller.clear();
+ assert.equal(mediaSession.metadata,null);
+ assert.equal(mediaSession.playbackState,'none');
+ assert.equal(handlers.play,null);
+ assert.equal(metadataValues.length,1);
+});
+
+test('expired audio renewals preserve position and play intent',async()=>{
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(){}};
+ const audio=new FakeAudio();
+ audio.src='/api/audio?id=episode-a';audio.currentSrc=audio.src;
+ let details=0;
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+   episode:{id:'episode-a',active_revision:1,title:'Episode A'},
+   readDetail:async()=>{details++;return {id:'episode-a',active_revision:1,audioUrl:'/api/audio?id=episode-a'}}
+ });
+ await audio.listeners.error[0].handler();
+ assert.equal(details,1);
+ assert.equal(audio.src,'/api/audio?id=episode-a');
+ assert.equal(audio.loadCalls,1);
+ assert.equal(audio.pauseCalls,1);
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,42);
+ assert.equal(audio.playCalls,1);
+});
+
+test('expired audio renewal rejects stale episode detail',async()=>{
+ let assigned='';
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(){}};
+ const audio=new FakeAudio();
+ audio.src='/api/audio?id=episode-a';audio.currentSrc=audio.src;
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',title:'Episode A'},
+  readDetail:async()=>({id:'episode-b',audioUrl:'/api/audio?id=episode-b'})
+ });
+ assigned=audio.src;
+ await audio.listeners.error[0].handler();
+ assert.equal(audio.src,assigned);
+ assert.equal(audio.loadCalls,0);
+});
+
+test('active revision mismatch stops recovery and reports that the lesson changed',async()=>{
+ const failures=[];
+ const audio=new FakeAudio();
+ configureMediaSession({
+  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
+  readDetail:async()=>({id:'episode-a',active_revision:2,audioUrl:'/audio-v2'}),
+  onFailure:reason=>failures.push(reason)
+ });
+ await audio.listeners.error[0].handler();
+ assert.equal(audio.loadCalls,0);
+ assert.deepEqual(failures,['revision-changed']);
+});
+
+test('audio renewal remains available without Media Session or when metadata setup fails',async()=>{
+ for(const [navigator,MediaMetadata] of [
+  [{},undefined],
+  [{mediaSession:{setActionHandler(){},setPositionState(){}}},class {constructor(){throw Error('unsupported metadata')}}]
+ ]){
+  const audio=new FakeAudio();
+  configureMediaSession({
+   navigator,MediaMetadata,audio,episode:{id:'episode-a',active_revision:1},
+   readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+  });
+  await audio.listeners.error[0].handler();
+  assert.equal(audio.src,'/renewed');
+  assert.equal(audio.loadCalls,1);
+ }
+});
+
+test('pause and seek during renewal update the eventual restore state',async()=>{
+ let resolveDetail;
+ const handlers={};
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(action,handler){handlers[action]=handler},setPositionState(){}};
+ const audio=new FakeAudio();
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',active_revision:1},
+  readDetail:()=>new Promise(resolve=>{resolveDetail=resolve})
+ });
+ const renewal=audio.listeners.error[0].handler();
+ handlers.seekto({seekTime:73});
+ audio.emit('seeking');
+ handlers.pause();
+ audio.emit('pause');
+ resolveDetail({id:'episode-a',active_revision:1,audioUrl:'/renewed'});
+ await renewal;
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,73);
+ assert.equal(audio.playCalls,0);
+});
+
+test('play requested during renewal is honored after metadata arrives',async()=>{
+ const handlers={};
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(action,handler){handlers[action]=handler},setPositionState(){}};
+ const audio=new FakeAudio();
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',active_revision:1},
+  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+ });
+ await audio.listeners.error[0].handler();
+ audio.emit('pause');
+ handlers.play();
+ audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,1);
+});
+
+test('failed renewal reads are handled and reported without an unhandled rejection',async()=>{
+ const failures=[];
+ const audio=new FakeAudio();
+ configureMediaSession({
+  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
+  readDetail:async()=>{throw Error('offline')},
+  onFailure:reason=>failures.push(reason)
+ });
+ await audio.listeners.error[0].handler();
+ assert.deepEqual(failures,['renewal-failed']);
+ await audio.listeners.error[0].handler();
+ assert.deepEqual(failures,['renewal-failed']);
+});
+
+test('a failed replacement is bounded and removes its pending restore callback',async()=>{
+ const failures=[];
+ const audio=new FakeAudio();
+ configureMediaSession({
+  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
+  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'}),
+  onFailure:reason=>failures.push(reason)
+ });
+ await audio.listeners.error[0].handler();
+ await audio.listeners.error[0].handler();
+ audio.emit('loadedmetadata');
+ assert.deepEqual(failures,['renewal-failed']);
+ assert.equal(audio.playCalls,0);
+});
+
+test('clear releases audio, resets position and cancels pending recovery callbacks',async()=>{
+ let resolveDetail;
+ const positionCalls=[];
+ const mediaSession={
+  metadata:null,playbackState:'none',
+  setActionHandler(){},
+  setPositionState(...args){positionCalls.push(args)}
+ };
+ const audio=new FakeAudio();
+ const controller=configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',active_revision:1},
+  readDetail:()=>new Promise(resolve=>{resolveDetail=resolve})
+ });
+ const renewal=audio.listeners.error[0].handler();
+ controller.clear();
+ resolveDetail({id:'episode-a',active_revision:1,audioUrl:'/renewed'});
+ await renewal;
+ audio.emit('loadedmetadata');
+ assert.equal(audio.pauseCalls,1);
+ assert.equal(audio.src,'');
+ assert.equal(audio.loadCalls,1);
+ assert.equal(audio.playCalls,0);
+ assert.deepEqual(positionCalls.at(-1),[]);
+});
+
+test('clear while replacement metadata is pending removes its restore callback',async()=>{
+ const positionCalls=[];
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(...args){positionCalls.push(args)}};
+ const audio=new FakeAudio();
+ const controller=configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',active_revision:1},
+  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+ });
+ await audio.listeners.error[0].handler();
+ controller.clear();
+ audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,0);
+ assert.equal(audio.src,'');
+ assert.deepEqual(positionCalls.at(-1),[]);
+});
+
+test('a slower episode response cannot replace newer Media Session artwork metadata',async()=>{
+ let resolveFirst;
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(){}};
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.hidden=false}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(){}
+  addEventListener(event,handler){this.listeners[event]=handler}
+ }
+ const host=new Element('section');
+ let hashchange;
+ const location={hash:'#episode-a'};
+ const fetch=async path=>{
+  if(path.includes('episode-a'))return new Promise(resolve=>{resolveFirst=()=>resolve({ok:true,json:async()=>({id:'episode-a',title:'Episode A',active_revision:1,categories:[],audioUrl:'/a',script:{utterances:[]}})})});
+  return {ok:true,json:async()=>({id:'episode-b',title:'Episode B',active_revision:3,categories:[],audioUrl:'/b',script:{utterances:[]}})};
+ };
+ runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+    window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(_name,handler){hashchange=handler}},
+    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+   });
+ await new Promise(resolve=>setImmediate(resolve));
+ location.hash='#episode-b';
+ hashchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(mediaSession.metadata.title,'Episode B');
+ resolveFirst();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(mediaSession.metadata.title,'Episode B');
+ assert.equal(host.children[1].children[0].textContent,'Episode B');
+});
+
+test('revision changes show an explicit refresh action instead of replacing episode audio',async()=>{
+ let audioElement;
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=12;this.duration=100}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  getAttribute(name){return this.attributes[name]}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
+  set src(value){this._src=value;if(this.tag==='audio')audioElement=this}
+  get src(){return this._src||''}
+ }
+ const host=new Element('section');
+ let calls=0;
+ const fetch=async()=>({ok:true,json:async()=>({
+  id:'episode-a',title:'Episode A',active_revision:++calls===1?1:2,
+  categories:[],audioUrl:calls===1?'/audio-v1':'/audio-v2',script:{utterances:[]}
+ })});
+ runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+    window:{navigator:{},addEventListener(){}},
+    location:{hash:'#episode-a'},
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+   });
+ await new Promise(resolve=>setImmediate(resolve));
+ audioElement.emit('error');
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children[1];
+ const notice=card.children.find(child=>child.tag==='p'&&child.getAttribute?.('role')==='alert');
+ const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ assert.match(notice.textContent,/новая версия/i);
+ assert.equal(refresh.hidden,false);
+ assert.equal(audioElement.src,'/audio-v1');
+});
+
+for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwrites new player intent or autoplays ${leaveBeforeMetadata?'after leaving':'before metadata'}`,async()=>{
+ const players=[];
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=100;this.playCalls=0}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  getAttribute(name){return this.attributes[name]}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
+  set src(value){this._src=value;if(this.tag==='audio')players.push(this)}
+  get src(){return this._src||''}
+  removeAttribute(name){if(name==='src')this._src=''}
+  load(){}
+  pause(){this.paused=true}
+  play(){this.paused=false;this.playCalls++;return Promise.resolve()}
+ }
+ const host=new Element('section');
+ const location={hash:'#episode-a'};
+ let hashchange;
+ let calls=0;
+ const fetch=async path=> {
+  if(!path.includes('?id='))return {ok:true,json:async()=>({episodes:[]})};
+  calls++;
+  if(calls===2)return {ok:false,json:async()=>({error:'offline'})};
+  return {ok:true,json:async()=>({id:'episode-a',title:'Episode A',active_revision:1,categories:[],audioUrl:`/audio-${calls}`,script:{utterances:[]}})};
+ };
+ runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+    window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
+    location,
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+   });
+ await new Promise(resolve=>setImmediate(resolve));
+ const original=players[0];
+ assert.ok(original,JSON.stringify(host.children.map(child=>child.textContent)));
+ original.currentTime=63;
+ original.paused=false;
+ original.emit('play');
+ original.emit('error');
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children[1];
+ const retry=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ assert.equal(retry.hidden,false);
+ await retry.onclick();
+ const replacement=players[1];
+ assert.ok(replacement,JSON.stringify({calls,children:host.children.map(child=>child.textContent)}));
+ assert.equal(replacement.currentTime,0);
+ assert.equal(replacement.paused,true);
+ replacement.currentTime=25;
+ replacement.emit('seeking');
+ replacement.emit('pause');
+ if(leaveBeforeMetadata){
+  location.hash='';
+  await hashchange();
+ }
+ replacement.emit('loadedmetadata');
+ assert.equal(replacement.currentTime,25);
+ assert.equal(replacement.playCalls,0);
 });
