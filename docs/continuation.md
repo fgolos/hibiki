@@ -2,13 +2,13 @@
 
 **Last updated: 2026-12-10.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: long-render PR #11 (2026-12-10)
+## Current checkpoint: PR #11 merged; issue #7 follow-up (2026-12-10)
 
-- PR [#11](https://github.com/fgolos/hibiki/pull/11) is open against `main` from `feat/1-automatic-long-render`. It integrates the already Preview-tested long-render implementation (`e8084b6`) and the deployment-status documentation update (`1a68706`). No merge or deployment has occurred.
-- Validation: `npm test` passed 61/61. A clean curated MCP-only stage built successfully after `npm ci`; dependency audit reported zero vulnerabilities. Nitro emitted a deprecation warning for the `rollup:before` hook. The temporary build directory was removed.
-- The protected web Preview remains at `https://hibiki-dev-fgolos.vercel.app/`; the public MCP alias remains `https://hibiki-mcp-fgolos.vercel.app/mcp`. Vercel confirms the project is not connected to Git, so merging this PR does not trigger an automatic deployment. Production remains the protected empty placeholder.
-- Owner decision: issue [#7](https://github.com/fgolos/hibiki/issues/7) remains open, but its silence investigation is deferred until after PR #11 merges and no longer blocks this PR. No live TTS attempt is authorized by this decision. Issue #1 is closed after Preview and iPhone acceptance.
-- Next: review and merge PR #11 after owner review/approval; then resume issue #7 from the current `main`, following its guardrails. This checkpoint supersedes older status notes below saying #1 is open or iPhone acceptance is pending; those notes are retained as history.
+- PR [#11](https://github.com/fgolos/hibiki/pull/11) merged into `main` as `722ea04`; the local PR branch was deleted after verifying the merge. The remote feature branch was left intact. Post-merge `npm test` passed 61/61.
+- The merge did not deploy anything: Vercel confirms the project is not Git-connected. The protected web Preview and separate MCP Preview aliases remain as previously documented; Production remains the protected empty placeholder. No deployment, database, episode, credential or audio changes were made during this merge or the offline #7 investigation.
+- Offline #7 finding: commit `b4d7ce6` changed the `>=4s` / `>65%` suspicious-silence thresholds from hard rejection to warning-only. The short Japanese drill that previously failed at 5,299 ms / 68% quiet now matches the test fixture's warning-only path; current hard failures remain invalid format, overlong clips, implausibly low active speech, or at least 95% silence. The detector examines provider WAV bytes before local authored pauses are appended.
+- Historical Masha samples still demonstrate long gaps inside provider responses, including owner-listened examples. This supports locating those gaps in provider output, not local pause assembly, but the original clips/complete request evidence were not retained, so the underlying Azure cause and speech intelligibility cannot be established offline. The existing active-speech floor and warning policy were not changed; no new TTS call was made.
+- Issue [#7](https://github.com/fgolos/hibiki/issues/7) remains open for the unresolved provider-quality question. The focused local branch is `fix/7-silence-investigation-followup`; this checkpoint is documentation-only and uncommitted. Next: use retained evidence if available; otherwise propose one minimal, exact, bounded diagnostic and obtain fresh explicit approval before any provider synthesis. This checkpoint supersedes older notes below that say #1 is open, iPhone acceptance is pending, or the long-render PR is unmerged; those notes remain as history.
 
 ## Deployment and MVP acceptance history (2026-12-10)
 
