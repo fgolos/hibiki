@@ -17,10 +17,11 @@ const tools=[
   ['create_episode','Save an original complete learning script. No TTS call. Use a stable unique idempotency key for retries. Spoken translations must be separate Russian utterances; translation is display-only.',{script,idempotency_key:z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)},true,false,true],
   ['update_metadata','Rename, describe or recategorize an episode without changing its audio; unspecified fields are preserved.',{id,title:title.optional(),description:description.optional(),categories:categories.optional()},true,false,true],
   ['revise_episode','Save a new immutable script revision; use latest revision from get_episode. Existing playable audio is preserved. Does not render or change catalog metadata.',{id,expected_revision:revision,script},true,false,true],
-  ['render_episode','Render an explicitly authorized queued revision using the approved voice profile. One paid attempt; no automatic retry. Never replace working audio on failure.',{id,revision},true,false,false],
+  ['prepare_render','Calculate the exact queued revision render plan and fingerprint. Show all counts, profile and limits to the owner, ask for explicit confirmation for one attempt, and call render_episode only after they confirm.',{id,revision},true,false,true],
+  ['render_episode','After explicit owner confirmation of the prepared plan, start exactly one render using its planFingerprint. No automatic provider retry; never replace working audio on failure.',{id,revision,planFingerprint:z.string().max(128).optional()},true,false,false],
   ['delete_episode','Soft-delete an episode from the library ONLY after the owner explicitly confirms its exact title. Audio is retained.',{id,confirm_title:title},true,true,true]
 ];
-const safeError=e=>/^(Episode not found|Revision conflict|Invalid script:|Invalid idempotency key|Idempotency key conflict|Provide metadata|Rendering disabled|Render exceeds)/.test(e?.message??'')?e.message:'Operation failed. Read the episode before retrying.';
+const safeError=e=>/^(Episode not found|Revision conflict|Invalid script:|Invalid idempotency key|Idempotency key conflict|Provide metadata|Rendering disabled|Render exceeds|Render unavailable|Render start outcome unknown)/.test(e?.message??'')?e.message:'Operation failed. Read the episode before retrying.';
 export function makeServer({claims,ops,challenge}){
   const server=new McpServer({name:'hibiki',version:'0.1.0'});
   for(const [name,description,inputSchema,write,destructive,idempotent] of tools){
@@ -49,7 +50,8 @@ export function boundedMcpBody(body){
     return body;
   }catch{return null;}
 }
-export default async function handler(req,res){
+export function makeHandler({startLongRender}={}){
+ return async function handler(req,res){
   noStore(res);
   const config=authConfig();if(!config)return res.status(503).json({error:'MCP not configured'});
   // Authenticate before opening the database or even listing tools.
@@ -60,9 +62,11 @@ export default async function handler(req,res){
   const body=boundedMcpBody(req.body);
   if(!body)return res.status(400).json({error:'Invalid or oversized MCP request'});
   if(!process.env.DATABASE_URL)return res.status(503).json({error:'Database unavailable'});
-  const server=makeServer({claims,ops:libraryOps(neon(process.env.DATABASE_URL),{origin:process.env.HIBIKI_WEB_ORIGIN??config.issuer}),challenge:config.challenge});
+  const server=makeServer({claims,ops:libraryOps(neon(process.env.DATABASE_URL),{origin:process.env.HIBIKI_WEB_ORIGIN??config.issuer,startLongRender}),challenge:config.challenge});
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.on('close',()=>{void transport.close();void server.close();});
   try{await server.connect(transport);await transport.handleRequest(req,res,body);}
   catch{if(!res.headersSent)res.status(500).json({jsonrpc:'2.0',id:null,error:{code:-32603,message:'Internal error'}});}
+ };
 }
+export default makeHandler();

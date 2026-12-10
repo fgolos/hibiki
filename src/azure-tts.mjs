@@ -6,7 +6,7 @@ export const MASHA_PROFILE = 'azure-masha-mai-encouraging-v1';
 export const LIMITS = Object.freeze({maxUtterances:65,maxCharacters:3000,maxFragments:45,maxDurationMs:900000});
 const MAX_FRAGMENT_CHARACTERS=600;
 const MAX_CLIP_MS=120000;
-const REQUEST_INTERVAL_MS=3500; // <=18 starts in any rolling 60s for this one render.
+export const REQUEST_INTERVAL_MS=3500; // <=18 starts in any rolling 60s for this one render.
 const DEADLINE_MS=225000;
 const RUSSIAN='ru-RU-SvetlanaNeural';
 const MASHA='ru-RU-Masha:MAI-Voice-2.1';
@@ -98,10 +98,23 @@ export function checkSpeechClip(bytes,text,onWarning=()=>{}){
   return durationMs;
 }
 
-export async function renderAzure(script,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep}={}){
+export async function renderAzureFragment(fragment,env=process.env,request=fetch,timeoutMs=20000){
   const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
-  const fragments=planFragments(script,limits);
+  const r=await request('https://'+region+'.tts.speech.microsoft.com/cognitiveservices/v1',{
+    method:'POST',headers:{'Ocp-Apim-Subscription-Key':key,'Content-Type':'application/ssml+xml','X-Microsoft-OutputFormat':'riff-24khz-16bit-mono-pcm','User-Agent':'Hibiki'},
+    body:fragmentSSML(fragment),signal:AbortSignal.timeout(Math.max(1,Math.min(20000,Math.floor(timeoutMs))))
+  });
+  if(!r.ok)throw fail(r.status,'Azure Speech request failed');
+  const bytes=await r.arrayBuffer(),warnings=[];
+  const durationMs=checkSpeechClip(bytes,fragment.text,metrics=>warnings.push(metrics));
+  return {bytes,durationMs,warnings};
+}
+
+export async function renderAzureFragments(fragments,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep,waitAfterLast=false}={}){
+  const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
+  if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
+  if(!Array.isArray(fragments)||!fragments.length)throw Error('No speech fragments');
   const deadline=limits.maxProcessingMs===null?Infinity:now()+(limits.maxProcessingMs??DEADLINE_MS);
   let nextStart=now(),totalMs=0;
   const clips=[],warnings=[];
@@ -112,18 +125,24 @@ export async function renderAzure(script,env=process.env,request=fetch,limits=LI
     const remaining=deadline-now();
     if(remaining<=0)throw fail('render_deadline','Render deadline');
     nextStart=now()+REQUEST_INTERVAL_MS;
-    const r=await request('https://'+region+'.tts.speech.microsoft.com/cognitiveservices/v1',{
-      method:'POST',headers:{'Ocp-Apim-Subscription-Key':key,'Content-Type':'application/ssml+xml','X-Microsoft-OutputFormat':'riff-24khz-16bit-mono-pcm','User-Agent':'Hibiki'},
-      body:fragmentSSML(fragment),signal:AbortSignal.timeout(Math.max(1,Math.min(20000,Math.floor(remaining))))
-    });
-    if(!r.ok)throw fail(r.status,'Azure Speech request failed');
-    const bytes=await r.arrayBuffer();
+    let result;
+    try{result=await renderAzureFragment(fragment,env,request,remaining);}
+    catch(e){if(typeof e?.statusCode==='string'&&e.statusCode.startsWith('audio_'))e.fragmentIndex=index+1;throw e;}
     if(now()>=deadline)throw fail('render_deadline','Render deadline');
-    // Numeric diagnostics only: no learner text, SSML, provider response or credentials.
-    try{totalMs+=checkSpeechClip(bytes,fragment.text,metrics=>warnings.push({fragmentIndex:index+1,...metrics}))+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);}
-    catch(e){e.fragmentIndex=index+1;throw e;}
+    warnings.push(...result.warnings.map(metrics=>({fragmentIndex:index+1,...metrics})));
+    totalMs+=result.durationMs+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
-    clips.push({bytes,pauseAfterMs:fragment.pauseAfterMs,responseCueBeforePause:fragment.responseCueBeforePause});
+    clips.push({bytes:result.bytes,pauseAfterMs:fragment.pauseAfterMs,responseCueBeforePause:fragment.responseCueBeforePause});
+  }
+  if(waitAfterLast){
+    const delay=Math.max(0,nextStart-now());
+    if(now()+delay>=deadline)throw fail('render_deadline','Render deadline');
+    if(delay)await wait(delay);
   }
   return {...combineWav(clips),warnings};
+}
+
+export async function renderAzure(script,env=process.env,request=fetch,limits=LIMITS,timing={}){
+  if(!env.AZURE_SPEECH_KEY||!env.AZURE_SPEECH_REGION||!/^[a-z0-9]+$/.test(env.AZURE_SPEECH_REGION))throw Error('Azure Speech not configured');
+  return renderAzureFragments(planFragments(script,limits),env,request,limits,timing);
 }

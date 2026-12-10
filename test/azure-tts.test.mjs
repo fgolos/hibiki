@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {utteranceSSML,renderAzure,planFragments,checkSpeechClip,LIMITS,MASHA_PROFILE} from '../src/azure-tts.mjs';
+import {utteranceSSML,renderAzure,renderAzureFragment,renderAzureFragments,planFragments,checkSpeechClip,LIMITS,MASHA_PROFILE} from '../src/azure-tts.mjs';
 import {readWav} from '../src/wav.mjs';
 
 function wav(ms=1000,{amplitude=3000,rate=24000,quietFrom=Infinity,quietTo=Infinity,gaps=[]}={}){
@@ -66,6 +66,27 @@ test('preflight refuses mixed speech, unavailable voices/rates and oversized fra
 });
 test('Azure client fails closed when unconfigured',async()=>{
  await assert.rejects(renderAzure({utterances:[]},{},()=>{throw Error('unexpected network')}),/not configured/);
+});
+test('single-fragment synthesis validates the clip and never retries a provider failure',async()=>{
+ const fragment=planFragments({utterances:[ru('a','Привет.')]})[0];
+ let calls=0;
+ const result=await renderAzureFragment(fragment,env,async(_url,options)=>{
+  calls++;assert.match(options.body,/ru-RU-SvetlanaNeural/);
+  return success(wav(10000,{quietFrom:2000,quietTo:6000}));
+ });
+ assert.equal(calls,1);assert.equal(result.durationMs,10000);
+ assert.equal(result.warnings[0].longestQuietMs,4000);
+ calls=0;
+ await assert.rejects(renderAzureFragment(fragment,env,async()=>{calls++;return {ok:false,status:429};}),e=>e.statusCode===429);
+ assert.equal(calls,1);
+});
+test('batch rendering can maintain pacing across a batch boundary',async()=>{
+ const c=clock(),starts=[];
+ const fragments=planFragments({utterances:[ru('a','Да.'),ja('b','日。')]});
+ for(const fragment of fragments)
+  await renderAzureFragments([fragment],env,async()=>{starts.push(c.now());return success(wav());},LIMITS,{...c,waitAfterLast:true});
+ assert.deepEqual(starts,[0,3500]);
+ assert.equal(c.now(),7000);
 });
 test('sequential F0-paced requests preserve order, one voice per request, local pauses including Russian-to-Russian and final',async()=>{
  const c=clock(),starts=[],bodies=[];
