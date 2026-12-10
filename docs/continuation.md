@@ -2,6 +2,13 @@
 
 **Last updated: 2026-12-10.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Issue #24 implementation checkpoint
+
+- The `feat/24-preview-local-ui` branch adds an opt-in Preview-backed local dev mode while preserving `npm run dev` as the offline mock.
+- Preview mode requires `VERCEL_ENV=preview` and `HIBIKI_PREVIEW_MODE=preview`. It exposes only list/detail/audio GET routes and streams audio ranges through a same-origin proxy. It connects directly to development database and storage, not Vercel Authentication; its loopback server has no separate user authentication. It validates documented development targets and rejects mismatched Host, Origin and cross-site browser requests. Do not expose it to the network or use Production credentials.
+- `npm run dev:preview` loads `.env.preview.local`; copy `.env.preview.example` once and fill Preview-only values. The file is gitignored. The wrapper forces `VERCEL_ENV=preview` and `HIBIKI_PREVIEW_MODE=preview` and refuses to start when required values are missing.
+- The owner confirmed local Preview playback and seeking work after the proxy was changed to stream audio. `npm test` passes 72/72; a read-only Preview smoke check returned a playable audio byte range after the development-target and local-origin guards were added. iPhone Safari and expiration checks remain outstanding. The loopback-only server cannot be reached from an iPhone; a separately approved authenticated access design is needed for local UI testing there. The protected web Preview only tests the deployed UI. No TTS, episode, private audio, deployment, credential or Production change was made.
+
 ## Current checkpoint: PR #11 merged; issue #7 follow-up (2026-12-10)
 
 ### Issue #15 implementation checkpoint
