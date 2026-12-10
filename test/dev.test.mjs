@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { get } from 'node:http';
-import { createDevServer, listPreviewEpisodes, validateDevelopmentTargets } from '../scripts/dev.mjs';
+import { allowedPreviewPeer, createDevServer, listPreviewEpisodes, validateDevelopmentTargets } from '../scripts/dev.mjs';
 import { parseEnvFile } from '../scripts/dev-preview.mjs';
 
 test('Preview config parser preserves values and ignores comments', () => {
@@ -54,12 +54,48 @@ test('Preview library includes episodes beyond the first catalog page', async ()
   assert.deepEqual(offsets, [0, 100]);
 });
 
+test('Preview listing stops when a catalog never returns a short page', async () => {
+  let calls = 0;
+  await assert.rejects(listPreviewEpisodes({
+    async list() { calls++; return Array(100).fill({}); }
+  }), /listing limit/);
+  assert.equal(calls, 101);
+  const result = await listPreviewEpisodes({
+    async list({offset}) { return offset < 10000 ? Array(100).fill({}) : []; }
+  });
+  assert.equal(result.length, 10000);
+});
+
+test('Preview accepts only loopback or peers on the local private subnet', () => {
+  const interfaces = {wifi:[{address:'192.168.10.2', netmask:'255.255.255.0', family:'IPv4', internal:false}]};
+  assert.equal(allowedPreviewPeer('127.0.0.1', '127.0.0.1', interfaces), true);
+  assert.equal(allowedPreviewPeer('::ffff:192.168.10.2', '::ffff:192.168.10.20', interfaces), true);
+  assert.equal(allowedPreviewPeer('192.168.10.2', '192.168.11.20', interfaces), false);
+  assert.equal(allowedPreviewPeer('192.168.10.2', '8.8.8.8', interfaces), false);
+  assert.equal(allowedPreviewPeer('192.168.10.3', '192.168.10.20', interfaces), false);
+  assert.equal(allowedPreviewPeer('127.0.0.1', '192.168.10.20', interfaces), false);
+});
+
 async function withServer(env, preview, run) {
   const server = createDevServer({env, preview,
     fetchImpl: preview?.fetchImpl,
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
+  // Node's fetch blocks certain ports even when the OS assigns them to a local test server.
+  let address;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    address = server.address();
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/`, {method:'HEAD'});
+      if (!response.ok) throw new Error(`Local test server returned ${response.status}`);
+      break;
+    } catch (error) {
+      await new Promise(resolve => server.close(resolve));
+      if (error.cause?.message !== 'bad port') throw error;
+      address = null;
+    }
+  }
+  if (!address) throw new Error('Unable to allocate a suitable local test port');
   try { await run(`http://127.0.0.1:${address.port}`); }
   finally { await new Promise(resolve => server.close(resolve)); }
 }

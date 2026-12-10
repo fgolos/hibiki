@@ -4,6 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
+import { networkInterfaces } from 'node:os';
+import { isIPv4 } from 'node:net';
+import { createSocket } from 'node:dgram';
 import lesson from '../examples/first-lesson.mjs';
 import { neon } from '@neondatabase/serverless';
 import { catalog } from '../src/catalog.mjs';
@@ -25,6 +28,46 @@ wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
 wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
 wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
 wav.write('data', 36); wav.writeUInt32LE(bytes, 40);
+
+function ipv4Number(address) {
+  if (!isIPv4(address)) return null;
+  return address.split('.').reduce((value, part) => (value * 256 + Number(part)) >>> 0, 0);
+}
+
+function privateIpv4(address) {
+  const value = ipv4Number(address);
+  return value !== null && ((value >>> 24) === 10 ||
+    (value >>> 20) === 0xac1 || (value >>> 16) === 0xc0a8);
+}
+
+export async function primaryNetworkAddress() {
+  const socket = createSocket('udp4');
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once('error', reject);
+      // UDP connect selects a route without sending data; TEST-NET is not a live service.
+      socket.connect(9, '192.0.2.1', resolve);
+    });
+    const address = socket.address().address;
+    if (!privateIpv4(address)) throw new Error('The primary network has no private IPv4 address');
+    return address;
+  } finally {
+    socket.close();
+  }
+}
+
+export function allowedPreviewPeer(localAddress, remoteAddress, interfaces = networkInterfaces()) {
+  localAddress = localAddress?.replace(/^::ffff:/, '');
+  remoteAddress = remoteAddress?.replace(/^::ffff:/, '');
+  if (localAddress === '127.0.0.1') return remoteAddress === '127.0.0.1';
+  if (!privateIpv4(localAddress) || !privateIpv4(remoteAddress)) return false;
+  const local = ipv4Number(localAddress), remote = ipv4Number(remoteAddress);
+  return Object.values(interfaces).flat().some(info => {
+    if (!info || info.internal || info.family !== 'IPv4' || info.address !== localAddress) return false;
+    const mask = ipv4Number(info.netmask);
+    return mask !== null && ((local & mask) >>> 0) === ((remote & mask) >>> 0);
+  });
+}
 
 export function validateDevelopmentTargets(env) {
   let database, storage;
@@ -49,11 +92,13 @@ export function validateDevelopmentTargets(env) {
 
 export async function listPreviewEpisodes(c) {
   const episodes = [];
-  while (true) {
+  for (let i = 0; i < 100; i++) {
     const page = await c.list({limit:100, offset:episodes.length});
     episodes.push(...page);
     if (page.length < 100) return episodes;
   }
+  if ((await c.list({limit:1, offset:episodes.length})).length === 0) return episodes;
+  throw new Error('Library exceeds the local Preview listing limit of 10,000 episodes');
 }
 
 function previewBackend(env) {
@@ -89,9 +134,11 @@ export function createDevServer({ env = process.env, preview, htmlPath, uiPath, 
     }
     function json(status, value) { send(status, 'application/json; charset=utf-8', JSON.stringify(value)); }
     if (previewMode) {
-      const authority = `127.0.0.1:${req.socket.localPort}`;
+      const localAddress = req.socket.localAddress?.replace(/^::ffff:/, '');
+      const authority = `${localAddress}:${req.socket.localPort}`;
       const origin = `http://${authority}`;
-      if (req.headers.host !== authority ||
+      if (!allowedPreviewPeer(localAddress, req.socket.remoteAddress) ||
+          req.headers.host !== authority ||
           (req.headers.origin && req.headers.origin !== origin) ||
           (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])))
         return json(403, { error: 'Local Preview access denied' });
@@ -187,8 +234,15 @@ export function createDevServer({ env = process.env, preview, htmlPath, uiPath, 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 3000);
   const server = createDevServer();
-  server.listen(port, '127.0.0.1', () => {
-    const mode = process.env.HIBIKI_PREVIEW_MODE === 'preview' ? 'PREVIEW proxy' : 'LOCAL MOCK';
+  const previewMode = process.env.HIBIKI_PREVIEW_MODE === 'preview';
+  server.listen(port, previewMode ? '0.0.0.0' : '127.0.0.1', () => {
+    const mode = previewMode ? 'PREVIEW proxy' : 'LOCAL MOCK';
     console.log(`Hibiki ${mode} at http://127.0.0.1:${server.address().port}`);
+    if (previewMode) {
+      console.warn('Preview has no authentication or HTTPS. Anyone on the local network can read the library.');
+      primaryNetworkAddress()
+        .then(address => console.log(`Local network: http://${address}:${server.address().port}`))
+        .catch(() => console.error('Unable to select a local-network URL. Check your network connection and VPN.'));
+    }
   });
 }
