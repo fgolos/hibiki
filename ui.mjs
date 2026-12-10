@@ -51,7 +51,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   let renewalAttempted=false;
   let recovery=null;
   let lastPosition=Number.isFinite(audio.currentTime)?audio.currentTime:0;
-  let lastPlayIntent=!audio.paused&&!audio.ended;
   const actionHandlers={};
   let restoreListener=null;
 
@@ -83,7 +82,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     }catch{}
   };
   const setRecoveryIntent=shouldPlay=>{
-    lastPlayIntent=shouldPlay;
     if(recovery)recovery.shouldPlay=shouldPlay;
   };
   const seekTo=position=>{
@@ -159,7 +157,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     if(renewalAttempted){
       if(recovery){
         lastPosition=recovery.position;
-        lastPlayIntent=recovery.shouldPlay;
         if(restoreListener)audio.removeEventListener('loadedmetadata',restoreListener);
         restoreListener=null;
         recovery.restoreListener=null;
@@ -179,7 +176,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       restoreListener:null
     };
     lastPosition=recovery.position;
-    lastPlayIntent=recovery.shouldPlay;
     try{
       let data;
       try{
@@ -188,7 +184,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       }catch{
         if(active){
           lastPosition=recovery?.position??lastPosition;
-          lastPlayIntent=recovery?.shouldPlay??lastPlayIntent;
           recovery=null;
           notifyFailure('renewal-failed');
         }
@@ -199,7 +194,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       const revisionMatches=Number.isSafeInteger(episodeRevision)&&episodeRevision>0&&data?.active_revision===episodeRevision;
       if(!data?.audioUrl||!identityMatches||!revisionMatches){
         lastPosition=recovery.position;
-        lastPlayIntent=recovery.shouldPlay;
         recovery=null;
         notifyFailure(identityMatches&&!revisionMatches?'revision-changed':'renewal-failed');
         return;
@@ -217,7 +211,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
         const shouldPlay=pendingRecovery.shouldPlay;
         recovery=null;
         lastPosition=pendingRecovery.position;
-        lastPlayIntent=shouldPlay;
         setPlaybackPosition();
         if(shouldPlay)audio.play?.()?.catch?.(()=>notifyFailure('playback-failed'));
       };
@@ -236,7 +229,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
         restoreListener=null;
         pendingRecovery.restoreListener=null;
         lastPosition=pendingRecovery.position;
-        lastPlayIntent=pendingRecovery.shouldPlay;
         recovery=null;
         notifyFailure('renewal-failed');
       }
@@ -251,14 +243,6 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   audio.addEventListener('loadedmetadata',onLoaded);
   audio.addEventListener('error',onError);
   return {
-    snapshot(){
-      return {
-        id:episodeId,
-        revision:episodeRevision,
-        position:recovery?.position??lastPosition,
-        shouldPlay:recovery?.shouldPlay??lastPlayIntent
-      };
-    },
     clear(){
       if(!active)return;
       active=false;

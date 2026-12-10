@@ -361,10 +361,10 @@ test('revision changes show an explicit refresh action instead of replacing epis
  assert.equal(audioElement.src,'/audio-v1');
 });
 
-test('manual recovery refresh keeps position and play intent only for the same revision',async()=>{
+for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwrites new player intent or autoplays ${leaveBeforeMetadata?'after leaving':'before metadata'}`,async()=>{
  const players=[];
  class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=12;this.duration=100;this.playCalls=0}
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=100;this.playCalls=0}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
   setAttribute(name,value){this.attributes[name]=value}
@@ -380,8 +380,11 @@ test('manual recovery refresh keeps position and play intent only for the same r
   play(){this.paused=false;this.playCalls++;return Promise.resolve()}
  }
  const host=new Element('section');
+ const location={hash:'#episode-a'};
+ let hashchange;
  let calls=0;
- const fetch=async()=> {
+ const fetch=async path=> {
+  if(!path.includes('?id='))return {ok:true,json:async()=>({episodes:[]})};
   calls++;
   if(calls===2)return {ok:false,json:async()=>({error:'offline'})};
   return {ok:true,json:async()=>({id:'episode-a',title:'Episode A',active_revision:1,categories:[],audioUrl:`/audio-${calls}`,script:{utterances:[]}})};
@@ -391,8 +394,8 @@ test('manual recovery refresh keeps position and play intent only for the same r
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
-    window:{navigator:{},addEventListener(){}},
-    location:{hash:'#episode-a'},
+    window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
+    location,
     fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
    });
  await new Promise(resolve=>setImmediate(resolve));
@@ -409,7 +412,16 @@ test('manual recovery refresh keeps position and play intent only for the same r
  await retry.onclick();
  const replacement=players[1];
  assert.ok(replacement,JSON.stringify({calls,children:host.children.map(child=>child.textContent)}));
+ assert.equal(replacement.currentTime,0);
+ assert.equal(replacement.paused,true);
+ replacement.currentTime=25;
+ replacement.emit('seeking');
+ replacement.emit('pause');
+ if(leaveBeforeMetadata){
+  location.hash='';
+  await hashchange();
+ }
  replacement.emit('loadedmetadata');
- assert.equal(replacement.currentTime,63);
- assert.equal(replacement.playCalls,1);
+ assert.equal(replacement.currentTime,25);
+ assert.equal(replacement.playCalls,0);
 });
