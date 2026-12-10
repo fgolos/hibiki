@@ -19,6 +19,11 @@ export function transcriptBlocks(utterances) {
   const rows=[];
   for(let i=0;i<utterances.length;i++){
     const u=utterances[i], next=utterances[i+1];
+    if(u.locale==='ru-RU' && next?.locale==='ja-JP' && next.translation && normal(u.text)===normal(next.translation)){
+      rows.push({...u});
+      rows.push({...next,translation:undefined});
+      i++;continue;
+    }
     if(u.locale==='ja-JP' && u.translation && next?.locale==='ru-RU' && !next.translation){
       const translation=u.translation.trim(), spoken=next.text.trim();
       const a=normal(translation),b=normal(spoken);
@@ -27,7 +32,7 @@ export function transcriptBlocks(utterances) {
         const rest=spoken.slice(translation.length).trim();
         // Only slice raw text if the prefix is also identical ignoring case.
         if(normal(spoken.slice(0,translation.length))===a){
-          rows.push({...u,explanation:rest||undefined});
+          rows.push({...u,utteranceIds:[u.id,next.id].filter(id=>typeof id==='string'),explanation:rest||undefined});
           i++;continue;
         }
       }

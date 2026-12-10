@@ -4,6 +4,12 @@
 
 ## Current checkpoint: PR #11 merged; issue #7 follow-up (2026-12-10)
 
+### Issue #15 implementation checkpoint
+
+- On `feat/15-compact-transcript`, the transcript is always visible with denser, readable rows. Presentation-only matching removes an exactly duplicated adjacent Russian translation in either ordering; merged display rows retain their source utterance IDs. Spoken script/audio are unchanged.
+- `npm test` passes 63/63. The read-only local mock was checked at 1440px, 375px and 320px widths: transcript visible, no disclosure/hide control, no horizontal overflow, and the back button is 47px high.
+- Owner reports the local layout looks good on desktop and iPhone Safari (2026-12-10), using the read-only local fixture. The fixture has only a 6-second silent mock recording, so real cloud-audio playback and background behavior remain unverified. No TTS, cloud mutation or deployment was performed.
+
 - PR [#11](https://github.com/fgolos/hibiki/pull/11) merged into `main` as `722ea04`; the local PR branch was deleted after verifying the merge. The remote feature branch was left intact. Post-merge `npm test` passed 61/61.
 - The merge did not deploy anything: Vercel confirms the project is not Git-connected. The protected web Preview and separate MCP Preview aliases remain as previously documented; Production remains the protected empty placeholder. No deployment, database, episode, credential or audio changes were made during this merge or the offline #7 investigation.
 - Offline #7 finding: commit `b4d7ce6` changed the `>=4s` / `>65%` suspicious-silence thresholds from hard rejection to warning-only. The short Japanese drill that previously failed at 5,299 ms / 68% quiet now matches the test fixture's warning-only path; current hard failures remain invalid format, overlong clips, implausibly low active speech, or at least 95% silence. The detector examines provider WAV bytes before local authored pauses are appended.
