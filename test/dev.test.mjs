@@ -112,6 +112,10 @@ test('default local server remains offline mock and read-only', async () => {
     assert.equal(detail.status, 200);
     assert.equal((await detail.json()).audioUrl, '/mock-audio.wav');
 
+    const artwork = await fetch(base + '/hibiki-artwork.svg');
+    assert.equal(artwork.status, 200);
+    assert.match(artwork.headers.get('content-type'), /image\/svg\+xml/);
+
     const write = await fetch(base + '/api/library', {method:'POST'});
     assert.equal(write.status, 405);
   });

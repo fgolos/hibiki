@@ -4,11 +4,11 @@
 
 ## Issue #16 implementation checkpoint
 
-- Added native Media Session metadata and playback/seek handlers for episode detail pages, with a Hibiki artwork asset.
-- Clearing or leaving an episode resets Media Session state. Artwork and renewal paths verify the episode ID before applying async detail changes.
-- Expired audio errors re-read the episode detail, preserve the current position, and restore play intent only after replacement audio loads. Renewal permits one reload attempt per successful media load, including the stable local proxy URL, and never starts autoplay or changes revision identity.
-- Focused mock tests cover media actions, leave cleanup, stale episode detail, position/play restoration and renewal. Full `npm test` passes 79/79.
-- Owner reports iPhone lock-screen metadata/artwork and expired-URL recovery testing passed (2026-12-10). No live TTS, cloud mutation, private audio access, deployment, credential change or Production change was made.
+- PR [#28](https://github.com/fgolos/hibiki/pull/28) adds iOS Media Session metadata/actions and artwork, plus guarded expired-audio recovery. Review feedback confirmed missing revision checks, unsupported-API coupling, stale playback intent and incomplete cleanup; fixes are on the existing PR branch.
+- Renewal now requires the same episode ID and active revision. If the active revision changed, it keeps the old player from silently switching to new audio and presents an explicit refresh action.
+- Audio recovery remains enabled without Media Session/MediaMetadata support. It follows pause, play and seek changes while renewal is pending, catches failed detail reads, allows one retry per successful load, and releases audio/listeners and resets session position when leaving.
+- Mock regression coverage includes changed revisions, unsupported metadata, stale detail responses, changing play/seek intent, failed renewal reads, bounded retries and cleanup. The actual signed-URL expiry scenario has not been independently confirmed: local `dev:preview` proxies audio through `/api/audio` and does not exercise an expiring browser audio URL.
+- Owner reports iPhone lock-screen metadata/artwork testing passed (2026-12-10). No live TTS, cloud mutation, private audio access, deployment, credential change or Production change was made for this PR.
 
 ## Issue #24 implementation checkpoint
 

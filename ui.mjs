@@ -42,79 +42,223 @@ export function transcriptBlocks(utterances) {
   return rows;
 }
 
-export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,artworkUrl='/hibiki-artwork.svg'}={}) {
+export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,artworkUrl='/hibiki-artwork.svg'}={}) {
   const mediaSession=navigator?.mediaSession;
-  if(!mediaSession || !MediaMetadata) return {clear(){}};
   const episodeId=episode?.id;
+  const episodeRevision=episode?.active_revision;
   let active=true;
   let renewing=false;
   let renewalAttempted=false;
-  const metadata=new MediaMetadata({
-    title:episode?.title||'Hibiki',
-    artist:'Hibiki',
-    album:'Японский аудиокласс',
-    artwork:[{src:artworkUrl,sizes:'512x512',type:'image/svg+xml'}]
-  });
-  mediaSession.metadata=metadata;
-  mediaSession.playbackState='paused';
+  let recovery=null;
+  let lastPosition=Number.isFinite(audio.currentTime)?audio.currentTime:0;
+  let lastPlayIntent=!audio.paused&&!audio.ended;
+  const actionHandlers={};
+  let restoreListener=null;
 
+  if(mediaSession && typeof MediaMetadata==='function'){
+    try{
+      mediaSession.metadata=new MediaMetadata({
+        title:episode?.title||'Hibiki',
+        artist:'Hibiki',
+        album:'Японский аудиокласс',
+        artwork:[{src:artworkUrl,sizes:'512x512',type:'image/svg+xml'}]
+      });
+      mediaSession.playbackState='paused';
+    }catch{
+      try{mediaSession.metadata=null}catch{}
+    }
+  }
+  const setPlaybackState=state=>{try{if(mediaSession)mediaSession.playbackState=state}catch{}};
   const setPlaybackPosition=()=>{
-    if(!Number.isFinite(audio.duration)||audio.duration<=0||typeof mediaSession.setPositionState!=='function')return;
+    if(typeof mediaSession?.setPositionState!=='function')return;
+    const duration=recovery?.duration??audio.duration;
+    if(!Number.isFinite(duration)||duration<=0)return;
+    const position=recovery?.position??audio.currentTime;
     try{
       mediaSession.setPositionState({
-        duration:audio.duration,
+        duration,
         playbackRate:audio.playbackRate||1,
-        position:Math.min(Math.max(audio.currentTime||0,0),audio.duration)
+        position:Math.min(Math.max(Number.isFinite(position)?position:0,0),duration)
       });
     }catch{}
   };
-  const seek=(offset)=>{
-    if(!Number.isFinite(audio.duration)||audio.duration<=0)return;
-    audio.currentTime=Math.min(Math.max((audio.currentTime||0)+offset,0),audio.duration);
+  const setRecoveryIntent=shouldPlay=>{
+    lastPlayIntent=shouldPlay;
+    if(recovery)recovery.shouldPlay=shouldPlay;
+  };
+  const seekTo=position=>{
+    if(!active||!Number.isFinite(position))return;
+    const duration=recovery?.duration??audio.duration;
+    const target=Number.isFinite(duration)&&duration>0?Math.min(Math.max(position,0),duration):Math.max(position,0);
+    if(recovery)recovery.position=target;
+    try{audio.currentTime=target}catch{}
+    if(!recovery)lastPosition=target;
     setPlaybackPosition();
   };
-  const actionHandlers={
-    play:()=>{if(!active)return;audio.play?.()?.catch?.(()=>{})},
-    pause:()=>{if(active)audio.pause?.()},
-    seekbackward:details=>seek(-(details?.seekOffset||15)),
-    seekforward:details=>seek(details?.seekOffset||15),
-    seekto:details=>{if(active&&Number.isFinite(details?.seekTime)){audio.currentTime=Math.min(Math.max(details.seekTime,0),Number.isFinite(audio.duration)?audio.duration:details.seekTime);setPlaybackPosition()}}
+  const seek=offset=>{
+    const position=recovery?.position??(Number.isFinite(audio.currentTime)?audio.currentTime:lastPosition);
+    seekTo(position+(offset||0));
   };
-  for(const [action,handler] of Object.entries(actionHandlers)){
-    try{mediaSession.setActionHandler(action,handler)}catch{}
+  if(mediaSession && typeof mediaSession.setActionHandler==='function'){
+    Object.assign(actionHandlers,{
+      play:()=>{
+        if(!active)return;
+        if(recovery){recovery.shouldPlay=true;return}
+        audio.play?.()?.catch?.(()=>{})
+      },
+      pause:()=>{
+        if(!active)return;
+        if(recovery)recovery.shouldPlay=false;
+        audio.pause?.();
+      },
+      seekbackward:details=>seek(-(details?.seekOffset||15)),
+      seekforward:details=>seek(details?.seekOffset||15),
+      seekto:details=>seekTo(details?.seekTime)
+    });
+    for(const [action,handler] of Object.entries(actionHandlers)){
+      try{mediaSession.setActionHandler(action,handler)}catch{}
+    }
   }
-  const onPlay=()=>{if(active){mediaSession.playbackState='playing';setPlaybackPosition()}};
-  const onPause=()=>{if(active){mediaSession.playbackState='paused';setPlaybackPosition()}};
-  const onTimeUpdate=setPlaybackPosition;
-  const onLoaded=()=>{renewing=false;renewalAttempted=false;setPlaybackPosition()};
-  audio.addEventListener('play',onPlay);
-  audio.addEventListener('pause',onPause);
-  audio.addEventListener('timeupdate',onTimeUpdate);
-  audio.addEventListener('loadedmetadata',onLoaded);
+  const onPlay=()=>{
+    if(!active)return;
+    setRecoveryIntent(true);
+    setPlaybackState('playing');
+    if(!recovery&&Number.isFinite(audio.currentTime))lastPosition=audio.currentTime;
+    setPlaybackPosition();
+  };
+  const onPause=()=>{
+    if(!active)return;
+    if(recovery?.internalPause)recovery.internalPause=false;
+    else setRecoveryIntent(false);
+    setPlaybackState('paused');
+    setPlaybackPosition();
+  };
+  const onSeeking=()=>{
+    if(!active||!Number.isFinite(audio.currentTime))return;
+    lastPosition=audio.currentTime;
+    if(recovery)recovery.position=audio.currentTime;
+    setPlaybackPosition();
+  };
+  const onTimeUpdate=()=>{
+    if(!active)return;
+    if(Number.isFinite(audio.currentTime)&&(!recovery||!recovery.sourceReplaced)){
+      lastPosition=audio.currentTime;
+      if(recovery)recovery.position=audio.currentTime;
+    }
+    setPlaybackPosition();
+  };
+  const onLoaded=()=>{
+    renewing=false;
+    renewalAttempted=false;
+    if(recovery&&Number.isFinite(audio.duration))recovery.duration=audio.duration;
+    setPlaybackPosition();
+  };
+  const notifyFailure=reason=>{if(active&&typeof onFailure==='function')onFailure(reason)};
   const onError=async()=>{
-    if(!active||renewing||renewalAttempted||typeof readDetail!=='function')return;
-    const position=Number.isFinite(audio.currentTime)?audio.currentTime:0;
-    const playIntent=!audio.paused&&!audio.ended;
+    if(!active||renewing)return;
+    if(renewalAttempted){
+      if(recovery){
+        lastPosition=recovery.position;
+        lastPlayIntent=recovery.shouldPlay;
+        if(restoreListener)audio.removeEventListener('loadedmetadata',restoreListener);
+        restoreListener=null;
+        recovery.restoreListener=null;
+        recovery=null;
+        notifyFailure('renewal-failed');
+      }
+      return;
+    }
     renewing=true;
     renewalAttempted=true;
+    recovery={
+      position:Number.isFinite(audio.currentTime)?audio.currentTime:lastPosition,
+      duration:Number.isFinite(audio.duration)?audio.duration:undefined,
+      shouldPlay:!audio.paused&&!audio.ended,
+      sourceReplaced:false,
+      internalPause:false,
+      restoreListener:null
+    };
+    lastPosition=recovery.position;
+    lastPlayIntent=recovery.shouldPlay;
     try{
-      const data=await readDetail();
-      if(!active||!data?.audioUrl||(data.id&&episodeId&&data.id!==episodeId))return;
-      const nextUrl=data.audioUrl;
-      audio.pause?.();
-      audio.addEventListener('loadedmetadata',()=>{
-        if(!active)return;
-        if(position>=0&&Number.isFinite(audio.duration)&&position<=audio.duration)audio.currentTime=position;
-        if(playIntent)audio.play?.()?.catch?.(()=>{});
-      },{once:true});
-      audio.src=nextUrl;
-      audio.load?.();
+      let data;
+      try{
+        if(typeof readDetail!=='function')throw new Error('Episode detail is unavailable');
+        data=await readDetail();
+      }catch{
+        if(active){
+          lastPosition=recovery?.position??lastPosition;
+          lastPlayIntent=recovery?.shouldPlay??lastPlayIntent;
+          recovery=null;
+          notifyFailure('renewal-failed');
+        }
+        return;
+      }
+      if(!active)return;
+      const identityMatches=typeof episodeId==='string'&&data?.id===episodeId;
+      const revisionMatches=Number.isSafeInteger(episodeRevision)&&episodeRevision>0&&data?.active_revision===episodeRevision;
+      if(!data?.audioUrl||!identityMatches||!revisionMatches){
+        lastPosition=recovery.position;
+        lastPlayIntent=recovery.shouldPlay;
+        recovery=null;
+        notifyFailure(identityMatches&&!revisionMatches?'revision-changed':'renewal-failed');
+        return;
+      }
+      const pendingRecovery=recovery;
+      restoreListener=()=>{
+        if(!active||recovery!==pendingRecovery)return;
+        restoreListener=null;
+        pendingRecovery.restoreListener=null;
+        if(Number.isFinite(audio.duration)&&audio.duration>0){
+          pendingRecovery.duration=audio.duration;
+          pendingRecovery.position=Math.min(Math.max(pendingRecovery.position,0),audio.duration);
+        }
+        try{audio.currentTime=pendingRecovery.position}catch{}
+        const shouldPlay=pendingRecovery.shouldPlay;
+        recovery=null;
+        lastPosition=pendingRecovery.position;
+        lastPlayIntent=shouldPlay;
+        setPlaybackPosition();
+        if(shouldPlay)audio.play?.()?.catch?.(()=>notifyFailure('playback-failed'));
+      };
+      pendingRecovery.restoreListener=restoreListener;
+      audio.addEventListener('loadedmetadata',restoreListener,{once:true});
+      try{
+        pendingRecovery.sourceReplaced=true;
+        if(!audio.paused){
+          pendingRecovery.internalPause=true;
+          audio.pause?.();
+        }
+        audio.src=data.audioUrl;
+        audio.load?.();
+      }catch{
+        audio.removeEventListener('loadedmetadata',restoreListener);
+        restoreListener=null;
+        pendingRecovery.restoreListener=null;
+        lastPosition=pendingRecovery.position;
+        lastPlayIntent=pendingRecovery.shouldPlay;
+        recovery=null;
+        notifyFailure('renewal-failed');
+      }
     }finally{
       renewing=false;
     }
   };
+  audio.addEventListener('play',onPlay);
+  audio.addEventListener('pause',onPause);
+  audio.addEventListener('seeking',onSeeking);
+  audio.addEventListener('timeupdate',onTimeUpdate);
+  audio.addEventListener('loadedmetadata',onLoaded);
   audio.addEventListener('error',onError);
   return {
+    snapshot(){
+      return {
+        id:episodeId,
+        revision:episodeRevision,
+        position:recovery?.position??lastPosition,
+        shouldPlay:recovery?.shouldPlay??lastPlayIntent
+      };
+    },
     clear(){
       if(!active)return;
       active=false;
@@ -122,12 +266,18 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
         try{mediaSession.setActionHandler(action,null)}catch{}
       }
       try{mediaSession.metadata=null}catch{}
-      try{mediaSession.playbackState='none'}catch{}
-      audio.removeEventListener('play',onPlay);
-      audio.removeEventListener('pause',onPause);
-      audio.removeEventListener('timeupdate',onTimeUpdate);
-      audio.removeEventListener('loadedmetadata',onLoaded);
-      audio.removeEventListener('error',onError);
+      setPlaybackState('none');
+      try{mediaSession?.setPositionState?.()}catch{}
+      for(const [event,handler] of [
+        ['play',onPlay],['pause',onPause],['seeking',onSeeking],
+        ['timeupdate',onTimeUpdate],['loadedmetadata',onLoaded],['error',onError]
+      ])audio.removeEventListener(event,handler);
+      if(restoreListener)audio.removeEventListener('loadedmetadata',restoreListener);
+      restoreListener=null;
+      recovery=null;
+      audio.pause?.();
+      audio.removeAttribute?.('src');
+      audio.load?.();
     }
   };
 }
