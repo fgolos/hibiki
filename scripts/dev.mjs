@@ -153,6 +153,7 @@ export function createDevServer({ env = process.env, preview, htmlPath, uiPath, 
       catch { return json(500, { error: 'Unable to read index.html' }); }
     }
     if (url.pathname === '/ui.mjs') return send(200, 'text/javascript; charset=utf-8', await readFile(uiPath ?? new URL('../ui.mjs', import.meta.url)));
+    if (url.pathname === '/hibiki-artwork.svg') return send(200, 'image/svg+xml', await readFile(new URL('../hibiki-artwork.svg', import.meta.url)));
     if (url.pathname === '/api/library') {
       if (!previewMode) {
         const requested = url.searchParams.get('id');

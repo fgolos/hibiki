@@ -2,6 +2,14 @@
 
 **Last updated: 2026-12-10.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Issue #16 implementation checkpoint
+
+- Added native Media Session metadata and playback/seek handlers for episode detail pages, with a Hibiki artwork asset.
+- Clearing or leaving an episode resets Media Session state. Artwork and renewal paths verify the episode ID before applying async detail changes.
+- Expired audio errors re-read the episode detail, preserve the current position, and restore play intent only after replacement audio loads. Renewal permits one reload attempt per successful media load, including the stable local proxy URL, and never starts autoplay or changes revision identity.
+- Focused mock tests cover media actions, leave cleanup, stale episode detail, position/play restoration and renewal. Full `npm test` passes 79/79.
+- Owner reports iPhone lock-screen metadata/artwork and expired-URL recovery testing passed (2026-12-10). No live TTS, cloud mutation, private audio access, deployment, credential change or Production change was made.
+
 ## Issue #24 implementation checkpoint
 
 - The `feat/24-preview-local-ui` branch adds an opt-in Preview-backed local dev mode while preserving `npm run dev` as the offline mock.

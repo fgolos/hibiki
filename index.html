@@ -6,8 +6,10 @@
 </style></head>
 <body><main><header><span class="eyebrow">Личная аудиоклассная · Preview</span><h1>Hibiki · 響き</h1><p>Японский, который остаётся с тобой.</p></header><section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
 <script type="module">
-import {formatDuration,formatGeneratedAt,transcriptBlocks} from "./ui.mjs";
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";
 const host=document.querySelector('#library');
+let activeMedia=null;
+let pageLoad=0;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 async function read(id){const r=await fetch('/api/library'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});
 let data=null;try{data=await r.json()}catch{}
@@ -17,15 +19,17 @@ function status(e){return ({ready:'Готов к прослушиванию',que
 function metadata(e,p){const parts=[formatGeneratedAt(e.generated_at),formatDuration(e.duration_ms)].filter(Boolean);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(e.status!=='ready')p.append(el('div',status(e)+(e.active_revision?' · предыдущая версия доступна':''),'status'))}
 function tags(e,p){const n=el('div');for(const c of e.categories||[])n.append(el('span',c,'tag'));p.append(n)}
 function err(message){host.replaceChildren(el('p',message||'Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить');b.onclick=refresh;host.append(b)}
-async function refresh(){host.replaceChildren(el('p','Загрузка…'));try {
+async function refresh(){const currentLoad=++pageLoad;host.replaceChildren(el('p','Загрузка…'));try {
+activeMedia?.clear();activeMedia=null;
 const id=location.hash.substring(1);const data=await read(id);
+if(currentLoad!==pageLoad)return;
 if(!id){host.replaceChildren(el('h2','Моя библиотека'));if(!data.episodes.length)host.append(el('p','Первый подкаст пока готовится.'));
 for(const e of data.episodes){const b=el('button',undefined,'episode');b.append(el('strong',e.title));metadata(e,b);tags(e,b);b.onclick=()=>{location.hash=e.id};host.append(b)}return}
 const back=el('button','← Библиотека');back.onclick=()=>{location.hash=''};const card=el('article',undefined,'card');card.append(el('h2',data.title),el('p',data.description));metadata(data,card);tags(data,card);
-if(data.audioUrl){const a=el('audio'),notice=el('p','Не удалось загрузить аудио. Проверьте соединение и обновите страницу.','status');notice.hidden=true;notice.setAttribute('role','alert');a.controls=true;a.preload='metadata';a.addEventListener('error',()=>{notice.hidden=false},{once:true});card.append(a,notice);a.src=data.audioUrl}
+if(data.audioUrl){const a=el('audio'),notice=el('p','Не удалось загрузить аудио. Проверьте соединение и обновите страницу.','status');notice.hidden=true;notice.setAttribute('role','alert');a.controls=true;a.preload='metadata';a.addEventListener('error',()=>{notice.hidden=false});a.addEventListener('loadedmetadata',()=>{notice.hidden=true});card.append(a,notice);activeMedia=configureMediaSession({navigator:window.navigator,MediaMetadata:window.MediaMetadata,audio:a,episode:data,readDetail:()=>read(data.id),artworkUrl:'/hibiki-artwork.svg'});a.src=data.audioUrl}
 else{const b=el('button','Обновить статус');b.onclick=refresh;card.append(b)}
 const transcript=el('section',undefined,'transcript');const heading=el('h3','Текст урока');heading.id='transcript-title';transcript.setAttribute('aria-labelledby',heading.id);transcript.append(heading);for(const u of transcriptBlocks((data.active_script??data.script).utterances)){const row=el('div',undefined,'utterance');row.append(el('div',u.text,u.locale==='ja-JP'?'ja':''));if(u.translation)row.append(el('div',u.translation,'translation'));if(u.explanation)row.append(el('div',u.explanation,'explanation'));transcript.append(row)}card.append(transcript);host.replaceChildren(back,card)
-}catch(error){err(error.message)}}
+}catch(error){if(currentLoad===pageLoad)err(error.message)}}
 window.addEventListener('hashchange',refresh);refresh();
 </script>
 </body></html>

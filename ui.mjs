@@ -41,3 +41,93 @@ export function transcriptBlocks(utterances) {
   }
   return rows;
 }
+
+export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,artworkUrl='/hibiki-artwork.svg'}={}) {
+  const mediaSession=navigator?.mediaSession;
+  if(!mediaSession || !MediaMetadata) return {clear(){}};
+  const episodeId=episode?.id;
+  let active=true;
+  let renewing=false;
+  let renewalAttempted=false;
+  const metadata=new MediaMetadata({
+    title:episode?.title||'Hibiki',
+    artist:'Hibiki',
+    album:'Японский аудиокласс',
+    artwork:[{src:artworkUrl,sizes:'512x512',type:'image/svg+xml'}]
+  });
+  mediaSession.metadata=metadata;
+  mediaSession.playbackState='paused';
+
+  const setPlaybackPosition=()=>{
+    if(!Number.isFinite(audio.duration)||audio.duration<=0||typeof mediaSession.setPositionState!=='function')return;
+    try{
+      mediaSession.setPositionState({
+        duration:audio.duration,
+        playbackRate:audio.playbackRate||1,
+        position:Math.min(Math.max(audio.currentTime||0,0),audio.duration)
+      });
+    }catch{}
+  };
+  const seek=(offset)=>{
+    if(!Number.isFinite(audio.duration)||audio.duration<=0)return;
+    audio.currentTime=Math.min(Math.max((audio.currentTime||0)+offset,0),audio.duration);
+    setPlaybackPosition();
+  };
+  const actionHandlers={
+    play:()=>{if(!active)return;audio.play?.()?.catch?.(()=>{})},
+    pause:()=>{if(active)audio.pause?.()},
+    seekbackward:details=>seek(-(details?.seekOffset||15)),
+    seekforward:details=>seek(details?.seekOffset||15),
+    seekto:details=>{if(active&&Number.isFinite(details?.seekTime)){audio.currentTime=Math.min(Math.max(details.seekTime,0),Number.isFinite(audio.duration)?audio.duration:details.seekTime);setPlaybackPosition()}}
+  };
+  for(const [action,handler] of Object.entries(actionHandlers)){
+    try{mediaSession.setActionHandler(action,handler)}catch{}
+  }
+  const onPlay=()=>{if(active){mediaSession.playbackState='playing';setPlaybackPosition()}};
+  const onPause=()=>{if(active){mediaSession.playbackState='paused';setPlaybackPosition()}};
+  const onTimeUpdate=setPlaybackPosition;
+  const onLoaded=()=>{renewing=false;renewalAttempted=false;setPlaybackPosition()};
+  audio.addEventListener('play',onPlay);
+  audio.addEventListener('pause',onPause);
+  audio.addEventListener('timeupdate',onTimeUpdate);
+  audio.addEventListener('loadedmetadata',onLoaded);
+  const onError=async()=>{
+    if(!active||renewing||renewalAttempted||typeof readDetail!=='function')return;
+    const position=Number.isFinite(audio.currentTime)?audio.currentTime:0;
+    const playIntent=!audio.paused&&!audio.ended;
+    renewing=true;
+    renewalAttempted=true;
+    try{
+      const data=await readDetail();
+      if(!active||!data?.audioUrl||(data.id&&episodeId&&data.id!==episodeId))return;
+      const nextUrl=data.audioUrl;
+      audio.pause?.();
+      audio.addEventListener('loadedmetadata',()=>{
+        if(!active)return;
+        if(position>=0&&Number.isFinite(audio.duration)&&position<=audio.duration)audio.currentTime=position;
+        if(playIntent)audio.play?.()?.catch?.(()=>{});
+      },{once:true});
+      audio.src=nextUrl;
+      audio.load?.();
+    }finally{
+      renewing=false;
+    }
+  };
+  audio.addEventListener('error',onError);
+  return {
+    clear(){
+      if(!active)return;
+      active=false;
+      for(const action of Object.keys(actionHandlers)){
+        try{mediaSession.setActionHandler(action,null)}catch{}
+      }
+      try{mediaSession.metadata=null}catch{}
+      try{mediaSession.playbackState='none'}catch{}
+      audio.removeEventListener('play',onPlay);
+      audio.removeEventListener('pause',onPause);
+      audio.removeEventListener('timeupdate',onTimeUpdate);
+      audio.removeEventListener('loadedmetadata',onLoaded);
+      audio.removeEventListener('error',onError);
+    }
+  };
+}

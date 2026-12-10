@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
@@ -21,7 +21,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
@@ -69,4 +69,80 @@ test('preserve a nonmatching Russian prompt and Japanese translation',()=>{
  const answer={id:'answer',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра лечу в Японию.'};
  const out=transcriptBlocks([prompt,answer]);
  assert.equal(out[1].translation,answer.translation);
+});
+
+class FakeAudio {
+ constructor(){this.listeners={};this.currentTime=42;this.duration=100;this.playbackRate=1;this.paused=false;this.ended=false;this.src='';this.currentSrc='';this.loadCalls=0;this.playCalls=0;this.pauseCalls=0}
+ addEventListener(type,handler,options){(this.listeners[type]??=[]).push({handler,options})}
+ removeEventListener(type,handler){this.listeners[type]=(this.listeners[type]||[]).filter(item=>item.handler!==handler)}
+ emit(type){for(const item of [...(this.listeners[type]||[])])item.handler({type})}
+ set src(value){this._src=value;this.currentSrc=value}
+ get src(){return this._src||''}
+ getAttribute(name){return name==='src'?this.src:''}
+ load(){this.loadCalls++}
+ pause(){this.pauseCalls++;this.paused=true}
+ play(){this.playCalls++;this.paused=false;return Promise.resolve()}
+}
+
+test('Media Session uses episode identity, seek actions and clears on leave',()=>{
+ const handlers={}, metadataValues=[];
+ class MediaMetadata {constructor(value){Object.assign(this,value);metadataValues.push(this)}}
+ const mediaSession={playbackState:'none',setActionHandler(action,handler){handlers[action]=handler},setPositionState(){}};
+ const audio=new FakeAudio();
+ const controller=configureMediaSession({
+  navigator:{mediaSession},MediaMetadata,audio,
+  episode:{id:'episode-a',title:'Episode A'},readDetail:async()=>({id:'episode-a',audioUrl:'/renewed-a'})
+ });
+ assert.equal(mediaSession.metadata.title,'Episode A');
+ assert.equal(mediaSession.metadata.artist,'Hibiki');
+ assert.equal(typeof handlers.play,'function');
+ assert.equal(typeof handlers.seekbackward,'function');
+ assert.equal(typeof handlers.seekforward,'function');
+ assert.equal(typeof handlers.seekto,'function');
+ handlers.seekforward({seekOffset:12});
+ assert.equal(audio.currentTime,54);
+ controller.clear();
+ assert.equal(mediaSession.metadata,null);
+ assert.equal(mediaSession.playbackState,'none');
+ assert.equal(handlers.play,null);
+ assert.equal(metadataValues.length,1);
+});
+
+test('expired audio renewals preserve position and play intent',async()=>{
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(){}};
+ const audio=new FakeAudio();
+ audio.src='/api/audio?id=episode-a';audio.currentSrc=audio.src;
+ let details=0;
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',title:'Episode A'},
+  readDetail:async()=>{details++;return {id:'episode-a',audioUrl:'/api/audio?id=episode-a'}}
+ });
+ await audio.listeners.error[0].handler();
+ assert.equal(details,1);
+ assert.equal(audio.src,'/api/audio?id=episode-a');
+ assert.equal(audio.loadCalls,1);
+ assert.equal(audio.pauseCalls,1);
+ await audio.listeners.error[0].handler();
+ assert.equal(details,1);
+ assert.equal(audio.loadCalls,1);
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,42);
+ assert.equal(audio.playCalls,1);
+});
+
+test('expired audio renewal rejects stale episode detail',async()=>{
+ let assigned='';
+ const mediaSession={metadata:null,playbackState:'none',setActionHandler(){},setPositionState(){}};
+ const audio=new FakeAudio();
+ audio.src='/api/audio?id=episode-a';audio.currentSrc=audio.src;
+ configureMediaSession({
+  navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
+  episode:{id:'episode-a',title:'Episode A'},
+  readDetail:async()=>({id:'episode-b',audioUrl:'/api/audio?id=episode-b'})
+ });
+ assigned=audio.src;
+ await audio.listeners.error[0].handler();
+ assert.equal(audio.src,assigned);
+ assert.equal(audio.loadCalls,0);
 });
