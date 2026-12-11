@@ -155,6 +155,7 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
   if(!Number.isInteger(cleanupTimeoutMs)||cleanupTimeoutMs<1||cleanupTimeoutMs>SDK_LIMITS.cleanupTimeoutMs)throw Error('Invalid SDK cleanup timeout');
   if(signal?.aborted)throw fail('sdk_unknown','Speech SDK request cancelled; outcome unknown');
   sdk??=await import('microsoft-cognitiveservices-speech-sdk');
+  if(signal?.aborted)throw fail('sdk_unknown','Speech SDK request cancelled; outcome unknown');
   const config=sdk.SpeechConfig.fromSubscription(key,region);
   config.speechSynthesisOutputFormat=sdk.SpeechSynthesisOutputFormat.Riff24Khz16BitMonoPcm;
   const synthesizer=new sdk.SpeechSynthesizer(config,null);

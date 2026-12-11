@@ -148,16 +148,121 @@ test('fragment callback writes ordered progress before the batch completes',asyn
  }finally{await db.close();}
 });
 
+test('batch deadline handles stalled SQL and uploads without another submission',async()=>{
+ for(const stall of ['claim','select','progress','upload','completion','failure']){
+  const {db,sql,script:s}=await setup(),store=memoryStorage();
+  try{
+   await claimRenderJob(sql,id,2,s,longRenderPlan(s,SDK_TRANSPORT));
+   let submissions=0,stalledSignal;
+   const blockedSql=async(strings,...values)=>sql(strings,...values);
+   blockedSql.query=(query,values,options)=>{
+    const shouldStall=(stall==='claim'&&query.includes('SET started_batch='))||
+     (stall==='select'&&query.includes('SELECT script FROM episode_revisions'))||
+     (stall==='progress'&&query.includes('SET\n      completed_fragments='))||
+     (stall==='completion'&&query.includes('SET completed_batches=completed_batches+1'))||
+     (stall==='failure'&&query.includes('WITH failed AS'));
+    if(shouldStall){
+     stalledSignal=options.fetchOptions.signal;
+     return new Promise((_,reject)=>stalledSignal.addEventListener('abort',()=>reject(Error('query aborted')),{once:true}));
+    }
+    return sql.query(query,values,options);
+   };
+   const adapter=()=>({...store.adapter(),put:async(...args)=>{
+    if(stall==='upload')return new Promise(()=>{});
+    return store.adapter().put(...args);
+   }});
+   const renderSdk=async(requests,_env,_limits,timing)=>{
+    submissions++;
+    if(stall==='progress')await timing.onRequest(1);
+    if(stall==='failure')throw Object.assign(Error('Invalid audio'),{statusCode:'audio_invalid'});
+    const request=requests[0];
+    const events=request.expectedBookmarks.map((marker,i)=>({
+     type:'bookmarkReached',id:marker,ticks:Math.round([1000,5000,8000,20000][i]*10000000/24000)
+    }));
+    const assembled=assembleBookmarkedWav(wav(),request.utterances,events,0);
+    return {...assembled,timelines:[assembled.timeline],warnings:[]};
+   };
+   await assert.rejects(renderBatch(blockedSql,id,2,0,{
+    env,storage:adapter,renderSdk,stepTimeoutMs:300,sdkWindowMs:10,cooldownOverrideMs:10
+   }),stall==='select'?/deadline exceeded before synthesis/:/outcome unknown/);
+   assert.equal(submissions,['claim','select'].includes(stall)?0:1,stall);
+   if(stall!=='upload')assert.equal(stalledSignal.aborted,true,stall);
+   const row=(await sql`SELECT e.active_revision,j.status,j.stage FROM episodes e
+    JOIN render_jobs j ON j.episode_id=e.id AND j.revision=2 WHERE e.id=${id}::uuid`)[0];
+   assert.equal(row.active_revision,1,stall);
+   assert.equal(row.status,stall==='select'?'failed':'running',stall);
+   assert.equal(row.stage,stall==='select'?'failed':stall==='failure'?'synthesizing':'unknown',stall);
+   await assert.rejects(claimRenderBatch(sql,id,2,0),/unavailable/);
+   assert.equal(submissions,['claim','select'].includes(stall)?0:1,stall);
+  }finally{await db.close();}
+ }
+});
+
+test('batch does not start SDK synthesis if its bounded request cannot fit',async()=>{
+ const {db,sql,script:s}=await setup();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s,SDK_TRANSPORT));
+  let submissions=0;
+  await assert.rejects(renderBatch(sql,id,2,0,{
+   env,storage:memoryStorage().adapter,renderSdk:async()=>{submissions++;},
+   stepTimeoutMs:200,sdkWindowMs:500,cooldownOverrideMs:10
+  }),/deadline exceeded before synthesis/);
+  assert.equal(submissions,0);
+  const row=(await sql`SELECT e.active_revision,j.stage FROM episodes e
+   JOIN render_jobs j ON j.episode_id=e.id AND j.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);
+  assert.equal(row.stage,'failed');
+  await claimRenderJob(sql,other,2,s,longRenderPlan(s,SDK_TRANSPORT));
+ }finally{await db.close();}
+});
+
+test('a late batch completion cannot clear an unknown claim',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s,SDK_TRANSPORT));
+  let release,lateQuery,submissions=0;
+  const delayedSql=async(strings,...values)=>sql(strings,...values);
+  delayedSql.query=(query,values,options)=>{
+   if(query.includes('SET completed_batches=completed_batches+1'))
+    return new Promise(resolve=>{release=()=>{lateQuery=sql.query(query,values,options);resolve(lateQuery);};});
+   return sql.query(query,values,options);
+  };
+  await assert.rejects(renderBatch(delayedSql,id,2,0,{
+   env,storage:store.adapter,stepTimeoutMs:300,sdkWindowMs:10,cooldownOverrideMs:10,
+   renderSdk:async requests=>{
+    submissions++;
+    const request=requests[0],events=request.expectedBookmarks.map((marker,i)=>({
+     type:'bookmarkReached',id:marker,ticks:Math.round([1000,5000,8000,20000][i]*10000000/24000)
+    }));
+    const assembled=assembleBookmarkedWav(wav(),request.utterances,events,0);
+    return {...assembled,timelines:[assembled.timeline],warnings:[]};
+   }
+  }),/outcome unknown/);
+  release();
+  await lateQuery;
+  const row=(await sql`SELECT e.active_revision,j.started_batch,j.completed_batches,j.stage FROM episodes e
+   JOIN render_jobs j ON j.episode_id=e.id AND j.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);
+  assert.equal(row.stage,'unknown');
+  assert.equal(row.started_batch,0);
+  assert.equal(row.completed_batches,0);
+  await assert.rejects(claimRenderBatch(sql,id,2,0),/unavailable/);
+  assert.equal(submissions,1);
+ }finally{await db.close();}
+});
+
 test('successful batches publish the complete audio and preserve old audio until finalization',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{
   await claimRenderJob(sql,id,2,s,longRenderPlan(s));
-  let calls=0;
-  const render=async fragments=>{
+  let calls=0,renderBudgetMs;
+  const render=async (fragments,_env,_fetch,limits)=>{
+   renderBudgetMs=limits.maxProcessingMs;
    calls++;const out=combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause})));
    return {...out,warnings:[]};
   };
   await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  assert.ok(renderBudgetMs>160000);
   const progress=(await sql`SELECT stage,completed_fragments,completed_batches,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
   assert.equal(progress.stage,'assembling');
   assert.equal(progress.completed_batches,1);

@@ -71,7 +71,7 @@ export async function claimRenderBatch(sql,id,revision,index){
   const rows=await sql`
     UPDATE render_jobs SET started_batch=${index},stage='synthesizing',
       progress_version=progress_version+1,updated_at=now()
-    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running' AND stage<>'unknown'
       AND started_batch IS NULL AND completed_batches=${index} AND completed_batches<batch_count
     RETURNING fragment_count,batch_count,duration_ms,script_hash,profile,transport,plan_fingerprint`;
   if(!rows.length)throw Error('Render batch unavailable: already claimed or job changed');
@@ -88,7 +88,7 @@ export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDu
       stage=CASE WHEN completed_batches+1>=batch_count THEN 'assembling' ELSE 'synthesizing' END,
       duration_ms=duration_ms+${durationMs},warnings=warnings||${warningJson}::jsonb,
       progress_version=progress_version+1,updated_at=now()
-    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running' AND stage<>'unknown'
       AND started_batch=${index} AND completed_batches=${index} AND duration_ms+${durationMs}<=${maxDurationMs}
     RETURNING completed_batches`;
   if(!rows.length)throw Error('Render batch unavailable or duration limit exceeded');

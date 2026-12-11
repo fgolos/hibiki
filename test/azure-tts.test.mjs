@@ -88,6 +88,19 @@ test('batch rendering can maintain pacing across a batch boundary',async()=>{
  assert.deepEqual(starts,[0,3500]);
  assert.equal(c.now(),7000);
 });
+test('aborted REST rendering never submits the next fragment after a late response',async()=>{
+ const fragments=planFragments({utterances:[ru('a','Да.'),ja('b','日。')]});
+ const controller=new AbortController();
+ let calls=0,release;
+ const pending=renderAzureFragments(fragments,env,async()=>{
+  calls++;
+  return new Promise(resolve=>{release=()=>resolve(success(wav()));});
+ },LIMITS,{...clock(),signal:controller.signal});
+ controller.abort();
+ release();
+ await assert.rejects(pending,error=>error.statusCode==='render_deadline');
+ assert.equal(calls,1);
+});
 test('sequential F0-paced requests preserve order, one voice per request, local pauses including Russian-to-Russian and final',async()=>{
  const c=clock(),starts=[],bodies=[];
  const script={utterances:[ru('a','Вопрос.',{pauseAfterMs:7000}),ru('b','Ответ.'),ja('c','明日。',{pauseAfterMs:500}),ja('d','答え。',{voice:'speaker-b',rate:.88,pauseAfterMs:1000})]};
