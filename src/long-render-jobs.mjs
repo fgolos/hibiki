@@ -11,8 +11,8 @@ export async function claimRenderJob(sql,id,revision,script,plan){
         AND r.revision=(SELECT max(r2.revision) FROM episode_revisions r2 WHERE r2.episode_id=r.episode_id)
       FOR UPDATE OF r
     ), job AS (
-      INSERT INTO render_jobs(episode_id,revision,script_hash,profile,fragment_count,batch_count)
-      SELECT episode_id,revision,${scriptHash},${plan.profile},${plan.requests},${plan.batches} FROM candidate
+      INSERT INTO render_jobs(episode_id,revision,script_hash,profile,fragment_count,batch_count,progress_version)
+      SELECT episode_id,revision,${scriptHash},${plan.profile},${plan.requests},${plan.batches},1 FROM candidate
       ON CONFLICT DO NOTHING RETURNING episode_id,revision
     )
     UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
@@ -21,9 +21,55 @@ export async function claimRenderJob(sql,id,revision,script,plan){
   if(!rows.length)throw Error('Render unavailable: revision changed or another render is running');
 }
 
+export async function updateRenderProgress(sql,id,revision,completedFragments,stage='synthesizing'){
+  if(!Number.isInteger(completedFragments)||completedFragments<0)throw Error('Invalid completed fragment count');
+  if(!['queued','synthesizing','assembling','uploading','activating','ready','failed','unknown'].includes(stage))
+    throw Error('Invalid render stage');
+  const rows=await sql`
+    UPDATE render_jobs SET
+      completed_fragments=GREATEST(completed_fragments,LEAST(${completedFragments},fragment_count)),
+      stage=CASE
+        WHEN ${stage}='unknown' THEN 'unknown'
+        WHEN ${stage}='failed' THEN 'failed'
+        WHEN stage='failed' OR stage='unknown' THEN stage
+        WHEN CASE ${stage}
+          WHEN 'synthesizing' THEN 1
+          WHEN 'assembling' THEN 2
+          WHEN 'uploading' THEN 3
+          WHEN 'activating' THEN 4
+          WHEN 'ready' THEN 5
+          ELSE 0 END
+          >= CASE stage
+          WHEN 'synthesizing' THEN 1
+          WHEN 'assembling' THEN 2
+          WHEN 'uploading' THEN 3
+          WHEN 'activating' THEN 4
+          WHEN 'ready' THEN 5
+          ELSE 0 END
+          THEN ${stage}
+        ELSE stage
+      END,
+      progress_version=progress_version+1,
+      updated_at=now()
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    RETURNING progress_version,completed_fragments,fragment_count,stage,status`;
+  if(!rows.length)throw Error('Render progress could not be recorded');
+  return rows[0];
+}
+
+export async function markRenderUnknown(sql,id,revision){
+  const rows=await sql`
+    UPDATE render_jobs SET stage='unknown',progress_version=progress_version+1,updated_at=now()
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    RETURNING progress_version,completed_fragments,fragment_count,stage,status`;
+  if(!rows.length)throw Error('Unknown render outcome could not be recorded');
+  return rows[0];
+}
+
 export async function claimRenderBatch(sql,id,revision,index){
   const rows=await sql`
-    UPDATE render_jobs SET started_batch=${index},updated_at=now()
+    UPDATE render_jobs SET started_batch=${index},stage='synthesizing',
+      progress_version=progress_version+1,updated_at=now()
     WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
       AND started_batch IS NULL AND completed_batches=${index} AND completed_batches<batch_count
     RETURNING fragment_count,batch_count,duration_ms,script_hash,profile`;
@@ -31,12 +77,16 @@ export async function claimRenderBatch(sql,id,revision,index){
   return rows[0];
 }
 
-export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDurationMs,warnings=[]){
+export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDurationMs,warnings=[],completedFragments=null){
   if(!Number.isInteger(durationMs)||durationMs<=0)throw Error('Invalid batch duration');
   const warningJson=JSON.stringify(warnings);
+  const fragmentProgress=Number.isInteger(completedFragments)?completedFragments:0;
   const rows=await sql`
     UPDATE render_jobs SET completed_batches=completed_batches+1,started_batch=NULL,
-      duration_ms=duration_ms+${durationMs},warnings=warnings||${warningJson}::jsonb,updated_at=now()
+      completed_fragments=GREATEST(completed_fragments,${fragmentProgress}),
+      stage=CASE WHEN completed_batches+1>=batch_count THEN 'assembling' ELSE 'synthesizing' END,
+      duration_ms=duration_ms+${durationMs},warnings=warnings||${warningJson}::jsonb,
+      progress_version=progress_version+1,updated_at=now()
     WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
       AND started_batch=${index} AND completed_batches=${index} AND duration_ms+${durationMs}<=${maxDurationMs}
     RETURNING completed_batches`;
@@ -45,15 +95,16 @@ export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDu
 
 export async function claimRenderFinalization(sql,id,revision){
   const rows=await sql`
-    UPDATE render_jobs SET started_batch=completed_batches,updated_at=now()
+    UPDATE render_jobs SET started_batch=completed_batches,stage='assembling',
+      progress_version=progress_version+1,updated_at=now()
     WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
       AND started_batch IS NULL AND completed_batches=batch_count
-    RETURNING batch_count,duration_ms,warnings`;
+    RETURNING batch_count,fragment_count,duration_ms,warnings`;
   if(!rows.length)throw Error('Render finalization unavailable: already claimed or incomplete');
   return rows[0];
 }
 
-export async function completeRenderJob(sql,id,revision,key,durationMs,batchCount){
+export async function completeRenderJob(sql,id,revision,key,durationMs,batchCount,fragmentCount){
   const rows=await sql`
     WITH marked AS (
       UPDATE episode_revisions r SET status='ready',audio_key=${key},duration_ms=${durationMs},updated_at=now()
@@ -69,7 +120,9 @@ export async function completeRenderJob(sql,id,revision,key,durationMs,batchCoun
         AND (e.active_revision IS NULL OR e.active_revision<marked.revision)
       RETURNING e.id
     )
-    UPDATE render_jobs j SET status='ready',updated_at=now()
+    UPDATE render_jobs j SET status='ready',stage='ready',
+      completed_fragments=${fragmentCount},
+      progress_version=progress_version+1,updated_at=now()
     FROM marked,activated
     WHERE j.episode_id=marked.episode_id AND j.revision=marked.revision AND activated.id=j.episode_id
     RETURNING j.revision`;
@@ -78,7 +131,8 @@ export async function completeRenderJob(sql,id,revision,key,durationMs,batchCoun
 
 export async function completeRenderCleanup(sql,id,revision){
   const rows=await sql`
-    UPDATE render_jobs SET cleanup_pending=false,updated_at=now()
+    UPDATE render_jobs SET cleanup_pending=false,stage='ready',
+      completed_fragments=fragment_count,progress_version=progress_version+1,updated_at=now()
     WHERE episode_id=${id}::uuid AND revision=${revision} AND status='ready'
     RETURNING revision`;
   if(!rows.length)throw Error('Render cleanup could not be recorded');
@@ -88,7 +142,8 @@ export async function failRenderBatch(sql,id,revision,index,code){
   const safeCode=String(code).replace(/[^a-zA-Z0-9_-]/g,'').slice(0,36)||'error';
   const rows=await sql`
     WITH failed AS (
-      UPDATE render_jobs SET status='failed',updated_at=now()
+      UPDATE render_jobs SET status='failed',stage='failed',
+        progress_version=progress_version+1,updated_at=now()
       WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running' AND started_batch=${index}
       RETURNING episode_id,revision
     )

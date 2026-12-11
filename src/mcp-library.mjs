@@ -3,7 +3,7 @@ import { validateScript } from './script.mjs';
 import { renderSpeech,renderGrant,validateRenderPlan } from './speech.mjs';
 import { audioStorage } from './storage.mjs';
 import { createRenderApproval,verifyRenderApproval } from './long-render-plan.mjs';
-import { claimRenderJob } from './long-render-jobs.mjs';
+import { claimRenderJob,markRenderUnknown } from './long-render-jobs.mjs';
 
 export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage,authorizeRender=renderGrant,startLongRender}={}){
   const c=catalog(sql);
@@ -13,10 +13,6 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
     async list_episodes(args){return (await c.list(args)).map(publicRow);},
     async get_episode({id}){
       const row=await c.get(id);if(!row)throw Error('Episode not found');
-      if(startLongRender){
-        const jobs=await sql`SELECT completed_batches,batch_count,warnings,cleanup_pending FROM render_jobs WHERE episode_id=${id}::uuid AND revision=${row.revision}`;
-        if(jobs.length)row.render_progress=jobs[0];
-      }
       return publicRow(row);
     },
     async create_episode({script,idempotency_key}){return publicRow(await c.create(script,idempotency_key));},
@@ -56,7 +52,10 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script);
         await claimRenderJob(sql,id,revision,latest.script,plan);
         try{await startLongRender(id,revision,plan.batches);}
-        catch{throw Error('Render start outcome unknown; manual investigation required');}
+        catch{
+          await markRenderUnknown(sql,id,revision).catch(()=>{});
+          throw Error('Render start outcome unknown; manual investigation required');
+        }
         return {id,revision,status:'running',url:link(id),requests:plan.requests};
       }
       const grant=authorizeRender(env,id,revision);

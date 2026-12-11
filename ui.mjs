@@ -12,6 +12,127 @@ export function formatGeneratedAt(value) {
     day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'
   }).format(date);
 }
+export function mergeRenderProgress(current,incoming) {
+  if(!incoming || typeof incoming !== 'object')return current??null;
+  if(!Number.isSafeInteger(incoming.revision)||incoming.revision<1)return current??null;
+  if(!current || typeof current !== 'object')return incoming;
+  if(current.revision!==incoming.revision)return incoming.revision>current.revision?incoming:current;
+  const currentVersion=Number.isSafeInteger(current.progress_version)?current.progress_version:-1;
+  const incomingVersion=Number.isSafeInteger(incoming.progress_version)?incoming.progress_version:-1;
+  if(incomingVersion<currentVersion)return current;
+  if(incomingVersion===currentVersion){
+    if((incoming.completed_fragments??0)<(current.completed_fragments??0))return {...incoming,completed_fragments:current.completed_fragments};
+  }
+  const completed=Math.max(Number(current.completed_fragments)||0,Number(incoming.completed_fragments)||0);
+  const fragmentCount=Math.max(Number(current.fragment_count)||0,Number(incoming.fragment_count)||0);
+  return {...incoming,completed_fragments:Math.min(completed,fragmentCount||completed),fragment_count:fragmentCount||incoming.fragment_count};
+}
+export function formatRenderProgress(progress) {
+  if(!progress || typeof progress !== 'object')return {indeterminate:true,label:'Состояние озвучивания неизвестно.'};
+  if(progress.status==='failed'||progress.stage==='failed')return {indeterminate:true,label:'Ошибка озвучивания.'};
+  if(progress.status==='unknown'||progress.stage==='unknown')return {indeterminate:true,label:'Состояние озвучивания уточняется.'};
+  if(progress.status==='ready'||progress.stage==='ready')return {percent:100,indeterminate:false,label:'Готово · 100%'};
+  if(progress.stage==='assembling')return {indeterminate:true,label:'Сборка аудио…'};
+  if(progress.stage==='uploading')return {indeterminate:true,label:'Сохранение аудио…'};
+  if(progress.stage==='activating')return {indeterminate:true,label:'Активация урока…'};
+  const completed=Math.max(0,Number(progress.completed_fragments)||0);
+  const total=Number(progress.fragment_count);
+  if(!Number.isSafeInteger(total)||total<=0){
+    if(progress.status==='queued'||progress.stage==='queued')return {indeterminate:true,label:'Ожидание начала озвучивания…'};
+    return {indeterminate:true,label:'Определение прогресса озвучивания…'};
+  }
+  const percent=Math.min(99,Math.floor(completed/total*100));
+  return {percent,indeterminate:false,label:`Озвучивание · ${completed} из ${total} фрагментов · ${percent}%`};
+}
+
+export function setProgressBarWidth(bar,percent){
+  if(!bar?.style)return;
+  const value=Math.min(100,Math.max(0,Number(percent)||0));
+  bar.style.width=value+'%';
+}
+
+export function createRenderProgressPoller({
+  episodeId,
+  initialRevision,
+  initialProgress,
+  readDetail,
+  onUpdate,
+  onPollError,
+  shouldStop,
+  maxPolls=300,
+  onPollLimit,
+  intervalMs=2000,
+  setTimer=setTimeout,
+  clearTimer=clearTimeout
+}={}){
+  let stopped=false;
+  let timer=null;
+  let snapshot=initialProgress??null;
+  let revision=Number.isSafeInteger(initialRevision)?initialRevision:initialProgress?.revision;
+  let pollCount=0;
+  const initialRevisionValue=revision;
+  let readyRevisionWatch=initialProgress?.status==='ready'||initialProgress?.stage==='ready';
+  const stop=()=>{
+    stopped=true;
+    if(timer!==null)clearTimer(timer);
+    timer=null;
+  };
+  const schedule=()=>{if(!stopped)timer=setTimer(poll,intervalMs)};
+  const poll=async()=>{
+    if(stopped)return;
+    timer=null;
+    pollCount++;
+    try{
+      const data=await readDetail();
+      if(stopped||data?.id!==episodeId)return;
+      const incoming=data.render_progress??(
+        data.status==='queued'||data.status==='running'
+          ? {revision:data.revision,status:data.status,stage:data.status==='queued'?'queued':'synthesizing',
+             completed_fragments:0,fragment_count:null,progress_version:0}
+          : data.status==='ready'||data.status==='failed'
+            ? {revision:data.revision,status:data.status,stage:data.status,
+               completed_fragments:data.status==='ready'&&snapshot?.fragment_count?snapshot.fragment_count:null,
+               fragment_count:snapshot?.fragment_count??null,progress_version:(snapshot?.progress_version??0)+1}
+            : null
+      );
+      if(incoming){
+        if(Number.isSafeInteger(incoming.revision)&&incoming.revision>=revision){
+          revision=incoming.revision;
+          snapshot=mergeRenderProgress(snapshot,incoming);
+          onUpdate?.(data,snapshot);
+        }
+      }else{
+        onUpdate?.(data,snapshot);
+      }
+      if(stopped)return;
+      if(readyRevisionWatch){
+        if(Number.isSafeInteger(snapshot?.revision)&&snapshot.revision>initialRevisionValue){
+          readyRevisionWatch=false;
+        }else if(pollCount>=maxPolls){
+          stop();
+          onPollLimit?.();
+          return;
+        }else if(pollCount<maxPolls){
+          schedule();
+          return;
+        }
+      }
+      if(typeof shouldStop==='function'?shouldStop(data,snapshot):snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'){
+        stop();
+        return;
+      }
+      schedule();
+    }catch(error){
+      if(stopped)return;
+      onPollError?.(error);
+      schedule();
+    }
+  };
+  const terminal=initialProgress?.status==='failed'||initialProgress?.stage==='failed'||initialProgress?.stage==='unknown';
+  if(!terminal)schedule();
+  else stopped=true;
+  return {start:schedule,stop,poll};
+}
 const normal = s => s.normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
 // Merge only exact adjacent repeats of a displayed translation. Preserve intentional
 // repetitions elsewhere and all additional commentary. No fuzzy text matching.

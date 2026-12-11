@@ -58,12 +58,23 @@ export function catalog(sql) {
         SELECT e.id, e.title, e.description, e.categories, e.active_revision,
                latest.revision, latest.status, latest.script, latest.error_code,
                active.audio_key, active.duration_ms, active.updated_at AS generated_at,
-               CASE WHEN active.revision <> latest.revision THEN active.script END AS active_script
+               CASE WHEN active.revision <> latest.revision THEN active.script END AS active_script,
+               CASE WHEN job.revision IS NOT NULL THEN jsonb_build_object(
+                 'revision',job.revision,'status',job.status,
+                 'stage',CASE WHEN job.status='ready' THEN 'ready'
+                              WHEN job.status='failed' THEN 'failed'
+                              ELSE job.stage END,
+                 'completed_fragments',job.completed_fragments,'fragment_count',job.fragment_count,
+                 'completed_batches',job.completed_batches,'batch_count',job.batch_count,
+                 'progress_version',job.progress_version,'updated_at',job.updated_at,
+                 'warnings',job.warnings,'cleanup_pending',job.cleanup_pending
+               ) END AS render_progress
         FROM episodes e
         JOIN LATERAL (SELECT revision, status, script, error_code FROM episode_revisions
                       WHERE episode_id = e.id ORDER BY revision DESC LIMIT 1) latest ON true
         LEFT JOIN episode_revisions active ON active.episode_id = e.id
           AND active.revision = e.active_revision AND active.status = 'ready'
+        LEFT JOIN render_jobs job ON job.episode_id=e.id AND job.revision=latest.revision
         WHERE e.id = ${id}::uuid AND e.deleted_at IS NULL`;
       return rows[0] ?? null;
     }
