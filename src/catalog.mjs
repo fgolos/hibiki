@@ -57,7 +57,7 @@ export function catalog(sql) {
       const rows = await sql`
         SELECT e.id, e.title, e.description, e.categories, e.active_revision,
                latest.revision, latest.status, latest.script, latest.error_code,
-               active.audio_key, active.duration_ms, active.updated_at AS generated_at,
+               active.audio_key, active.duration_ms, active.audio_timeline, active.updated_at AS generated_at,
                CASE WHEN active.revision <> latest.revision THEN active.script END AS active_script,
                CASE WHEN job.revision IS NOT NULL THEN jsonb_build_object(
                  'revision',job.revision,'status',job.status,

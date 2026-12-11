@@ -19,7 +19,7 @@ export function readWav(bytes) {
   if(![1,2].includes(channels)||rate<8000||rate>48000||data.length%(channels*2)) throw Error('Invalid PCM format');
   return {channels,rate,data};
 }
-function responseCuePcm(rate,channels) {
+export function responseCuePcm(rate,channels) {
   const sampleCount=Math.round(rate*RESPONSE_CUE_DURATION_MS/1000),frameBytes=channels*2;
   const pcm=Buffer.alloc(sampleCount*frameBytes);
   const amplitude=Math.round(32767*RESPONSE_CUE_PEAK_AMPLITUDE);
@@ -30,6 +30,18 @@ function responseCuePcm(rate,channels) {
     for(let channel=0;channel<channels;channel++)pcm.writeInt16LE(value,i*frameBytes+channel*2);
   }
   return pcm;
+}
+export function pcmWav(data,rate=24000,channels=1) {
+  const frameBytes=channels*2;
+  if(!Buffer.isBuffer(data)||!data.length||!Number.isInteger(rate)||rate<8000||rate>48000||
+    !Number.isInteger(channels)||![1,2].includes(channels)||data.length%frameBytes)
+    throw Error('Invalid PCM format');
+  const head=Buffer.alloc(44);
+  head.write('RIFF');head.writeUInt32LE(36+data.length,4);head.write('WAVEfmt ',8);
+  head.writeUInt32LE(16,16);head.writeUInt16LE(1,20);head.writeUInt16LE(channels,22);
+  head.writeUInt32LE(rate,24);head.writeUInt32LE(rate*frameBytes,28);
+  head.writeUInt16LE(frameBytes,32);head.writeUInt16LE(16,34);head.write('data',36);head.writeUInt32LE(data.length,40);
+  return Buffer.concat([head,data]);
 }
 export function combineWav(clips) {
   if(!clips.length) throw Error('No audio');

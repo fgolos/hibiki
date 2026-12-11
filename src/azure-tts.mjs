@@ -15,10 +15,10 @@ const RUSSIAN_VOICES=Object.freeze({
   [SPEECH_PROFILE]:{voice:RUSSIAN},
   [MASHA_PROFILE]:{voice:MASHA,style:'encouraging'}
 });
-const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+export const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const fail=(code,message)=>Object.assign(Error(message),{statusCode:code});
 
-function speechUtterance(u,profile){
+export function speechUtterance(u,profile=SPEECH_PROFILE){
   if(!['ru-RU','ja-JP'].includes(u.locale))throw Error('Unsupported speech locale');
   const russian=RUSSIAN_VOICES[profile];
   if(!russian)throw Error('Unsupported speech profile');
@@ -71,12 +71,12 @@ export function utteranceSSML(u,profile=SPEECH_PROFILE){return fragmentSSML(spee
 
 // Heuristic rejection of clearly broken clips, not proof of pronunciation or fidelity.
 // Inspect provider audio BEFORE intentional pedagogical pauses are appended.
-export function checkSpeechClip(bytes,text,onWarning=()=>{}){
+export function checkSpeechClip(bytes,text,onWarning=()=>{},maxDurationMs=MAX_CLIP_MS){
   let wav;
   try{wav=readWav(bytes);}catch{throw fail('audio_invalid','Invalid speech WAV');}
   if(wav.channels!==1||wav.rate!==24000)throw fail('audio_format','Unexpected speech WAV format');
   const durationMs=wav.data.length/48;
-  if(durationMs>MAX_CLIP_MS)throw fail('audio_too_long','Speech clip exceeds duration limit');
+  if(durationMs>maxDurationMs)throw fail('audio_too_long','Speech clip exceeds duration limit');
   const samples=wav.data.length/2, window=480; // 20ms at 24 kHz
   let quietSamples=0,continuous=0,longest=0,runStart=0,longestStart=0;
   for(let start=0;start<samples;start+=window){

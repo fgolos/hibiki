@@ -2,6 +2,9 @@
   "name": "hibiki",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:preview": "node scripts/dev-preview.mjs",
@@ -14,6 +17,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@neondatabase/serverless": "1.2.2",
     "express": "5.3.0",
+    "microsoft-cognitiveservices-speech-sdk": "1.53.0",
     "workflow": "5.9.2",
     "zod": "4.6.7"
   },
