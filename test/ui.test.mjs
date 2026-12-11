@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
@@ -22,7 +22,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
@@ -51,6 +51,43 @@ test('render progress ignores stale or regressing snapshots',()=>{
  assert.equal(formatRenderProgress({...first,status:'ready',stage:'ready',completed_fragments:31}).percent,100);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'assembling'}).indeterminate,true);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'unknown'}).indeterminate,true);
+});
+test('serial progress poller handles newer revisions, failures and leave-after-await',async()=>{
+ let resolveOld;
+ let stoppedUpdates=0;
+ let timer;
+ const oldPoller=createRenderProgressPoller({
+ episodeId:'episode-a',initialRevision:1,readDetail:()=>new Promise(resolve=>resolveOld=resolve),
+ onUpdate:()=>{stoppedUpdates++},setTimer:fn=>{timer=fn;return 1},clearTimer(){},
+ intervalMs:10
+ });
+ const oldRun=oldPoller.poll();
+ oldPoller.stop();
+ resolveOld({id:'episode-a',revision:2,status:'running',active_revision:1,render_progress:null});
+ await oldRun;
+ assert.equal(stoppedUpdates,0);
+
+ let updates=[];
+ let errors=[];
+ let scheduled;
+ const running=createRenderProgressPoller({
+ episodeId:'episode-a',initialRevision:1,readDetail:async()=>({id:'episode-a',revision:2,status:'running',active_revision:1}),
+ onUpdate:(data,snapshot)=>updates.push([data.status,snapshot.revision,snapshot.stage]),
+ onPollError:error=>errors.push(error.message),
+ setTimer:fn=>{scheduled=fn;return 2},clearTimer(){},intervalMs:10
+ });
+ await running.poll();
+ running.stop();
+ assert.deepEqual(updates,[['running',2,'synthesizing']]);
+
+ const failing=createRenderProgressPoller({
+ episodeId:'episode-a',initialRevision:1,readDetail:async()=>{throw Error('offline')},
+ onPollError:error=>errors.push(error.message),
+ setTimer:fn=>{scheduled=fn;return 3},clearTimer(){},intervalMs:10
+ });
+ await failing.poll();
+ failing.stop();
+ assert.ok(errors.includes('offline'));
 });
 test('merge only adjacent identical translations, keeping explanation and original script',()=>{
  const ja={id:'ja',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра еду в Японию.'};
@@ -316,11 +353,11 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(_name,handler){hashchange=handler}},
-    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}
    });
  await new Promise(resolve=>setImmediate(resolve));
  location.hash='#episode-b';
@@ -331,6 +368,41 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(mediaSession.metadata.title,'Episode B');
  assert.equal(host.children[1].children[0].textContent,'Episode B');
+});
+
+test('running detail without a job starts UI polling without replacing active audio',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+ }
+ const host=new Element('section');
+ let hashchange;
+ const location={hash:'#episode-a'};
+ runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}=helpers;'),{
+    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+    window:{navigator:{},addEventListener(_name,handler){hashchange=handler},setTimeout(){},clearTimeout(){}},
+    setTimeout(){},clearTimeout(){},location,
+    fetch:async()=>({ok:true,json:async()=>({
+      id:'episode-a',revision:2,status:'running',active_revision:1,title:'Episode A',
+      categories:[],audioUrl:'/audio-v1',script:{utterances:[]}
+    })}),
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}
+   });
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children.find(child=>child.tag==='article');
+ assert.ok(card);
+ const progress=card.children.find(child=>child.className==='render-progress');
+ assert.ok(progress);
+ assert.match(progress.children[0].textContent,/Озвучивание/);
+ location.hash='';
+ hashchange();
+ await new Promise(resolve=>setImmediate(resolve));
 });
 
 test('revision changes show an explicit refresh action instead of replacing episode audio',async()=>{
@@ -355,12 +427,12 @@ test('revision changes show an explicit refresh action instead of replacing epis
  })});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},
     location:{hash:'#episode-a'},
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}
    });
  await new Promise(resolve=>setImmediate(resolve));
  audioElement.emit('error');
@@ -403,12 +475,12 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,createRenderProgressPoller}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const original=players[0];

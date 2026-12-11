@@ -87,6 +87,26 @@ test('render progress is revision scoped and monotonic through reload',async()=>
   assert.ok(reloaded.render_progress.progress_version>earlier);
  }finally{await db.close();}
 });
+test('fragment callback writes ordered progress before the batch completes',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  let callbackCount=0;
+  const render=async (_fragments,_env,_fetch,_limits,timing)=>{
+   await timing.onFragment(1);
+   callbackCount++;
+   await timing.onFragment(2);
+   callbackCount++;
+   return {...combineWav([{bytes:wav(),pauseAfterMs:4000,responseCueBeforePause:true},{bytes:wav(),pauseAfterMs:0,responseCueBeforePause:false}]),warnings:[]};
+  };
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  const progress=(await sql`SELECT completed_fragments,stage FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(callbackCount,2);
+  assert.equal(progress.completed_fragments,2);
+  assert.equal(progress.stage,'assembling');
+ }finally{await db.close();}
+});
+
 test('successful batches publish the complete audio and preserve old audio until finalization',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{

@@ -25,7 +25,7 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
     if(remaining<=0)throw Object.assign(Error('Render exceeds duration limit'),{statusCode:'audio_duration_limit'});
     const output=await render(fragments,env,fetch,{...LONG_RENDER_LIMITS,maxDurationMs:remaining},{
       waitAfterLast:true,
-      onFragment:completed=>{void updateRenderProgress(sql,id,revision,index*BATCH_SIZE+completed,'synthesizing').catch(()=>{})}
+      onFragment:async completed=>{await updateRenderProgress(sql,id,revision,index*BATCH_SIZE+completed,'synthesizing')}
     });
     renderDone=true;
     const warnings=output.warnings.map(w=>({...w,fragmentIndex:w.fragmentIndex+index*BATCH_SIZE}));

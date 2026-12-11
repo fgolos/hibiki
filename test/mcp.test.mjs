@@ -185,7 +185,7 @@ test('later silent clip after a valid one fails the whole revision: no partial u
  assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:8980,longestQuietStartMs:20,quietPercent:100});
  assert.ok(calls.at(-1).sql.includes("status='failed'")&&calls.at(-1).sql.includes("status='running'"));
  assert.ok(calls.at(-1).vals.includes('audio_too_short_f2'));
- assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')||c.sql.includes("status='ready'")));
+ assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')||c.sql.includes("SET status='ready'")));
 });
 
 test('MCP rejects oversized or batched requests and oversized collections before Zod',()=>{

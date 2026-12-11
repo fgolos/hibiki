@@ -44,4 +44,8 @@ test('list and detail return metadata of the playable revision, never draft dura
   assert.match(calls[1],/CASE WHEN active\.revision <> latest\.revision THEN active\.script END AS active_script/);
   assert.match(calls[1],/jsonb_build_object/);
   assert.match(calls[1],/LEFT JOIN render_jobs job/);
+  assert.match(calls[1],/'warnings',job\.warnings/);
+  assert.match(calls[1],/'cleanup_pending',job\.cleanup_pending/);
+  assert.match(calls[1],/WHEN job\.status='ready' THEN 'ready'/);
+  assert.match(calls[1],/WHEN job\.status='failed' THEN 'failed'/);
 });

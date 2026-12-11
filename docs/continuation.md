@@ -18,6 +18,8 @@
 - The library detail view polls safely every two seconds, rejects stale/older revision snapshots and keeps measurable synthesis percentages below 100 until the activated ready state. Assembly, upload and activation use indeterminate states.
 - Regression coverage includes reload snapshots, stale and regressing UI progress, multi-batch completion, failure and unknown outcomes. Offline `npm test` passes 93/93.
 - `db/004_render_progress.sql` is in the feature branch but has not been applied to Neon Preview or Production; no live TTS, cloud mutation, private audio access, deployment or credential change was made.
+- Follow-up review fixes poll queued/running detail views even without a render_jobs row, accept newer revision snapshots, stop stale/overlapping polling per view, report poll failures, await ordered fragment progress writes, preserve warnings/cleanup_pending, derive terminal stages from job status and offer explicit refresh for a newly activated revision. Mock coverage now includes running detail without a job, serial stale-response guards and actual fragment callback writes; offline `npm test` passes 96/96.
+- Migration sequencing remains owner-only: apply `db/004_render_progress.sql` to the authorized Neon development branch/database before deploying a catalog path that includes it. Apply Preview web and MCP from the migrated Preview database; do not apply to Production or use this migration for historical backfills.
 
 ## Issue #24 implementation checkpoint
 

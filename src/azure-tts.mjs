@@ -133,7 +133,7 @@ export async function renderAzureFragments(fragments,env=process.env,request=fet
     totalMs+=result.durationMs+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
     clips.push({bytes:result.bytes,pauseAfterMs:fragment.pauseAfterMs,responseCueBeforePause:fragment.responseCueBeforePause});
-    if(typeof onFragment==='function')onFragment(index+1);
+    if(typeof onFragment==='function')await onFragment(index+1);
   }
   if(waitAfterLast){
     const delay=Math.max(0,nextStart-now());
