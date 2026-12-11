@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
@@ -39,6 +39,18 @@ test('ready audio duration rounds to seconds, including numeric strings',()=>{
   assert.equal(formatDuration('bad'),'');
   assert.equal(formatGeneratedAt(null),'');
   assert.ok(formatGeneratedAt('2026-12-08T09:04:00Z').includes('2026'));
+});
+test('render progress ignores stale or regressing snapshots',()=>{
+ const first={revision:2,status:'running',stage:'synthesizing',completed_fragments:10,fragment_count:31,progress_version:4};
+ const stale={...first,progress_version:3,completed_fragments:9};
+ const regressing={...first,progress_version:5,completed_fragments:8};
+ assert.deepEqual(mergeRenderProgress(first,stale),first);
+ assert.equal(mergeRenderProgress(first,regressing).completed_fragments,10);
+ assert.equal(mergeRenderProgress(first,{...first,progress_version:5,completed_fragments:12}).completed_fragments,12);
+ assert.equal(formatRenderProgress(first).percent,32);
+ assert.equal(formatRenderProgress({...first,status:'ready',stage:'ready',completed_fragments:31}).percent,100);
+ assert.equal(formatRenderProgress({...first,status:'running',stage:'assembling'}).indeterminate,true);
+ assert.equal(formatRenderProgress({...first,status:'running',stage:'unknown'}).indeterminate,true);
 });
 test('merge only adjacent identical translations, keeping explanation and original script',()=>{
  const ja={id:'ja',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра еду в Японию.'};
@@ -304,8 +316,8 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(_name,handler){hashchange=handler}},
     location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}
@@ -343,8 +355,8 @@ test('revision changes show an explicit refresh action instead of replacing epis
  })});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},
     location:{hash:'#episode-a'},
@@ -391,8 +403,8 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,

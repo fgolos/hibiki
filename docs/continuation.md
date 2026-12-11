@@ -11,6 +11,14 @@
 - Mock regression coverage includes changed revisions, unsupported metadata, stale detail responses, changing play/seek intent, failed renewal reads, bounded retries and cleanup. The actual signed-URL expiry scenario has not been independently confirmed: local `dev:preview` proxies audio through `/api/audio` and does not exercise an expiring browser audio URL.
 - Owner reports iPhone lock-screen metadata/artwork testing passed (2026-12-10). No live TTS, cloud mutation, private audio access, deployment, credential change or Production change was made for this PR.
 
+## Issue #17 implementation checkpoint
+
+- On `feat/17-real-time-render-progress`, durable render snapshots report revision, stage, completed/total synthesis fragments, batch counts and a monotonic progress version.
+- The worker records synthesis, assembly, upload and activation stages. It reports failed and unknown outcomes without advancing to false success; ready is recorded only after activation. The previous playable audio remains unchanged throughout.
+- The library detail view polls safely every two seconds, rejects stale/older revision snapshots and keeps measurable synthesis percentages below 100 until the activated ready state. Assembly, upload and activation use indeterminate states.
+- Regression coverage includes reload snapshots, stale and regressing UI progress, multi-batch completion, failure and unknown outcomes. Offline `npm test` passes 93/93.
+- `db/004_render_progress.sql` is in the feature branch but has not been applied to Neon Preview or Production; no live TTS, cloud mutation, private audio access, deployment or credential change was made.
+
 ## Issue #24 implementation checkpoint
 
 - The `feat/24-preview-local-ui` branch adds an opt-in Preview-backed local dev mode while preserving `npm run dev` as the offline mock.

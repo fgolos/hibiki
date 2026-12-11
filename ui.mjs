@@ -12,6 +12,34 @@ export function formatGeneratedAt(value) {
     day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'
   }).format(date);
 }
+export function mergeRenderProgress(current,incoming) {
+  if(!incoming || typeof incoming !== 'object')return current??null;
+  if(!Number.isSafeInteger(incoming.revision)||incoming.revision<1)return current??null;
+  if(!current || typeof current !== 'object')return incoming;
+  if(current.revision!==incoming.revision)return current.revision>incoming.revision?current:incoming;
+  const currentVersion=Number.isSafeInteger(current.progress_version)?current.progress_version:-1;
+  const incomingVersion=Number.isSafeInteger(incoming.progress_version)?incoming.progress_version:-1;
+  if(incomingVersion<currentVersion)return current;
+  if(incomingVersion===currentVersion){
+    if((incoming.completed_fragments??0)<(current.completed_fragments??0))return {...incoming,completed_fragments:current.completed_fragments};
+  }
+  const completed=Math.max(Number(current.completed_fragments)||0,Number(incoming.completed_fragments)||0);
+  const fragmentCount=Math.max(Number(current.fragment_count)||0,Number(incoming.fragment_count)||0);
+  return {...incoming,completed_fragments:Math.min(completed,fragmentCount||completed),fragment_count:fragmentCount||incoming.fragment_count};
+}
+export function formatRenderProgress(progress) {
+  if(!progress || typeof progress !== 'object')return {indeterminate:true,label:'Состояние озвучивания неизвестно.'};
+  if(progress.status==='failed'||progress.stage==='failed')return {indeterminate:true,label:'Ошибка озвучивания.'};
+  if(progress.status==='unknown'||progress.stage==='unknown')return {indeterminate:true,label:'Состояние озвучивания уточняется.'};
+  if(progress.status==='ready'||progress.stage==='ready')return {percent:100,indeterminate:false,label:'Готово · 100%'};
+  if(progress.stage==='assembling')return {indeterminate:true,label:'Сборка аудио…'};
+  if(progress.stage==='uploading')return {indeterminate:true,label:'Сохранение аудио…'};
+  if(progress.stage==='activating')return {indeterminate:true,label:'Активация урока…'};
+  const completed=Math.max(0,Number(progress.completed_fragments)||0);
+  const total=Math.max(0,Number(progress.fragment_count)||0);
+  const percent=total>0?Math.min(99,Math.floor(completed/total*100)):0;
+  return {percent,indeterminate:false,label:`Озвучивание · ${completed} из ${total} фрагментов · ${percent}%`};
+}
 const normal = s => s.normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
 // Merge only exact adjacent repeats of a displayed translation. Preserve intentional
 // repetitions elsewhere and all additional commentary. No fuzzy text matching.

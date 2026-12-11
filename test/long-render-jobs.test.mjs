@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {longRenderPlan} from '../src/long-render-plan.mjs';
-import {claimRenderJob,claimRenderBatch} from '../src/long-render-jobs.mjs';
+import {claimRenderJob,claimRenderBatch,updateRenderProgress} from '../src/long-render-jobs.mjs';
 import {renderBatch,finalizeRender} from '../src/long-render-worker.mjs';
 import {combineWav} from '../src/wav.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
@@ -27,6 +27,7 @@ async function setup(){
  const db=new PGlite();
  await db.exec((await readFile(new URL('../db/001_initial.sql',import.meta.url),'utf8')).replaceAll('\\n','\n'));
  await db.exec(await readFile(new URL('../db/003_long_render.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../db/004_render_progress.sql',import.meta.url),'utf8'));
  const sql=async(strings,...values)=>{
   const query=strings.reduce((s,part,i)=>s+(i?'$'+i:'')+part,'');
   return (await db.query(query,values)).rows;
@@ -62,6 +63,30 @@ test('one active job and a batch may be claimed only once',async()=>{
   assert.equal(rows[0].n,1);
  }finally{await db.close();}
 });
+test('render progress is revision scoped and monotonic through reload',async()=>{
+ const {db,sql,script:s}=await setup();
+ try{
+  const p=longRenderPlan(s);
+  await claimRenderJob(sql,id,2,s,p);
+  let row=(await sql`SELECT stage,completed_fragments,fragment_count,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(row.stage,'synthesizing');
+  assert.equal(row.completed_fragments,0);
+  assert.equal(row.fragment_count,p.requests);
+  assert.ok(row.progress_version>=1);
+  const ops=libraryOps(sql,{origin:'https://example.test',env});
+  const detail=await ops.get_episode({id});
+  assert.equal(detail.render_progress.revision,2);
+  assert.equal(detail.render_progress.completed_fragments,0);
+  const earlier=detail.render_progress.progress_version;
+  await sql`UPDATE render_jobs SET stage='assembling',completed_fragments=fragment_count,progress_version=progress_version+1,updated_at=now()
+    WHERE episode_id=${id}::uuid AND revision=2`;
+  await updateRenderProgress(sql,id,2,p.requests,'synthesizing');
+  const reloaded=await ops.get_episode({id});
+  assert.equal(reloaded.render_progress.stage,'assembling');
+  assert.equal(reloaded.render_progress.completed_fragments,p.requests);
+  assert.ok(reloaded.render_progress.progress_version>earlier);
+ }finally{await db.close();}
+});
 test('successful batches publish the complete audio and preserve old audio until finalization',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{
@@ -72,6 +97,11 @@ test('successful batches publish the complete audio and preserve old audio until
    return {...out,warnings:[]};
   };
   await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
+  const progress=(await sql`SELECT stage,completed_fragments,completed_batches,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(progress.stage,'assembling');
+  assert.equal(progress.completed_batches,1);
+  assert.equal(progress.completed_fragments,longRenderPlan(s).requests);
+  assert.ok(progress.progress_version>=3);
   let row=(await sql`SELECT active_revision FROM episodes WHERE id=${id}::uuid`)[0];
   assert.equal(row.active_revision,1);assert.equal(calls,1);
   const out=await finalizeRender(sql,id,2,{env,storage:store.adapter});
@@ -101,7 +131,13 @@ test('multi-batch rendering preserves order, cues and pauses across batch bounda
   };
   await renderBatch(sql,id,2,0,{env,storage:store.adapter,render});
   await assert.rejects(renderBatch(sql,id,2,0,{env,storage:store.adapter,render}),/already claimed/);
+  const firstProgress=(await sql`SELECT stage,completed_fragments FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(firstProgress.stage,'synthesizing');
+  assert.equal(firstProgress.completed_fragments,30);
   await renderBatch(sql,id,2,1,{env,storage:store.adapter,render});
+  const lastProgress=(await sql`SELECT stage,completed_fragments FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(lastProgress.stage,'assembling');
+  assert.equal(lastProgress.completed_fragments,31);
   const out=await finalizeRender(sql,id,2,{env,storage:store.adapter});
   assert.deepEqual(seen.flat(),Array.from({length:31},(_,i)=>String(i)));
   assert.equal(out.durationMs,33056);
@@ -129,9 +165,10 @@ test('known failure preserves old audio and unknown outcome retains the global l
    await assert.rejects(renderBatch(sql,id,2,0,{env,storage:memoryStorage().adapter,
     render:async()=>{calls++;throw Object.assign(Error('provider failure'),known?{statusCode:429}:{});},
     wait:async ms=>{waited+=ms;}}));
-   const row=(await sql`SELECT e.active_revision,r.status,j.status AS job_status,j.started_batch FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 JOIN render_jobs j ON j.episode_id=r.episode_id AND j.revision=r.revision WHERE e.id=${id}::uuid`)[0];
+   const row=(await sql`SELECT e.active_revision,r.status,j.status AS job_status,j.started_batch,j.stage FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 JOIN render_jobs j ON j.episode_id=r.episode_id AND j.revision=r.revision WHERE e.id=${id}::uuid`)[0];
    assert.equal(calls,1);assert.equal(row.active_revision,1);
    assert.equal(row.status,known?'failed':'running');assert.equal(row.job_status,known?'failed':'running');
+   assert.equal(row.stage,known?'failed':'unknown');
    assert.equal(waited,known?60000:0);
    if(!known)await assert.rejects(claimRenderJob(sql,other,2,s,longRenderPlan(s)),/unavailable/);
   }finally{await db.close();}

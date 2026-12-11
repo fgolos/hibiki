@@ -111,7 +111,7 @@ export async function renderAzureFragment(fragment,env=process.env,request=fetch
   return {bytes,durationMs,warnings};
 }
 
-export async function renderAzureFragments(fragments,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep,waitAfterLast=false}={}){
+export async function renderAzureFragments(fragments,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep,waitAfterLast=false,onFragment}={}){
   const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
   if(!Array.isArray(fragments)||!fragments.length)throw Error('No speech fragments');
@@ -133,6 +133,7 @@ export async function renderAzureFragments(fragments,env=process.env,request=fet
     totalMs+=result.durationMs+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');
     clips.push({bytes:result.bytes,pauseAfterMs:fragment.pauseAfterMs,responseCueBeforePause:fragment.responseCueBeforePause});
+    if(typeof onFragment==='function')onFragment(index+1);
   }
   if(waitAfterLast){
     const delay=Math.max(0,nextStart-now());
