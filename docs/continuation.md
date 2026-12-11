@@ -20,6 +20,7 @@
 - `db/004_render_progress.sql` is in the feature branch but has not been applied to Neon Preview or Production; no live TTS, cloud mutation, private audio access, deployment or credential change was made.
 - Follow-up review fixes poll queued/running detail views even without a render_jobs row, accept newer revision snapshots, stop stale/overlapping polling per view, report poll failures, await ordered fragment progress writes, preserve warnings/cleanup_pending, derive terminal stages from job status and offer explicit refresh for a newly activated revision. Mock coverage now includes running detail without a job, serial stale-response guards and actual fragment callback writes; offline `npm test` passes 96/96.
 - Migration sequencing remains owner-only: apply `db/004_render_progress.sql` to the authorized Neon development branch/database before deploying a catalog path that includes it. Apply Preview web and MCP from the migrated Preview database; do not apply to Production or use this migration for historical backfills.
+- Second follow-up review fixes set the progress bar with `style.width`, render queued/running snapshots with no denominator as indeterminate neutral states, and keep ready episodes on a bounded revision-watch for a new revision. The ready watcher stops after its bound or after observing a newer revision; it never replaces existing playback and exposes explicit refresh after activation.
 
 ## Issue #24 implementation checkpoint
 

@@ -36,9 +36,19 @@ export function formatRenderProgress(progress) {
   if(progress.stage==='uploading')return {indeterminate:true,label:'Сохранение аудио…'};
   if(progress.stage==='activating')return {indeterminate:true,label:'Активация урока…'};
   const completed=Math.max(0,Number(progress.completed_fragments)||0);
-  const total=Math.max(0,Number(progress.fragment_count)||0);
-  const percent=total>0?Math.min(99,Math.floor(completed/total*100)):0;
+  const total=Number(progress.fragment_count);
+  if(!Number.isSafeInteger(total)||total<=0){
+    if(progress.status==='queued'||progress.stage==='queued')return {indeterminate:true,label:'Ожидание начала озвучивания…'};
+    return {indeterminate:true,label:'Определение прогресса озвучивания…'};
+  }
+  const percent=Math.min(99,Math.floor(completed/total*100));
   return {percent,indeterminate:false,label:`Озвучивание · ${completed} из ${total} фрагментов · ${percent}%`};
+}
+
+export function setProgressBarWidth(bar,percent){
+  if(!bar?.style)return;
+  const value=Math.min(100,Math.max(0,Number(percent)||0));
+  bar.style.width=value+'%';
 }
 
 export function createRenderProgressPoller({
@@ -49,6 +59,8 @@ export function createRenderProgressPoller({
   onUpdate,
   onPollError,
   shouldStop,
+  maxPolls=300,
+  onPollLimit,
   intervalMs=2000,
   setTimer=setTimeout,
   clearTimer=clearTimeout
@@ -57,6 +69,9 @@ export function createRenderProgressPoller({
   let timer=null;
   let snapshot=initialProgress??null;
   let revision=Number.isSafeInteger(initialRevision)?initialRevision:initialProgress?.revision;
+  let pollCount=0;
+  const initialRevisionValue=revision;
+  let readyRevisionWatch=initialProgress?.status==='ready'||initialProgress?.stage==='ready';
   const stop=()=>{
     stopped=true;
     if(timer!==null)clearTimer(timer);
@@ -66,6 +81,7 @@ export function createRenderProgressPoller({
   const poll=async()=>{
     if(stopped)return;
     timer=null;
+    pollCount++;
     try{
       const data=await readDetail();
       if(stopped||data?.id!==episodeId)return;
@@ -89,6 +105,18 @@ export function createRenderProgressPoller({
         onUpdate?.(data,snapshot);
       }
       if(stopped)return;
+      if(readyRevisionWatch){
+        if(Number.isSafeInteger(snapshot?.revision)&&snapshot.revision>initialRevisionValue){
+          readyRevisionWatch=false;
+        }else if(pollCount>=maxPolls){
+          stop();
+          onPollLimit?.();
+          return;
+        }else if(pollCount<maxPolls){
+          schedule();
+          return;
+        }
+      }
       if(typeof shouldStop==='function'?shouldStop(data,snapshot):snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'){
         stop();
         return;
@@ -100,7 +128,7 @@ export function createRenderProgressPoller({
       schedule();
     }
   };
-  const terminal=initialProgress?.status==='ready'||initialProgress?.status==='failed'||initialProgress?.stage==='failed'||initialProgress?.stage==='unknown';
+  const terminal=initialProgress?.status==='failed'||initialProgress?.stage==='failed'||initialProgress?.stage==='unknown';
   if(!terminal)schedule();
   else stopped=true;
   return {start:schedule,stop,poll};
