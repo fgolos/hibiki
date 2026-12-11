@@ -1,6 +1,14 @@
 # Hibiki — project handoff
 
-**Last updated: 2026-12-10.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+**Last updated: 2026-12-11.** Read this, README, AGENTS and Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+
+## DEV deployment checkpoint — PR #29 (2026-12-11)
+
+- Merged code `c605973c71e6531392496efaf1532d3847fbf3f6`. Owner requested Preview deployment and live progress validation before #18.
+- Applied exact `db/004_render_progress.sql` atomically to Neon project `steep-hat-81587037`, development branch `br-flat-hat-bgr0jn4f`, database `hibiki`; verified three new columns. No running jobs before migration; no historical backfill.
+- Deployed two physically separate artifacts from the merged commit: web `dpl_APHJPUAMqDWfmX17SR4k9geZ9DEW` (https://hibiki-4ed58wazq-fgolos.vercel.app/), MCP-only Nitro/Workflow `dpl_7nZ9fX3Y5jyZE1EyLySCfo3LR7xE` (https://hibiki-ki75t6r1s-fgolos.vercel.app/); both READY, target Preview. Verified source trees, MCP anonymous request rejected with Unauthorized, OAuth metadata returned, /api/library returned 404 on isolated MCP. Retargeted existing DEV web and MCP aliases; confirmed production aliases unchanged and existing MCP override retained, no web override.
+- Browser opened actual library, ready episode showed 100%, existing 233.790-second audio played without error. Authenticated MCP get_episode confirmed revision 2 ready/active with new progress fields.
+- Prepared an identical-script revision 3 of technical test episode `bc2b325b-851d-4a5f-8099-c0ccde90577e` (Active Recall — Глава 26); confirmed queued, unchanged script, revision 2 remains active and playable. Web alias shows pending progress and earlier player. Prepared one-batch plan, 22 requests, `azure-svetlana-listen-v3`; awaiting exact owner approval before any TTS. No synthesis started. Live monotonic progression/activation, multi-batch live behavior and iPhone signed-URL expiry remain unverified. Previous deployments retained for rollback. Production untouched.
 
 ## Issue #16 implementation checkpoint
 
