@@ -31,10 +31,12 @@ async function setup(){
  await db.exec(await readFile(new URL('../db/003_long_render.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../db/004_render_progress.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../db/005_revision_audio_timeline.sql',import.meta.url),'utf8'));
+ const execute=async(query,values)=> (await db.query(query,values)).rows;
  const sql=async(strings,...values)=>{
   const query=strings.reduce((s,part,i)=>s+(i?'$'+i:'')+part,'');
-  return (await db.query(query,values)).rows;
+  return execute(query,values);
  };
+ sql.query=execute;
  for(const [episode,key] of [[id,'one'],[other,'two']]){
   await sql`INSERT INTO episodes(id,title,idempotency_key) VALUES (${episode}::uuid,'Lesson',${key})`;
   await sql`INSERT INTO episode_revisions(episode_id,revision,script,status,audio_key,duration_ms)
@@ -172,6 +174,49 @@ test('successful batches publish the complete audio and preserve old audio until
   await assert.rejects(claimRenderJob(sql,id,2,s,longRenderPlan(s)),/unavailable/);
  }finally{await db.close();}
 });
+test('finalization deadline bounds a stalled object fetch without replacing playable audio',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render:async fragments=>({
+   ...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),
+   warnings:[]
+  })});
+  const slowStorage=()=>({...store.adapter(),get:async()=>new Promise(()=>{})});
+  const started=Date.now();
+  await assert.rejects(finalizeRender(sql,id,2,{env,storage:slowStorage,stepTimeoutMs:150}),/failed during reading_parts/);
+  assert.ok(Date.now()-started<250);
+  const row=(await sql`SELECT e.active_revision,r.status FROM episodes e
+   JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);
+  assert.equal(row.status,'failed');
+ }finally{await db.close();}
+});
+
+test('finalization deadline aborts a stalled database call before upload or activation',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  await renderBatch(sql,id,2,0,{env,storage:store.adapter,render:async()=>({bytes:wav(),durationMs:1000,warnings:[]})});
+  let querySignal;
+  const stalledSql=async(strings,...values)=>sql(strings,...values);
+  stalledSql.query=(query,values,options)=>{
+   if(values.includes('uploading')){
+    querySignal=options.fetchOptions.signal;
+    return new Promise((_,reject)=>querySignal.addEventListener('abort',()=>reject(Error('query aborted')),{once:true}));
+   }
+   return sql.query(query,values,options);
+  };
+  await assert.rejects(finalizeRender(stalledSql,id,2,{env,storage:store.adapter,stepTimeoutMs:80}),/failed during uploading/);
+  assert.equal(querySignal.aborted,true);
+  const row=(await sql`SELECT e.active_revision,r.status FROM episodes e
+   JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);
+  assert.equal(row.status,'failed');
+  assert.equal(store.objects.has(`episodes/${id}/2.wav`),false);
+ }finally{await db.close();}
+});
+
 test('SDK request evidence and revision-bound answer timeline activate atomically',async()=>{
  const {db,sql}=await setup(),store=memoryStorage();
  const linked={...script,utterances:[
@@ -211,6 +256,55 @@ test('SDK request evidence and revision-bound answer timeline activate atomicall
   assert.equal(store.objects.size,1);
   assert.ok(store.objects.has(row.audio_key));
  }finally{await db.close();}
+});
+test('finalization rejects SDK parts not bound to their exact audio, request, revision and frame count',async()=>{
+ for(const corruption of ['same-length-wav','wrong-request','wrong-revision','compensating-frames']){
+  const {db,sql}=await setup(),store=memoryStorage();
+  const many={...script,utterances:Array.from({length:51},(_,i)=>({
+   id:`u${i}`,locale:i%2?'ja-JP':'ru-RU',text:i%2?'日本語。':'Ответ.'
+  }))};
+  try{
+   await sql`UPDATE episode_revisions SET script=${JSON.stringify(many)}::jsonb WHERE episode_id=${id}::uuid AND revision=2`;
+   const s=(await sql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0].script;
+   const plan=longRenderPlan(s,SDK_TRANSPORT);
+   assert.equal(plan.requests,2);
+   await claimRenderJob(sql,id,2,s,plan);
+   for(let index=0;index<plan.requests;index++){
+    await renderBatch(sql,id,2,index,{env,storage:store.adapter,renderSdk:async requests=>{
+     const request=requests[0];
+     const events=request.expectedBookmarks.map((marker,i)=>({
+      type:'bookmarkReached',id:marker,ticks:Math.round((i%2?i*100+80:i*100+10)*10000000/24000)
+     }));
+     const assembled=assembleBookmarkedWav(wav(),request.utterances,events,index);
+     return {...assembled,timelines:[assembled.timeline],warnings:[]};
+    }});
+   }
+   const part0=`render-parts/${id}/2/0`;
+   const part1=`render-parts/${id}/2/1`;
+   if(corruption==='same-length-wav'){
+    const changed=Buffer.from(store.objects.get(part0+'.wav'));
+    changed[44]=changed[44]^1;
+    store.objects.set(part0+'.wav',changed);
+   }else{
+    const first=JSON.parse(store.objects.get(part0+'.json').toString('utf8'));
+    if(corruption==='wrong-request')first.requestIndex=1;
+    if(corruption==='wrong-revision')first.revision=99;
+    if(corruption==='compensating-frames'){
+     const second=JSON.parse(store.objects.get(part1+'.json').toString('utf8'));
+     first.totalFrames++;
+     second.totalFrames--;
+     store.objects.set(part1+'.json',Buffer.from(JSON.stringify(second)));
+    }
+    store.objects.set(part0+'.json',Buffer.from(JSON.stringify(first)));
+   }
+   await assert.rejects(finalizeRender(sql,id,2,{env,storage:store.adapter}),/failed during reading_parts/);
+   const row=(await sql`SELECT e.active_revision,r.status FROM episodes e
+    JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 WHERE e.id=${id}::uuid`)[0];
+   assert.equal(row.active_revision,1,corruption);
+   assert.equal(row.status,'failed',corruption);
+   assert.equal(store.objects.has(`episodes/${id}/2.wav`),false,corruption);
+  }finally{await db.close();}
+ }
 });
 test('SDK bookmark failure keeps evidence private and leaves the prior playable revision active',async()=>{
  const {db,sql}=await setup(),store=memoryStorage();
@@ -367,6 +461,24 @@ test('SDK transport selection is fingerprinted and REST remains the default',asy
   assert.equal(starts,1);
   const row=(await sql`SELECT transport FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
   assert.equal(row.transport,SDK_TRANSPORT);
+ }finally{await db.close();}
+});
+test('explicit SDK selection cannot fall through to the legacy REST renderer',async()=>{
+ const {db,sql}=await setup();
+ const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
+ let authorizationCalls=0,renderCalls=0,storageCalls=0;
+ const ops=libraryOps(sql,{env:preview,origin:'https://example.test',
+  authorizeRender:()=>{authorizationCalls++;return {maxDurationMs:1000};},
+  render:async()=>{renderCalls++;return {...combineWav([{bytes:wav()}]),warnings:[]};},
+  storage:()=>{storageCalls++;return memoryStorage().adapter();}
+ });
+ try{
+  await assert.rejects(ops.render_episode({id,revision:2,transport:SDK_TRANSPORT,planFingerprint:'legacy-grant'}),/requires long rendering/);
+  const row=(await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(row.status,'queued');
+  assert.equal(authorizationCalls,0);
+  assert.equal(renderCalls,0);
+  assert.equal(storageCalls,0);
  }finally{await db.close();}
 });
 test('an uncertain workflow start never frees the job for another render',async()=>{

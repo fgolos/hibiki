@@ -58,6 +58,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         }
         return {id,revision,status:'running',url:link(id),requests:plan.requests};
       }
+      if(transport!=='rest')throw Error('Rendering disabled: selected transport requires long rendering');
       const grant=authorizeRender(env,id,revision);
       if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');

@@ -27,14 +27,16 @@ function ticks(frame){return Math.round(frame*10000000/24000);}
 function makeEvents(request,frames=[100,2500,4000,8000]){
   return request.expectedBookmarks.map((id,index)=>({type:'bookmarkReached',id,ticks:ticks(frames[index])}));
 }
-function fakeSdk({mode='complete',frames,missingLast=false}={}){
+function fakeSdk({mode='complete',frames,missingLast=false,closeNever=false}={}){
   const state={submissions:[],instances:[]};
   class Synthesizer{
     constructor(){this.internalData={sendSsmlMessage:async(_connection,ssml)=>state.submissions.push(ssml)};state.instances.push(this);}
     speakSsmlAsync(ssml,success,error){
+      state.success=success;
       void this.internalData.sendSsmlMessage(null,ssml).then(()=>{
         this.synthesisStarted?.(this,{result:{reason:'started'}});
         const audio=providerWav();
+        state.audio=audio;
         this.synthesizing?.(this,{result:{reason:'chunk',audioData:audio}});
         if(mode==='pending')return;
         if(mode==='service-cancel'){
@@ -48,7 +50,7 @@ function fakeSdk({mode='complete',frames,missingLast=false}={}){
         success({reason:'complete',audioData:audio});
       }).catch(error);
     }
-    close(callback){this.closeCount=(this.closeCount??0)+1;setImmediate(callback);}
+    close(callback){this.closeCount=(this.closeCount??0)+1;if(!closeNever)setImmediate(callback);}
   }
   const request=planSdkRequests(script())[0];
   return {state,request,sdk:{
@@ -67,8 +69,18 @@ test('SDK request uses monolingual selected voices and unique start/end bookmark
   assert.match(request.ssml,/ja-JP-NanamiNeural/);
   assert.match(request.ssml,/<bookmark mark="b_0_s"\/>/);
   assert.match(request.ssml,/<bookmark mark="b_1_e"\/>/);
-  assert.match(request.ssml,/<lang xml:lang="ru-RU">/);
-  assert.match(request.ssml,/<lang xml:lang="ja-JP">/);
+  assert.doesNotMatch(request.ssml,/<lang\b/);
+});
+
+test('SDK SSML matches experiment C voice nesting for escaped Russian and Japanese reading/rate with Keita',()=>{
+  const request=planSdkRequests({version:1,title:'Parity',categories:[],utterances:[
+    {id:'ru',locale:'ru-RU',text:'Еду & <'},
+    {id:'ja',locale:'ja-JP',text:'明日',reading:'あした',rate:0.88,voice:'speaker-b'}
+  ]})[0];
+  assert.equal(request.ssml,'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">'+
+    '<voice name="ru-RU-SvetlanaNeural"><bookmark mark="b_0_s"/>Еду &amp; &lt;<bookmark mark="b_0_e"/></voice>'+
+    '<voice name="ja-JP-KeitaNeural"><bookmark mark="b_1_s"/><prosody rate="-12%">あした</prosody><bookmark mark="b_1_e"/></voice>'+
+    '</speak>');
 });
 
 test('tick conversion rounds to the nearest 24 kHz frame',()=>{
@@ -163,6 +175,7 @@ test('SDK timeout closes the connection, retains partial events and never resubm
   assert.equal(evidence.length,1);
   assert.equal(evidence[0].complete,false);
   assert.ok(evidence[0].bytes.length>0);
+  assert.equal(evidence[0].signal.aborted,false);
 });
 
 test('SDK abort closes the active synthesizer and retains the partial attempt',async()=>{
@@ -188,6 +201,38 @@ test('SDK cancellation event fails closed and closes the active synthesizer',asy
   assert.ok(evidence[0].events.some(event=>event.type==='synthesisCanceled'));
 });
 
+test('SDK cleanup timeout bounds a synthesizer whose close callback never returns',async()=>{
+  const {state,request,sdk}=fakeSdk({mode:'pending',closeNever:true});
+  const started=Date.now();
+  await assert.rejects(renderSdkRequests([request],env,limits,{
+    sdk,timeoutMs:10,cleanupTimeoutMs:20,waitAfterLast:false
+  }),error=>error.statusCode==='sdk_unknown'&&/cleanup failed/.test(error.message));
+  assert.ok(Date.now()-started<250);
+  assert.equal(state.instances[0].closeCount,1);
+});
+
+test('SDK timeout aborts a stalled evidence write and ignores late completion and cancellation',async()=>{
+  const {state,request,sdk}=fakeSdk({mode:'pending'}),evidence=[];
+  let evidenceSignal;
+  const result=renderSdkRequests([request],env,limits,{
+    sdk,timeoutMs:15,partialEvidenceTimeoutMs:20,waitAfterLast:false,
+    onEvidence:value=>{
+      evidence.push(value);
+      evidenceSignal=value.signal;
+      return new Promise(()=>{});
+    }
+  });
+  await assert.rejects(result,error=>error.statusCode==='sdk_unknown'&&/outcome unknown/.test(error.message));
+  assert.equal(evidence.length,1);
+  assert.equal(evidence[0].complete,false);
+  assert.equal(evidenceSignal.aborted,true);
+  state.success({reason:'complete',audioData:state.audio});
+  state.instances[0].SynthesisCanceled?.(state.instances[0],{result:{reason:'late cancellation'}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(evidence.length,1);
+  assert.equal(state.submissions.length,1);
+});
+
 test('SDK plan stays within payload, voice/audio element, audio and workflow budgets',()=>{
   const payloadHeavy={version:1,title:'Limits',categories:[],utterances:Array.from({length:30},(_,i)=>({
     id:`u${i}`,locale:'ru-RU',text:'&'.repeat(599)+'a'
@@ -202,7 +247,7 @@ test('SDK plan stays within payload, voice/audio element, audio and workflow bud
   assert.equal(manyRequests.length,4);
   assert.ok(manyRequests.every(request=>request.voiceElements<=SDK_LIMITS.maxVoiceElements));
   assert.ok(manyRequests.every(request=>request.estimatedProviderAudioMs<=SDK_LIMITS.maxEstimatedAudioMs));
-  assert.equal(SDK_LIMITS.requestTimeoutMs+SDK_LIMITS.failureCooldownMs+3500+SDK_LIMITS.reservedStepOverheadMs,SDK_LIMITS.workflowStepBudgetMs);
+  assert.equal(SDK_LIMITS.requestTimeoutMs+SDK_LIMITS.partialEvidenceTimeoutMs+SDK_LIMITS.cleanupTimeoutMs+SDK_LIMITS.failureCooldownMs+3500+SDK_LIMITS.reservedStepOverheadMs,SDK_LIMITS.workflowStepBudgetMs);
   assert.ok(SDK_LIMITS.workflowStepBudgetMs<SDK_LIMITS.hobbyFunctionCapMs);
 });
 

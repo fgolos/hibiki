@@ -6,7 +6,8 @@ import { RESPONSE_CUE_DURATION_MS } from './wav.mjs';
 
 export const LONG_RENDER_LIMITS = Object.freeze({
   profile:SPEECH_PROFILE, maxUtterances:200, maxCharacters:30000,
-  maxFragments:200, maxDurationMs:2700000, maxProcessingMs:190000
+  maxFragments:200, maxDurationMs:2700000, maxProcessingMs:190000,
+  maxFinalizationMs:270000
 });
 export const BATCH_SIZE = 30;
 
@@ -33,6 +34,7 @@ export function longRenderPlan(script,transport='rest'){
     cues:script.utterances.filter(u=>u.responseCueBeforePause===true).length,
     maxDurationMs:LONG_RENDER_LIMITS.maxDurationMs,
     maxProcessingMsPerBatch:LONG_RENDER_LIMITS.maxProcessingMs,
+    maxFinalizationProcessingMs:LONG_RENDER_LIMITS.maxFinalizationMs,
     minimumRequestIntervalMs:REQUEST_INTERVAL_MS,
     maxConcurrentRequests:1,
     providerRetries:0,
@@ -59,6 +61,8 @@ export function longRenderPlan(script,transport='rest'){
     plan.maxVoiceElementsPerRequest=SDK_LIMITS.maxVoiceElements;
     plan.maxProviderAudioMsPerRequest=SDK_LIMITS.maxProviderAudioMs;
     plan.requestTimeoutMs=SDK_LIMITS.requestTimeoutMs;
+    plan.partialEvidenceTimeoutMs=SDK_LIMITS.partialEvidenceTimeoutMs;
+    plan.cleanupTimeoutMs=SDK_LIMITS.cleanupTimeoutMs;
     plan.failureCooldownMs=SDK_LIMITS.failureCooldownMs;
     plan.reservedStepOverheadMs=SDK_LIMITS.reservedStepOverheadMs;
     plan.requestsPerWorkflowStep=1;

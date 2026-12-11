@@ -12,7 +12,9 @@ export const SDK_LIMITS=Object.freeze({
   maxProviderAudioMs:600000,
   maxEstimatedAudioMs:540000,
   estimatedMsPerCodePoint:240,
-  requestTimeoutMs:90000,
+  requestTimeoutMs:80000,
+  partialEvidenceTimeoutMs:5000,
+  cleanupTimeoutMs:5000,
   failureCooldownMs:60000,
   reservedStepOverheadMs:36500,
   workflowStepBudgetMs:190000,
@@ -21,18 +23,18 @@ export const SDK_LIMITS=Object.freeze({
 const fail=(code,message)=>Object.assign(Error(message),{statusCode:code});
 const sha256=value=>createHash('sha256').update(value).digest('hex');
 const markerName=(utterance,edge)=>`b_${utterance.planIndex}_${edge}`;
-const root='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="ru-RU">';
+const root='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">';
 
-function speechMarkup(utterance){
+function speechMarkup(utterance,startBookmark,endBookmark){
   const content=escapeXml(utterance.text);
   const body=utterance.locale==='ja-JP'
     ?`<prosody rate="${Math.round((utterance.rate-1)*100)>=0?'+':''}${Math.round((utterance.rate-1)*100)}%">${content}</prosody>`
     :utterance.style?`<mstts:express-as style="${utterance.style}">${content}</mstts:express-as>`:content;
-  return `<voice name="${utterance.voice}"><lang xml:lang="${utterance.locale}">${body}</lang></voice>`;
+  return `<voice name="${utterance.voice}"><bookmark mark="${startBookmark}"/>${body}<bookmark mark="${endBookmark}"/></voice>`;
 }
 
 function requestSSML(utterances){
-  return root+utterances.map(u=>`<bookmark mark="${markerName(u,'s')}"/>${speechMarkup(u)}<bookmark mark="${markerName(u,'e')}"/>`).join('')+'</speak>';
+  return root+utterances.map(u=>speechMarkup(u,markerName(u,'s'),markerName(u,'e'))).join('')+'</speak>';
 }
 
 function estimatedDurationMs(utterance){
@@ -114,22 +116,43 @@ export function summarizeSdkRequests(requests){
     estimatedProviderAudioMs,
     maxProviderAudioMs:SDK_LIMITS.maxProviderAudioMs,
     timeoutMs:SDK_LIMITS.requestTimeoutMs,
+    partialEvidenceTimeoutMs:SDK_LIMITS.partialEvidenceTimeoutMs,
+    cleanupTimeoutMs:SDK_LIMITS.cleanupTimeoutMs,
     workflowStepBudgetMs:SDK_LIMITS.workflowStepBudgetMs,
     hobbyFunctionCapMs:SDK_LIMITS.hobbyFunctionCapMs
   }));
 }
 
-function closeSynthesizer(synthesizer){
+function closeSynthesizer(synthesizer,timeoutMs=SDK_LIMITS.cleanupTimeoutMs){
   return new Promise((resolve,reject)=>{
-    try{synthesizer.close(resolve,error=>reject(Error(String(error))));}
-    catch(error){reject(error);}
+    const timer=setTimeout(()=>reject(fail('sdk_unknown','Speech SDK connection cleanup timed out')),timeoutMs);
+    const finish=(error)=>{
+      clearTimeout(timer);
+      if(error)reject(Error(String(error)));
+      else resolve();
+    };
+    try{synthesizer.close(()=>finish(),error=>finish(error));}
+    catch(error){finish(error);}
   });
 }
 
-async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.requestTimeoutMs,signal,onEvidence}={}){
+function retainEvidence(onEvidence,evidence,timeoutMs,controller){
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{
+      controller.abort();
+      reject(Error('Partial Speech SDK evidence retention timed out'));
+    },timeoutMs);
+  });
+  return Promise.race([Promise.resolve().then(()=>onEvidence(evidence)),timeout]).finally(()=>clearTimeout(timer));
+}
+
+async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.requestTimeoutMs,partialEvidenceTimeoutMs=SDK_LIMITS.partialEvidenceTimeoutMs,cleanupTimeoutMs=SDK_LIMITS.cleanupTimeoutMs,signal,onEvidence}={}){
   const key=env.AZURE_SPEECH_KEY,region=env.AZURE_SPEECH_REGION;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
   if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>SDK_LIMITS.requestTimeoutMs)throw Error('Invalid SDK timeout');
+  if(!Number.isInteger(partialEvidenceTimeoutMs)||partialEvidenceTimeoutMs<1||partialEvidenceTimeoutMs>SDK_LIMITS.partialEvidenceTimeoutMs)throw Error('Invalid partial evidence timeout');
+  if(!Number.isInteger(cleanupTimeoutMs)||cleanupTimeoutMs<1||cleanupTimeoutMs>SDK_LIMITS.cleanupTimeoutMs)throw Error('Invalid SDK cleanup timeout');
   if(signal?.aborted)throw fail('sdk_unknown','Speech SDK request cancelled; outcome unknown');
   sdk??=await import('microsoft-cognitiveservices-speech-sdk');
   const config=sdk.SpeechConfig.fromSubscription(key,region);
@@ -142,11 +165,12 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
   }
   const send=adapter.sendSsmlMessage.bind(adapter);
   let attempts=0,submitted=0,closed=false,closePromise=null,primaryError=null,completed=false;
+  const requestController=new AbortController();
   const events=[],audioChunks=[];
   const close=()=>{
     if(!closed){
       closed=true;
-      closePromise=closeSynthesizer(synthesizer);
+      closePromise=closeSynthesizer(synthesizer,cleanupTimeoutMs);
       void closePromise.catch(()=>{});
     }
     return closePromise;
@@ -179,6 +203,7 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
       if(completed)return;
       completed=true;
       primaryError=error;
+      requestController.abort(error);
       void close();
       reject(error);
     };
@@ -196,8 +221,9 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
       try{
         if(onEvidence){
           evidenceAttempted=true;
-          await onEvidence({bytes,events:[...events],complete:true});
+          await onEvidence({bytes,events:[...events],complete:true,signal:requestController.signal});
         }
+        if(completed)return;
         completed=true;
         resolve({bytes,events:[...events]});
       }catch{
@@ -223,10 +249,13 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
         const partial=Buffer.concat(audioChunks);
         if(partial.length){
           evidenceAttempted=true;
-          await onEvidence({bytes:partial,events:[...events],complete:false});
+          const evidenceController=new AbortController();
+          await retainEvidence(onEvidence,{bytes:partial,events:[...events],complete:false,signal:evidenceController.signal},partialEvidenceTimeoutMs,evidenceController);
         }
       }catch{
-        primaryError=fail('audio_evidence_storage_failed','Speech output evidence could not be retained');
+        if(primaryError?.statusCode==='sdk_unknown')
+          primaryError.message='Speech request outcome unknown; partial evidence retention failed';
+        else primaryError=fail('audio_evidence_storage_failed','Speech output evidence could not be retained');
       }
     }
     throw primaryError;
@@ -245,7 +274,8 @@ async function synthesize(ssml,{env=process.env,sdk,timeoutMs=SDK_LIMITS.request
 }
 
 export async function renderSdkRequests(requests,env=process.env,limits={},{
-  sdk,timeoutMs=SDK_LIMITS.requestTimeoutMs,signal,onEvidence,wait=sleep,
+  sdk,timeoutMs=SDK_LIMITS.requestTimeoutMs,partialEvidenceTimeoutMs=SDK_LIMITS.partialEvidenceTimeoutMs,
+  cleanupTimeoutMs=SDK_LIMITS.cleanupTimeoutMs,signal,onEvidence,wait=sleep,
   waitAfterLast=false,onRequest
 }={}){
   if(!Array.isArray(requests)||requests.length!==1)throw Error('SDK workflow step requires exactly one planned request');
@@ -257,7 +287,7 @@ export async function renderSdkRequests(requests,env=process.env,limits={},{
       request.voiceElements>SDK_LIMITS.maxVoiceElements||
       request.estimatedProviderAudioMs>SDK_LIMITS.maxEstimatedAudioMs)
       throw Error('SDK request plan exceeds provider or Workflow limits');
-    const raw=await synthesize(request.ssml,{env,sdk,timeoutMs,signal,
+    const raw=await synthesize(request.ssml,{env,sdk,timeoutMs,partialEvidenceTimeoutMs,cleanupTimeoutMs,signal,
       onEvidence:onEvidence?evidence=>onEvidence(evidence,request):undefined});
     const qualityWarnings=[];
     const spoken=request.utterances.map(u=>u.text).join(' ');

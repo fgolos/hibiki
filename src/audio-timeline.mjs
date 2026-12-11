@@ -5,6 +5,7 @@ export const SAMPLE_RATE=24000;
 export const TICKS_PER_SECOND=10000000;
 const MAX_PROVIDER_AUDIO_TICKS=600000*TICKS_PER_SECOND/1000;
 const fail=message=>Object.assign(Error(message),{statusCode:'audio_bookmark_validation'});
+const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 export function ticksToFrames(ticks){
   if(!Number.isSafeInteger(ticks)||ticks<0||ticks>MAX_PROVIDER_AUDIO_TICKS)throw fail('Invalid bookmark offset');
@@ -84,8 +85,73 @@ export function assembleBookmarkedWav(bytes,utterances,events,requestIndex){
   return {
     bytes:pcmWav(pcm,SAMPLE_RATE,1),
     durationMs:Math.round((totalProviderFrames+insertedFrames)*1000/SAMPLE_RATE),
-    timeline:{sampleRate:SAMPLE_RATE,totalFrames:totalProviderFrames+insertedFrames,segments}
+    timeline:{sampleRate:SAMPLE_RATE,providerFrames:totalProviderFrames,totalFrames:totalProviderFrames+insertedFrames,segments}
   };
+}
+
+export function bindRequestAudioTimeline(timeline,audioBytes,{episodeId,revision,requestIndex,planFingerprint}){
+  let wav;
+  try{wav=readWav(audioBytes);}catch{throw fail('Request audio is not a valid WAV');}
+  if(wav.channels!==1||wav.rate!==SAMPLE_RATE||timeline?.sampleRate!==SAMPLE_RATE||
+    !Number.isSafeInteger(timeline.providerFrames)||timeline.providerFrames<1||
+    !Number.isSafeInteger(timeline.totalFrames)||timeline.totalFrames!==wav.data.length/2||
+    !Array.isArray(timeline.segments))
+    throw fail('Request audio and timeline formats or frame counts differ');
+  return {
+    version:1,
+    episodeId,
+    revision,
+    requestIndex,
+    planFingerprint,
+    audioSha256:sha256(audioBytes),
+    sampleRate:wav.rate,
+    channels:wav.channels,
+    providerFrames:timeline.providerFrames,
+    totalFrames:timeline.totalFrames,
+    segments:timeline.segments
+  };
+}
+
+export function validateRequestAudioTimeline(timeline,audioBytes,utterances,metadata){
+  let wav;
+  try{wav=readWav(audioBytes);}catch{throw fail('Request audio is not a valid WAV');}
+  const actualFrames=wav.data.length/2;
+  if(wav.channels!==1||wav.rate!==SAMPLE_RATE||timeline?.version!==1||
+    timeline.episodeId!==metadata.episodeId||timeline.revision!==metadata.revision||
+    timeline.requestIndex!==metadata.requestIndex||timeline.planFingerprint!==metadata.planFingerprint||
+    timeline.audioSha256!==sha256(audioBytes)||timeline.sampleRate!==wav.rate||
+    timeline.channels!==wav.channels||!Number.isSafeInteger(timeline.providerFrames)||
+    timeline.providerFrames<1||timeline.totalFrames!==actualFrames||
+    !Array.isArray(timeline.segments)||timeline.segments.length!==utterances.length)
+    throw fail('Request audio timeline identity, hash or format does not match');
+
+  let insertedFrames=0,previousProviderEnd=0;
+  for(const [index,utterance] of utterances.entries()){
+    const segment=timeline.segments[index];
+    if(!segment||segment.utteranceId!==utterance.id||segment.requestIndex!==metadata.requestIndex||
+      segment.expectedAnswerId!==(utterance.expectedAnswerId??undefined))
+      throw fail('Request audio timeline does not match the approved utterance plan');
+    const ticks=[segment.providerStartTicks,segment.providerEndTicks];
+    if(ticks.some(value=>!Number.isSafeInteger(value)||value<0))
+      throw fail('Request audio timeline has invalid provider offsets');
+    const providerStartFrame=ticksToFrames(segment.providerStartTicks);
+    const providerEndFrame=ticksToFrames(segment.providerEndTicks);
+    if(segment.providerStartFrame!==providerStartFrame||segment.providerEndFrame!==providerEndFrame||
+      providerStartFrame<previousProviderEnd||providerEndFrame<=providerStartFrame||providerEndFrame>timeline.providerFrames)
+      throw fail('Request audio timeline provider offsets are inconsistent');
+    const cueFrames=utterance.responseCueBeforePause?Math.round(SAMPLE_RATE*56/1000):0;
+    const pauseFrames=Math.round(SAMPLE_RATE*(utterance.pauseAfterMs??0)/1000);
+    if(segment.startFrame!==providerStartFrame+insertedFrames||
+      segment.speechEndFrame!==providerEndFrame+insertedFrames||
+      segment.cueEndFrame!==segment.speechEndFrame+cueFrames||
+      segment.endFrame!==segment.cueEndFrame+pauseFrames)
+      throw fail('Request audio timeline assembly positions differ from the approved plan');
+    insertedFrames+=cueFrames+pauseFrames;
+    previousProviderEnd=providerEndFrame;
+  }
+  if(actualFrames!==timeline.providerFrames+insertedFrames)
+    throw fail('Request audio timeline frame total differs from its PCM assembly');
+  return timeline;
 }
 
 export function combineAudioTimelines(timelines,script,totalFrames,audioBytes){
