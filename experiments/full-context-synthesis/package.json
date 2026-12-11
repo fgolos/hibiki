@@ -1,0 +1,11 @@
+{
+  "name": "hibiki-full-context-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test checks.mjs"
+  },
+  "dependencies": {
+    "microsoft-cognitiveservices-speech-sdk": "1.53.0"
+  }
+}
