@@ -57,7 +57,7 @@ test('real SDK handshake lists 9 annotated tools; read-only token cannot write',
 });
 test('write token sends original structured utterances and stable key',async()=>{
   const {client,close}=await connected(READ+' '+WRITE,{create_episode:async args=>args});
-  const scriptWithCue={...script,utterances:[...script.utterances,{id:'c',locale:'ja-JP',text:'回答。',pauseAfterMs:4000,responseCueBeforePause:true}]};
+  const scriptWithCue={...script,utterances:[{...script.utterances[0],expectedAnswerId:'b'},script.utterances[1],{id:'c',locale:'ja-JP',text:'回答。',pauseAfterMs:4000,responseCueBeforePause:true}]};
   try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
 });
 test('render disabled before database or provider access',async()=>{

@@ -1,72 +1,264 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hash } from './mcp-auth.mjs';
-import { planFragments,renderAzureFragments } from './azure-tts.mjs';
-import { combineWav } from './wav.mjs';
-import { audioStorage } from './storage.mjs';
+import { planFragments,renderAzureFragments,REQUEST_INTERVAL_MS } from './azure-tts.mjs';
+import { combineWav,readWav } from './wav.mjs';
+import { renderSdkRequests,SDK_TRANSPORT,SDK_LIMITS,planSdkRequests } from './azure-sdk-tts.mjs';
+import { bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
+import { audioStorage,STORAGE_LIMITS } from './storage.mjs';
 import { BATCH_SIZE,LONG_RENDER_LIMITS,longRenderPlan } from './long-render-plan.mjs';
 import { claimRenderBatch,completeRenderBatch,claimRenderFinalization,completeRenderJob,completeRenderCleanup,failRenderBatch,updateRenderProgress,markRenderUnknown } from './long-render-jobs.mjs';
 
 const batchKey=(id,revision,index)=>`render-parts/${id}/${revision}/${index}.wav`;
+const timelineKey=(id,revision,index)=>`render-parts/${id}/${revision}/${index}.json`;
+const evidenceKey=(id,revision,index)=>`render-evidence/${id}/${revision}/${index}`;
 const ensurePreview=env=>{if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');};
+const deadlineError=()=>Object.assign(Error('Render step deadline exceeded'),{statusCode:'render_deadline'});
+function storageOperation(deadline,operation){
+  const timeoutMs=Math.min(STORAGE_LIMITS.requestTimeoutMs,deadline-Date.now());
+  if(timeoutMs<1)return Promise.reject(deadlineError());
+  const controller=new AbortController();
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{
+      reject(deadlineError());
+      controller.abort();
+    },timeoutMs);
+  });
+  const pending=Promise.resolve().then(()=>operation({timeoutMs,signal:controller.signal}));
+  return Promise.race([pending,timeout]).finally(()=>clearTimeout(timer));
+}
+function deadlineSql(sql,deadline,reserveMs=0,signal){
+  return (strings,...values)=>{
+    const timeoutMs=deadline-Date.now()-reserveMs;
+    if(timeoutMs<1)return Promise.reject(deadlineError());
+    const controller=new AbortController();
+    let timer;
+    const timeout=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{
+        reject(deadlineError());
+        controller.abort();
+      },timeoutMs);
+    });
+    let pending;
+    try{
+      pending=typeof sql.query==='function'
+        ?sql.query(strings.reduce((query,part,index)=>query+(index?`$${index}`:'')+part,''),values,{fetchOptions:{signal:signal?AbortSignal.any([signal,controller.signal]):controller.signal}})
+        :sql(strings,...values);
+    }catch(error){
+      clearTimeout(timer);
+      return Promise.reject(error);
+    }
+    return Promise.race([pending,timeout]).finally(()=>clearTimeout(timer));
+  };
+}
 
-export async function renderBatch(sql,id,revision,index,{env=process.env,storage=audioStorage,render=renderAzureFragments,wait=sleep}={}){
+function deadlineOperation(deadline,operation,controller=new AbortController()){
+  const timeoutMs=deadline-Date.now();
+  if(timeoutMs<1){controller.abort();return Promise.reject(deadlineError());}
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{reject(deadlineError());controller.abort();},timeoutMs);
+  });
+  return Promise.race([Promise.resolve().then(()=>operation(controller.signal)),timeout]).finally(()=>clearTimeout(timer));
+}
+
+export async function renderBatch(sql,id,revision,index,{env=process.env,storage=audioStorage,render=renderAzureFragments,renderSdk=renderSdkRequests,wait=sleep,
+  stepTimeoutMs=LONG_RENDER_LIMITS.maxProcessingMs,sdkWindowMs,cooldownOverrideMs}={}){
   ensurePreview(env);
-  const job=await claimRenderBatch(sql,id,revision,index);
-  let renderDone=false;
+  if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxProcessingMs)
+    throw Error('Invalid render batch timeout');
+  if(sdkWindowMs!==undefined&&(renderSdk===renderSdkRequests||!Number.isInteger(sdkWindowMs)||sdkWindowMs<1))
+    throw Error('Invalid SDK test window');
+  if(cooldownOverrideMs!==undefined&&(!Number.isInteger(cooldownOverrideMs)||cooldownOverrideMs<0))
+    throw Error('Invalid test cooldown');
+  const stepDeadline=Date.now()+stepTimeoutMs;
+  const statusReserveMs=Math.min(STORAGE_LIMITS.requestTimeoutMs,Math.floor(stepTimeoutMs/4));
+  const cooldownMs=cooldownOverrideMs??SDK_LIMITS.failureCooldownMs;
+  const workDeadline=stepDeadline-statusReserveMs;
+  const boundedSql=deadlineSql(sql,workDeadline),statusSql=deadlineSql(sql,stepDeadline);
+  let job;
+  try{job=await claimRenderBatch(boundedSql,id,revision,index);}
+  catch(error){
+    if(error?.message!=='Render batch unavailable: already claimed or job changed'){
+      try{await markRenderUnknown(statusSql,id,revision);}
+      catch{throw Error('Render batch claim outcome unknown; investigation state could not be recorded');}
+      throw Error('Render batch claim outcome unknown; manual investigation required');
+    }
+    throw error;
+  }
+  let renderDone=false,renderStarted=false,completionStarted=false;
   try{
-    const rows=await sql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
+    if(cooldownOverrideMs!==undefined&&
+      (job.transport===SDK_TRANSPORT?renderSdk===renderSdkRequests:render===renderAzureFragments))
+      throw Error('Invalid test cooldown');
+    const rows=await boundedSql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
     const script=rows[0]?.script;
     if(!script||hash(JSON.stringify(script))!==job.script_hash)throw Error('Render script changed');
-    const plan=longRenderPlan(script);
-    if(plan.profile!==job.profile||plan.requests!==job.fragment_count||plan.batches!==job.batch_count)
+    const plan=longRenderPlan(script,job.transport);
+    if(hash(JSON.stringify({id,revision,script,plan}))!==job.plan_fingerprint||
+      plan.profile!==job.profile||plan.transport!==job.transport||plan.requests!==job.fragment_count||plan.batches!==job.batch_count)
       throw Error('Render plan changed');
-    const fragments=planFragments(script,LONG_RENDER_LIMITS).slice(index*BATCH_SIZE,(index+1)*BATCH_SIZE);
     const remaining=LONG_RENDER_LIMITS.maxDurationMs-Number(job.duration_ms);
     if(remaining<=0)throw Object.assign(Error('Render exceeds duration limit'),{statusCode:'audio_duration_limit'});
-    const output=await render(fragments,env,fetch,{...LONG_RENDER_LIMITS,maxDurationMs:remaining},{
-      waitAfterLast:true,
-      onFragment:async completed=>{await updateRenderProgress(sql,id,revision,index*BATCH_SIZE+completed,'synthesizing')}
-    });
+    const store=storage(env);
+    let output,completedUnits;
+    if(job.transport===SDK_TRANSPORT){
+      const requests=planSdkRequests(script,LONG_RENDER_LIMITS).slice(index,index+1);
+      const requestWindow=sdkWindowMs??(SDK_LIMITS.requestTimeoutMs+SDK_LIMITS.partialEvidenceTimeoutMs+SDK_LIMITS.cleanupTimeoutMs+REQUEST_INTERVAL_MS);
+      if(workDeadline-Date.now()<requestWindow+cooldownMs)throw deadlineError();
+      const renderDeadline=workDeadline-cooldownMs;
+      renderStarted=true;
+      output=await deadlineOperation(renderDeadline,signal=>renderSdk(requests,env,{...LONG_RENDER_LIMITS,maxDurationMs:remaining},{
+        signal,waitAfterLast:true,
+        onEvidence:async(evidence,request)=>{
+          const base=evidenceKey(id,revision,request.index);
+          await storageOperation(renderDeadline,options=>store.put(base+'.bin',evidence.bytes,'application/octet-stream',{...options,signal:evidence.signal?AbortSignal.any([options.signal,evidence.signal]):options.signal}));
+          await storageOperation(renderDeadline,options=>store.put(base+'.json',JSON.stringify({complete:evidence.complete,events:evidence.events}),'application/json',{...options,signal:evidence.signal?AbortSignal.any([options.signal,evidence.signal]):options.signal}));
+        },
+        onRequest:async completed=>{await updateRenderProgress(deadlineSql(sql,renderDeadline,0,signal),id,revision,index+completed,'synthesizing')}
+      }));
+      completedUnits=requests.length;
+    }else{
+      const fragments=planFragments(script,LONG_RENDER_LIMITS).slice(index*BATCH_SIZE,(index+1)*BATCH_SIZE);
+      const renderDeadline=workDeadline;
+      if(renderDeadline<=Date.now())throw deadlineError();
+      renderStarted=true;
+      output=await deadlineOperation(renderDeadline,signal=>render(fragments,env,fetch,{...LONG_RENDER_LIMITS,maxDurationMs:remaining,maxProcessingMs:renderDeadline-Date.now()},{
+        signal,waitAfterLast:true,
+        onFragment:async completed=>{await updateRenderProgress(deadlineSql(sql,renderDeadline,0,signal),id,revision,index*BATCH_SIZE+completed,'synthesizing')}
+      }));
+      completedUnits=fragments.length;
+    }
     renderDone=true;
-    const warnings=output.warnings.map(w=>({...w,fragmentIndex:w.fragmentIndex+index*BATCH_SIZE}));
-    await storage(env).put(batchKey(id,revision,index),output.bytes,'audio/wav');
-    await completeRenderBatch(sql,id,revision,index,output.durationMs,LONG_RENDER_LIMITS.maxDurationMs,warnings,index*BATCH_SIZE+fragments.length);
+    const warnings=job.transport===SDK_TRANSPORT
+      ?output.warnings.map(w=>({...w,requestIndex:w.requestIndex+index}))
+      :output.warnings.map(w=>({...w,fragmentIndex:w.fragmentIndex+index*BATCH_SIZE}));
+    await storageOperation(workDeadline,options=>store.put(batchKey(id,revision,index),output.bytes,'audio/wav',options));
+    if(job.transport===SDK_TRANSPORT){
+      const request=planSdkRequests(script,LONG_RENDER_LIMITS)[index];
+      if(!request||request.index!==index||output.timelines?.length!==1)
+        throw Error('SDK request output does not match the approved batch');
+      const timeline=bindRequestAudioTimeline(output.timelines[0],output.bytes,{
+        episodeId:id,revision,requestIndex:index,planFingerprint:job.plan_fingerprint
+      });
+      validateRequestAudioTimeline(timeline,output.bytes,request.utterances,{
+        episodeId:id,revision,requestIndex:index,planFingerprint:job.plan_fingerprint
+      });
+      await storageOperation(workDeadline,options=>store.put(timelineKey(id,revision,index),JSON.stringify(timeline),'application/json',options));
+    }
+    completionStarted=true;
+    await completeRenderBatch(boundedSql,id,revision,index,output.durationMs,LONG_RENDER_LIMITS.maxDurationMs,warnings,
+      job.transport===SDK_TRANSPORT?index+completedUnits:index*BATCH_SIZE+completedUnits);
     return {completed:index+1,total:job.batch_count};
   }catch(error){
     const code=error?.statusCode;
-    if(!renderDone&&!(Number.isInteger(code)||(typeof code==='string'&&/^(audio_|render_deadline)/.test(code)))) {
-      await markRenderUnknown(sql,id,revision).catch(()=>{});
+    if(!renderStarted&&code==='render_deadline'){
+      try{await failRenderBatch(statusSql,id,revision,index,code);}
+      catch{throw Error('Render failure outcome unknown; manual investigation required');}
+      throw Error('Render batch deadline exceeded before synthesis');
+    }
+    if(completionStarted||code==='render_deadline'||(!renderDone&&!(Number.isInteger(code)||(typeof code==='string'&&/^audio_/.test(code))))) {
+      try{await markRenderUnknown(statusSql,id,revision);}
+      catch{throw Error('Render outcome unknown; investigation state could not be recorded');}
       throw Error('Render outcome unknown; manual investigation required');
     }
-    // Keep the global claim until the rolling F0 window has cleared.
-    await wait(60000);
-    await failRenderBatch(sql,id,revision,index,code??'render_batch_failed');
+    if(renderStarted){
+      if(stepDeadline-Date.now()<=cooldownMs+statusReserveMs){
+        try{await markRenderUnknown(statusSql,id,revision);}
+        catch{throw Error('Render outcome unknown; investigation state could not be recorded');}
+        throw Error('Render outcome unknown; insufficient time for cooldown');
+      }
+      try{await deadlineOperation(stepDeadline-statusReserveMs,()=>wait(cooldownMs));}
+      catch{
+        try{await markRenderUnknown(statusSql,id,revision);}
+        catch{throw Error('Render cooldown outcome unknown; investigation state could not be recorded');}
+        throw Error('Render cooldown outcome unknown; manual investigation required');
+      }
+    }
+    try{await failRenderBatch(statusSql,id,revision,index,code??'render_batch_failed');}
+    catch{throw Error('Render failure outcome unknown; manual investigation required');}
     throw Error('Render batch failed');
   }
 }
 
-export async function finalizeRender(sql,id,revision,{env=process.env,storage=audioStorage}={}){
+export async function finalizeRender(sql,id,revision,{env=process.env,storage=audioStorage,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs}={}){
   ensurePreview(env);
-  const job=await claimRenderFinalization(sql,id,revision),store=storage(env);
-  let output;
+  if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxFinalizationMs)
+    throw Error('Invalid render finalization timeout');
+  const stepDeadline=Date.now()+stepTimeoutMs;
+  const statusReserveMs=Math.min(STORAGE_LIMITS.requestTimeoutMs,Math.floor(stepTimeoutMs/2));
+  const workDeadline=stepDeadline-statusReserveMs;
+  const boundedSql=deadlineSql(sql,workDeadline);
+  const statusSql=deadlineSql(sql,stepDeadline);
+  let job;
+  try{job=await claimRenderFinalization(boundedSql,id,revision);}
+  catch(error){
+    if(Date.now()>=workDeadline||error?.statusCode==='render_deadline'){
+      try{await markRenderUnknown(statusSql,id,revision);}
+      catch{throw Error('Render finalization claim outcome unknown; investigation state could not be recorded');}
+      throw Error('Render finalization claim outcome unknown; manual investigation required');
+    }
+    throw error;
+  }
+  const store=storage(env);
+  let output,activationStarted=false,finalizeStage='reading_parts';
   try{
-    const clips=[];
-    for(let i=0;i<job.batch_count;i++)clips.push({bytes:await store.get(batchKey(id,revision,i))});
+    const plan=longRenderPlan(job.script,job.transport);
+    if(hash(JSON.stringify({id,revision,script:job.script,plan}))!==job.plan_fingerprint)
+      throw Error('Render plan changed');
+    const clips=[],timelines=[];
+    const requests=job.transport===SDK_TRANSPORT?planSdkRequests(job.script,LONG_RENDER_LIMITS):null;
+    if(requests&&requests.length!==job.batch_count)throw Error('Approved SDK request count changed');
+    for(let i=0;i<job.batch_count;i++){
+      const bytes=Buffer.from(await storageOperation(workDeadline,options=>store.get(batchKey(id,revision,i),options)));
+      clips.push({bytes});
+      if(job.transport===SDK_TRANSPORT){
+        const timeline=JSON.parse(Buffer.from(await storageOperation(workDeadline,options=>store.get(timelineKey(id,revision,i),options))).toString('utf8'));
+        validateRequestAudioTimeline(timeline,bytes,requests[i].utterances,{
+          episodeId:id,revision,requestIndex:i,planFingerprint:job.plan_fingerprint
+        });
+        timelines.push(timeline);
+      }
+    }
+    if(Date.now()>=workDeadline)throw deadlineError();
+    finalizeStage='assembling';
     output=combineWav(clips);
     if(output.durationMs>LONG_RENDER_LIMITS.maxDurationMs||
        Math.abs(output.durationMs-Number(job.duration_ms))>job.batch_count)throw Error('Invalid combined duration');
+    const timeline=job.transport===SDK_TRANSPORT
+      ?combineAudioTimelines(timelines,job.script,readWav(output.bytes).data.length/2,output.bytes)
+      :null;
     const key=`episodes/${id}/${revision}.wav`;
-    await updateRenderProgress(sql,id,revision,job.fragment_count,'uploading');
-    await store.put(key,output.bytes,'audio/wav');
-    await updateRenderProgress(sql,id,revision,job.fragment_count,'activating');
-    await completeRenderJob(sql,id,revision,key,output.durationMs,job.batch_count,job.fragment_count);
-  }catch(error){
-    await failRenderBatch(sql,id,revision,job.batch_count,'render_finalize_failed');
-    throw Error('Render finalization failed');
+    finalizeStage='uploading';
+    if(Date.now()>=workDeadline)throw deadlineError();
+    await updateRenderProgress(boundedSql,id,revision,job.fragment_count,'uploading');
+    await storageOperation(workDeadline,options=>store.put(key,output.bytes,'audio/wav',options));
+    finalizeStage='activating';
+    if(Date.now()>=workDeadline)throw deadlineError();
+    await updateRenderProgress(boundedSql,id,revision,job.fragment_count,'activating');
+    activationStarted=true;
+    await completeRenderJob(boundedSql,id,revision,key,output.durationMs,job.batch_count,job.fragment_count,timeline);
+    activationStarted=false;
+  }catch{
+    if(activationStarted){
+      try{await markRenderUnknown(statusSql,id,revision);}
+      catch{throw Error('Render activation outcome unknown; investigation state could not be recorded');}
+      throw Error('Render activation outcome unknown; manual investigation required');
+    }
+    await failRenderBatch(statusSql,id,revision,job.batch_count,`render_finalize_${finalizeStage}`);
+    throw Error(`Render finalization failed during ${finalizeStage}`);
   }
   try{
-    for(let i=0;i<job.batch_count;i++)await store.delete(batchKey(id,revision,i));
-    await completeRenderCleanup(sql,id,revision);
+    for(let i=0;i<job.batch_count;i++){
+      await storageOperation(stepDeadline,options=>store.delete(batchKey(id,revision,i),options));
+      if(job.transport===SDK_TRANSPORT){
+        await storageOperation(stepDeadline,options=>store.delete(timelineKey(id,revision,i),options));
+        await storageOperation(stepDeadline,options=>store.delete(evidenceKey(id,revision,i)+'.bin',options));
+        await storageOperation(stepDeadline,options=>store.delete(evidenceKey(id,revision,i)+'.json',options));
+      }
+    }
+    if(Date.now()>=stepDeadline)throw deadlineError();
+    await completeRenderCleanup(statusSql,id,revision);
   }catch{
     return {id,revision,status:'ready',durationMs:output.durationMs,warnings:job.warnings,cleanupPending:true};
   }

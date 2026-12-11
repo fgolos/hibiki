@@ -31,3 +31,12 @@ test('unbounded input rejected', () => {
   s.utterances[0].rate = Infinity;
   assert.ok(validateScript(s).length >= 3);
 });
+test('answer links require a different utterance in the same revision',()=>{
+  const s=fixture();
+  s.utterances[0].expectedAnswerId=s.utterances[1].id;
+  assert.deepEqual(validateScript(s),[]);
+  s.utterances[0].expectedAnswerId='missing';
+  assert.ok(validateScript(s).some(e=>e.includes('expectedAnswerId must reference')));
+  s.utterances[0].expectedAnswerId=s.utterances[0].id;
+  assert.ok(validateScript(s).some(e=>e.includes('expectedAnswerId must reference')));
+});

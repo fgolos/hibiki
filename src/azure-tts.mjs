@@ -15,10 +15,10 @@ const RUSSIAN_VOICES=Object.freeze({
   [SPEECH_PROFILE]:{voice:RUSSIAN},
   [MASHA_PROFILE]:{voice:MASHA,style:'encouraging'}
 });
-const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+export const escapeXml=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const fail=(code,message)=>Object.assign(Error(message),{statusCode:code});
 
-function speechUtterance(u,profile){
+export function speechUtterance(u,profile=SPEECH_PROFILE){
   if(!['ru-RU','ja-JP'].includes(u.locale))throw Error('Unsupported speech locale');
   const russian=RUSSIAN_VOICES[profile];
   if(!russian)throw Error('Unsupported speech profile');
@@ -71,12 +71,12 @@ export function utteranceSSML(u,profile=SPEECH_PROFILE){return fragmentSSML(spee
 
 // Heuristic rejection of clearly broken clips, not proof of pronunciation or fidelity.
 // Inspect provider audio BEFORE intentional pedagogical pauses are appended.
-export function checkSpeechClip(bytes,text,onWarning=()=>{}){
+export function checkSpeechClip(bytes,text,onWarning=()=>{},maxDurationMs=MAX_CLIP_MS){
   let wav;
   try{wav=readWav(bytes);}catch{throw fail('audio_invalid','Invalid speech WAV');}
   if(wav.channels!==1||wav.rate!==24000)throw fail('audio_format','Unexpected speech WAV format');
   const durationMs=wav.data.length/48;
-  if(durationMs>MAX_CLIP_MS)throw fail('audio_too_long','Speech clip exceeds duration limit');
+  if(durationMs>maxDurationMs)throw fail('audio_too_long','Speech clip exceeds duration limit');
   const samples=wav.data.length/2, window=480; // 20ms at 24 kHz
   let quietSamples=0,continuous=0,longest=0,runStart=0,longestStart=0;
   for(let start=0;start<samples;start+=window){
@@ -98,12 +98,14 @@ export function checkSpeechClip(bytes,text,onWarning=()=>{}){
   return durationMs;
 }
 
-export async function renderAzureFragment(fragment,env=process.env,request=fetch,timeoutMs=20000){
+export async function renderAzureFragment(fragment,env=process.env,request=fetch,timeoutMs=20000,signal){
   const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
   const r=await request('https://'+region+'.tts.speech.microsoft.com/cognitiveservices/v1',{
     method:'POST',headers:{'Ocp-Apim-Subscription-Key':key,'Content-Type':'application/ssml+xml','X-Microsoft-OutputFormat':'riff-24khz-16bit-mono-pcm','User-Agent':'Hibiki'},
-    body:fragmentSSML(fragment),signal:AbortSignal.timeout(Math.max(1,Math.min(20000,Math.floor(timeoutMs))))
+    body:fragmentSSML(fragment),signal:signal
+      ?AbortSignal.any([signal,AbortSignal.timeout(Math.max(1,Math.min(20000,Math.floor(timeoutMs))))])
+      :AbortSignal.timeout(Math.max(1,Math.min(20000,Math.floor(timeoutMs))))
   });
   if(!r.ok)throw fail(r.status,'Azure Speech request failed');
   const bytes=await r.arrayBuffer(),warnings=[];
@@ -111,7 +113,7 @@ export async function renderAzureFragment(fragment,env=process.env,request=fetch
   return {bytes,durationMs,warnings};
 }
 
-export async function renderAzureFragments(fragments,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep,waitAfterLast=false,onFragment}={}){
+export async function renderAzureFragments(fragments,env=process.env,request=fetch,limits=LIMITS,{now=()=>performance.now(),wait=sleep,waitAfterLast=false,onFragment,signal}={}){
   const region=env.AZURE_SPEECH_REGION,key=env.AZURE_SPEECH_KEY;
   if(!key||!region||!/^[a-z0-9]+$/.test(region))throw Error('Azure Speech not configured');
   if(!Array.isArray(fragments)||!fragments.length)throw Error('No speech fragments');
@@ -119,16 +121,18 @@ export async function renderAzureFragments(fragments,env=process.env,request=fet
   let nextStart=now(),totalMs=0;
   const clips=[],warnings=[];
   for(const [index,fragment] of fragments.entries()){
+    if(signal?.aborted)throw fail('render_deadline','Render deadline');
     const delay=Math.max(0,nextStart-now());
     if(now()+delay>=deadline)throw fail('render_deadline','Render deadline');
     if(delay)await wait(delay);
+    if(signal?.aborted)throw fail('render_deadline','Render deadline');
     const remaining=deadline-now();
     if(remaining<=0)throw fail('render_deadline','Render deadline');
     nextStart=now()+REQUEST_INTERVAL_MS;
     let result;
-    try{result=await renderAzureFragment(fragment,env,request,remaining);}
+    try{result=await renderAzureFragment(fragment,env,request,remaining,signal);}
     catch(e){if(typeof e?.statusCode==='string'&&e.statusCode.startsWith('audio_'))e.fragmentIndex=index+1;throw e;}
-    if(now()>=deadline)throw fail('render_deadline','Render deadline');
+    if(signal?.aborted||now()>=deadline)throw fail('render_deadline','Render deadline');
     warnings.push(...result.warnings.map(metrics=>({fragmentIndex:index+1,...metrics})));
     totalMs+=result.durationMs+fragment.pauseAfterMs+(fragment.responseCueBeforePause?RESPONSE_CUE_DURATION_MS:0);
     if(totalMs>limits.maxDurationMs)throw fail('audio_duration_limit','Render exceeds duration limit');

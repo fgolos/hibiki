@@ -2,6 +2,7 @@ import { hash } from './mcp-auth.mjs';
 
 export async function claimRenderJob(sql,id,revision,script,plan){
   const payload=JSON.stringify(script),scriptHash=hash(payload);
+  const planFingerprint=hash(JSON.stringify({id,revision,script,plan}));
   const rows=await sql`
     WITH candidate AS (
       SELECT r.episode_id,r.revision FROM episode_revisions r
@@ -11,8 +12,8 @@ export async function claimRenderJob(sql,id,revision,script,plan){
         AND r.revision=(SELECT max(r2.revision) FROM episode_revisions r2 WHERE r2.episode_id=r.episode_id)
       FOR UPDATE OF r
     ), job AS (
-      INSERT INTO render_jobs(episode_id,revision,script_hash,profile,fragment_count,batch_count,progress_version)
-      SELECT episode_id,revision,${scriptHash},${plan.profile},${plan.requests},${plan.batches},1 FROM candidate
+      INSERT INTO render_jobs(episode_id,revision,script_hash,profile,fragment_count,batch_count,transport,plan_fingerprint,progress_version)
+      SELECT episode_id,revision,${scriptHash},${plan.profile},${plan.requests},${plan.batches},${plan.transport},${planFingerprint},1 FROM candidate
       ON CONFLICT DO NOTHING RETURNING episode_id,revision
     )
     UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
@@ -70,9 +71,9 @@ export async function claimRenderBatch(sql,id,revision,index){
   const rows=await sql`
     UPDATE render_jobs SET started_batch=${index},stage='synthesizing',
       progress_version=progress_version+1,updated_at=now()
-    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running' AND stage<>'unknown'
       AND started_batch IS NULL AND completed_batches=${index} AND completed_batches<batch_count
-    RETURNING fragment_count,batch_count,duration_ms,script_hash,profile`;
+    RETURNING fragment_count,batch_count,duration_ms,script_hash,profile,transport,plan_fingerprint`;
   if(!rows.length)throw Error('Render batch unavailable: already claimed or job changed');
   return rows[0];
 }
@@ -87,7 +88,7 @@ export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDu
       stage=CASE WHEN completed_batches+1>=batch_count THEN 'assembling' ELSE 'synthesizing' END,
       duration_ms=duration_ms+${durationMs},warnings=warnings||${warningJson}::jsonb,
       progress_version=progress_version+1,updated_at=now()
-    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
+    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running' AND stage<>'unknown'
       AND started_batch=${index} AND completed_batches=${index} AND duration_ms+${durationMs}<=${maxDurationMs}
     RETURNING completed_batches`;
   if(!rows.length)throw Error('Render batch unavailable or duration limit exceeded');
@@ -95,22 +96,28 @@ export async function completeRenderBatch(sql,id,revision,index,durationMs,maxDu
 
 export async function claimRenderFinalization(sql,id,revision){
   const rows=await sql`
-    UPDATE render_jobs SET started_batch=completed_batches,stage='assembling',
+    UPDATE render_jobs j SET started_batch=completed_batches,stage='assembling',
       progress_version=progress_version+1,updated_at=now()
-    WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'
-      AND started_batch IS NULL AND completed_batches=batch_count
-    RETURNING batch_count,fragment_count,duration_ms,warnings`;
+    FROM episode_revisions r
+    WHERE j.episode_id=${id}::uuid AND j.revision=${revision} AND j.status='running'
+      AND j.started_batch IS NULL AND j.completed_batches=j.batch_count
+      AND r.episode_id=j.episode_id AND r.revision=j.revision
+    RETURNING j.batch_count,j.fragment_count,j.duration_ms,j.warnings,j.transport,j.plan_fingerprint,r.script`;
   if(!rows.length)throw Error('Render finalization unavailable: already claimed or incomplete');
   return rows[0];
 }
 
-export async function completeRenderJob(sql,id,revision,key,durationMs,batchCount,fragmentCount){
+export async function completeRenderJob(sql,id,revision,key,durationMs,batchCount,fragmentCount,timeline=null){
+  if(timeline!==null&&(!timeline||typeof timeline!=='object'||Array.isArray(timeline)))throw Error('Invalid audio timeline');
+  const timelineJson=timeline===null?null:JSON.stringify(timeline);
   const rows=await sql`
     WITH marked AS (
-      UPDATE episode_revisions r SET status='ready',audio_key=${key},duration_ms=${durationMs},updated_at=now()
+      UPDATE episode_revisions r SET status='ready',audio_key=${key},duration_ms=${durationMs},
+        audio_timeline=${timelineJson}::jsonb,updated_at=now()
       FROM render_jobs j
       WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='running'
         AND j.episode_id=r.episode_id AND j.revision=r.revision AND j.status='running'
+        AND (j.transport='rest' OR ${timelineJson}::jsonb IS NOT NULL)
         AND j.started_batch=${batchCount} AND j.completed_batches=j.batch_count
         AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=r.episode_id AND e.deleted_at IS NULL)
       RETURNING r.episode_id,r.revision

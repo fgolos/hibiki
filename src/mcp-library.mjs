@@ -37,19 +37,19 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       const rows=await sql`UPDATE episodes SET deleted_at=now(),updated_at=now() WHERE id=${id}::uuid AND title=${confirm_title} AND deleted_at IS NULL RETURNING id`;
       if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
     },
-    async prepare_render({id,revision}){
+    async prepare_render({id,revision,transport='rest'}){
       if(!startLongRender)throw Error('Rendering disabled: long rendering unavailable');
       const latest=await c.get(id);
       if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
       if(latest.status!=='queued')throw Error('Render unavailable: revision is not queued');
-      return createRenderApproval(env,id,revision,latest.script);
+      return createRenderApproval(env,id,revision,latest.script,transport);
     },
-    async render_episode({id,revision,planFingerprint}){
+    async render_episode({id,revision,transport='rest',planFingerprint}){
       if(startLongRender){
         const latest=await c.get(id);
         if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
         if(latest.status!=='queued')return publicRow(latest);
-        const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script);
+        const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script,transport);
         await claimRenderJob(sql,id,revision,latest.script,plan);
         try{await startLongRender(id,revision,plan.batches);}
         catch{
@@ -58,6 +58,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         }
         return {id,revision,status:'running',url:link(id),requests:plan.requests};
       }
+      if(transport!=='rest')throw Error('Rendering disabled: selected transport requires long rendering');
       const grant=authorizeRender(env,id,revision);
       if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
