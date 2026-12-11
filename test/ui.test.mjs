@@ -481,6 +481,120 @@ test('revision changes show an explicit refresh action instead of replacing epis
  assert.equal(audioElement.src,'/audio-v1');
 });
 
+test('queued revision activation keeps its refresh notice through late audio metadata',async()=>{
+ const players=[];
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=100;this.playCalls=0}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  getAttribute(name){return this.attributes[name]}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
+  set src(value){this._src=value;if(this.tag==='audio')players.push(this)}
+  get src(){return this._src||''}
+  removeAttribute(name){if(name==='src')this._src=''}
+  load(){}
+  pause(){this.paused=true}
+  play(){this.paused=false;this.playCalls++;return Promise.resolve()}
+ }
+ const host=new Element('section');
+ const timers=new Map();
+ let nextTimer=0;
+ const location={hash:'#episode-a'};
+ const fetch=async()=>{
+  const call=fetch.calls++;
+  const ready=call>0;
+  return {ok:true,json:async()=>({
+   id:'episode-a',title:'Episode A',revision:3,status:ready?'ready':'running',
+   active_revision:ready?3:2,categories:[],audioUrl:ready?'/audio-v3':'/audio-v2',
+   render_progress:{revision:3,status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
+    completed_fragments:ready?31:30,fragment_count:31,progress_version:ready?2:1},
+   active_script:{utterances:[{locale:'ja-JP',text:ready?'新しい版':'古い版'}]},
+   script:{utterances:[{locale:'ja-JP',text:'古い版'}]}
+  })};
+ };
+ fetch.calls=0;
+ const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;');
+ runInNewContext(html,{
+  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  window:{navigator:{},addEventListener(){}},location,fetch,
+  setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
+  clearTimeout(id){timers.delete(id)},
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children[1], oldPlayer=players[0];
+ assert.equal(oldPlayer.src,'/audio-v2');
+ oldPlayer.currentTime=42;
+ oldPlayer.paused=false;
+ const initialTranscript=card.children.find(child=>child.className==='transcript');
+ assert.match(initialTranscript.children[1].children[0].textContent,/古い版/);
+ const poll=[...timers.values()][0];
+ timers.clear();
+ await poll();
+ const notice=card.children.find(child=>child.tag==='div'&&child.className==='status');
+ const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ assert.match(notice.textContent,/новая версия/i);
+ assert.equal(refresh.hidden,false);
+ oldPlayer.emit('loadedmetadata');
+ assert.equal(refresh.hidden,false);
+ assert.equal(oldPlayer.src,'/audio-v2');
+ assert.equal(oldPlayer.currentTime,42);
+ assert.equal(oldPlayer.paused,false);
+ assert.equal(card.children.find(child=>child.className==='transcript'),initialTranscript);
+ await refresh.onclick();
+ const newPlayer=players[1];
+ assert.equal(newPlayer.src,'/audio-v3');
+ assert.equal(newPlayer.currentTime,0);
+ assert.equal(newPlayer.paused,true);
+ assert.equal(newPlayer.playCalls,0);
+ assert.match(host.children[1].children.find(child=>child.className==='transcript').children[1].children[0].textContent,/新しい版/);
+});
+
+test('ready active revision does not offer a redundant refresh action',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  getAttribute(name){return this.attributes[name]}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  set src(value){this._src=value}
+  get src(){return this._src||''}
+ }
+ const host=new Element('section');
+ const timers=new Map();
+ let nextTimer=0;
+ const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;');
+ runInNewContext(html,{
+  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
+  fetch:async()=>({ok:true,json:async()=>({
+   id:'episode-a',title:'Episode A',revision:2,active_revision:2,status:'ready',
+   categories:[],audioUrl:'/audio-v2',
+   render_progress:{revision:2,status:'ready',stage:'ready',completed_fragments:31,fragment_count:31,progress_version:2},
+   script:{utterances:[]}
+  })}),
+  setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
+  clearTimeout(id){timers.delete(id)},
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ const poll=[...timers.values()][0];
+ timers.clear();
+ await poll();
+ const refresh=host.children[1].children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ assert.equal(refresh.hidden,true);
+});
+
 for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwrites new player intent or autoplays ${leaveBeforeMetadata?'after leaving':'before metadata'}`,async()=>{
  const players=[];
  class Element {
