@@ -2,6 +2,11 @@
 
 **Last updated: 2026-12-12.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Issue #18 Preview OAuth bootstrap fix (2026-12-12)
+
+- The unauthenticated `/mcp` challenge now requests `library.read library.write` only in Vercel Preview, allowing a fresh Copilot authorization to include the consented edit scope. OAuth PKCE, consent, token validation and per-tool scope enforcement are unchanged; an existing read-only token still cannot write. Production remains fail-closed and returns the existing unconfigured response.
+- The focused MCP/OAuth regression tests and full offline suite pass (135/135). The code fix is committed locally; deployment and alias update are pending verification. No revision 4, render plan, TTS or Production operation has occurred.
+
 ## Issue #18 protected DEV Preview deployed; runtime acceptance blocked (2026-12-12)
 
 - The verified migration/documentation commit `fdb7463d8256cdf3a44ab6250b67355675fe2705` was the source HEAD. The isolated MCP/Nitro stage was prepared from `scripts/prepare-mcp-build.mjs`; 20 staged source copies were hash-checked against the approved repository implementation, and Vercel's dry run included 22 files. Exactly one source deployment was made: protected Preview `dpl_BmH8cWxWddTxnzAM3sHSekg7dVrv` (`https://hibiki-b44ye2ebz-fgolos.vercel.app`). Vercel built it remotely on Linux (`linux-x64`), using Node.js 26 and the Nitro/Vercel preset. The build completed READY with 20 compiled steps and one registered Workflow. It emitted the flow and webhook Workflow routes; function metadata reports Node.js 26, 2 GB memory and a 300-second timeout. Non-blocking build warnings covered npm's `cache-dir` setting, unallowlisted install scripts and a deprecated Nitro hook.

@@ -56,7 +56,11 @@ export function makeHandler({startLongRender}={}){
   const config=authConfig();if(!config)return res.status(503).json({error:'MCP not configured'});
   // Authenticate before opening the database or even listing tools.
   const claims=config.access(req);
-  if(!claims){res.setHeader('WWW-Authenticate',config.challenge(READ));return res.status(401).json({error:'Unauthorized'});}
+  if(!claims){
+    const scope=process.env.VERCEL_ENV==='preview'?READ+' '+WRITE:READ;
+    res.setHeader('WWW-Authenticate',config.challenge(scope));
+    return res.status(401).json({error:'Unauthorized'});
+  }
   if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).end();}
   if(req.headers.origin&&req.headers.origin!==config.issuer)return res.status(403).end();
   const body=boundedMcpBody(req.body);

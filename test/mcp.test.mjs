@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
-import {makeServer,boundedMcpBody} from '../api/mcp.mjs';
+import {makeServer,makeHandler,boundedMcpBody} from '../api/mcp.mjs';
 import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChallenge,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
 import {LIMITS,SPEECH_PROFILE,renderAzure} from '../src/azure-tts.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
@@ -40,6 +40,26 @@ test('access tokens reject tampering, wrong audience and expiry',()=>{
   assert.deepEqual(access(config.sign('access',copilotClaims)),copilotClaims);
   for(const change of [{aud:'other'},{exp:now()-1},{sub:'other'},{scope:'admin'},{client_id:'other'}])assert.ok(!access(config.sign('access',{...claims,...change})));
   assert.ok(!access(config.sign('flow',claims)));
+});
+test('initial MCP challenge requests write scope only in Preview',async()=>{
+  const keys=['VERCEL_ENV','HIBIKI_MCP_ORIGIN','HIBIKI_MCP_KEY'];
+  const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  const response=()=>({headers:{},statusCode:200,body:null,setHeader(key,value){this.headers[key.toLowerCase()]=value;},status(code){this.statusCode=code;return this;},json(body){this.body=body;return this;}});
+  try{
+    Object.assign(process.env,env);
+    const preview=response();
+    await makeHandler()({method:'GET',headers:{}},preview);
+    assert.equal(preview.statusCode,401);
+    assert.equal(preview.headers['www-authenticate'],config.challenge(READ+' '+WRITE));
+
+    process.env.VERCEL_ENV='production';
+    const production=response();
+    await makeHandler()({method:'GET',headers:{}},production);
+    assert.equal(production.statusCode,503);
+    assert.equal(production.headers['www-authenticate'],undefined);
+  }finally{
+    for(const [key,value] of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
 });
 async function connected(scope,ops){
   const server=makeServer({claims:{scope},ops,challenge:config.challenge});
