@@ -41,10 +41,11 @@ function startProgressPolling(id,initial,statusLine,data){progressEpisode=id;pro
   progressSnapshot=snapshot??progressSnapshot;
   if(progressSnapshot&&(progressSnapshot.status==='running'||progressSnapshot.stage==='synthesizing'||progressSnapshot.stage==='assembling'||progressSnapshot.stage==='uploading'||progressSnapshot.stage==='activating'||progressSnapshot.stage==='queued')&&!progressHost&&progressCard){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');progressCard.append(progressHost)}
   applyRenderProgress(progressSnapshot);
-  const readyPlayable=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision&&Boolean(latest.audioUrl);
-  if(progressStatus)progressStatus.textContent=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':latest.active_revision?'Озвучивается · предыдущая версия доступна':'Озвучивается';
+  const readyRevisionActive=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision;
+  const readyPlayable=readyRevisionActive&&Boolean(latest.audioUrl);
+  if(progressStatus)progressStatus.textContent=readyRevisionActive?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':latest.active_revision?'Озвучивается · предыдущая версия доступна':'Озвучивается';
   if(!progressHasInitialAudio&&readyPlayable){void refresh();return}
-  const newRevisionReady=progressHasInitialAudio&&readyPlayable&&progressInitialRevision!==latest.active_revision;
+  const newRevisionReady=progressHasInitialAudio&&readyRevisionActive&&progressInitialRevision!==latest.active_revision;
   if(newRevisionReady&&progressStatus)progressStatus.textContent='Новая версия готова · обновить урок';
   if(newRevisionReady&&progressRefreshButton){progressRefreshRequired=true;progressRefreshButton.hidden=false}
  },

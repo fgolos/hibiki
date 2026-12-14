@@ -599,7 +599,7 @@ test('revision changes show an explicit refresh action instead of replacing epis
  assert.equal(audioElement.src,'/audio-v1');
 });
 
-test('queued revision activation keeps its refresh notice through late audio metadata',async()=>{
+for(const readyAudioAvailable of [true,false]) test(`queued revision activation keeps its refresh notice ${readyAudioAvailable?'with':'without'} the new audio URL`,async()=>{
  const players=[];
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=100;this.playCalls=0}
@@ -626,7 +626,7 @@ test('queued revision activation keeps its refresh notice through late audio met
   const ready=call>0;
   return {ok:true,json:async()=>({
    id:'episode-a',title:'Episode A',revision:3,status:ready?'ready':'running',
-   active_revision:ready?3:2,categories:[],audioUrl:ready?'/audio-v3':'/audio-v2',
+   active_revision:ready?3:2,categories:[],audioUrl:ready?(readyAudioAvailable?'/audio-v3':null):'/audio-v2',
    render_progress:{revision:3,status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
     completed_fragments:ready?31:30,fragment_count:31,progress_version:ready?2:1},
    active_script:{utterances:[{locale:'ja-JP',text:ready?'新しい版':'古い版'}]},
@@ -665,6 +665,7 @@ test('queued revision activation keeps its refresh notice through late audio met
  assert.equal(oldPlayer.currentTime,42);
  assert.equal(oldPlayer.paused,false);
  assert.equal(card.children.find(child=>child.className==='transcript'),initialTranscript);
+ if(!readyAudioAvailable)return;
  await refresh.onclick();
  const newPlayer=players[1];
  assert.equal(newPlayer.src,'/audio-v3');
