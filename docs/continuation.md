@@ -2,6 +2,20 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Issue #21 adaptive recall implementation (2026-12-14)
+
+- The owner approved the deterministic timing policy in [#21](https://github.com/fgolos/hibiki/issues/21#issuecomment-7693040166). Local implementation is on `fgolos/issue-21-adaptive-timing`; no commit, push, PR, TTS, cloud change, deployment, migration, alias change or Production access has occurred.
+- MCP create/revise schemas accept `learnerProficiency`, `adaptiveDifficulty` and a forward `expectedAnswerId` link. When adaptive timing is active, the SDK plan fingerprints the policy version/constants, cue/answer links, difficulty, proficiency and a conservative 10-second-per-cue duration reserve. An authored `pauseAfterMs`, including zero, takes precedence exactly and disables adaptation for that cue. REST plans fail explicitly.
+- After all planned SDK requests finish, finalization derives each answer's PCM frame span from validated bookmarks, calculates the approved integer policy, and inserts exact 24 kHz silence after the cue into stored PCM. It supports cue/answer spans across batches and makes no additional speech request. The final revision-bound audio timeline records each measured frame count and pause, the approved plan fingerprint, and an outcome fingerprint derived from that plan plus the measured outcomes; the pre-render approval fingerprint is not mutated after synthesis.
+- The offline `npm test` suite passes 144/144. Coverage includes formula examples and bounds, adaptive plan output, explicit-zero cue precedence in REST, MCP field preservation and errors, unchanged provider samples, cross-batch answer measurement, exact timeline shifts, outcome fingerprinting, and failure preserving the prior playable revision.
+- The numeric values remain starting heuristics, not empirically calibrated. No live acoustic boundary validation or owner listening/Preview acceptance has occurred; #21 remains open. Next: owner review the local diff and decide whether to authorize remote changes.
+
+## Issue #18 DEV acceptance (completed 2026-12-14)
+
+- [#18](https://github.com/fgolos/hibiki/issues/18) is closed as completed; this supersedes the older #18 checkpoints below. Active Recall revision 4 was created from revision 3 and rendered once with one SDK request and 44 expected bookmarks. The reported start-to-ready wall time was 30.157968 seconds; audio duration was 232,659 ms.
+- Revision 3 remained active during rendering; revision 4 became ready and active after finalization. Its validated timeline has 22 segments at 24 kHz and 5,583,825 frames. Raw SDK events are not exposed by `get_episode`; no independent raw-event recount or revision-4 listening/UI check was performed. See the [acceptance report](https://github.com/fgolos/hibiki/issues/18#issuecomment-7693040193).
+- The last recorded MCP Preview deployment is `dpl_F3fAJWEDwiNat2mgE1HbSc18V6G9`; `dpl_BmH8cWxWddTxnzAM3sHSekg7dVrv` remains the rollback target. The separately maintained original worktree contains additional uncommitted #18 handoff consolidation; it has not been overwritten.
+
 ## Hibiki MCP in VS Code (2026-12-14)
 
 - Workspace-root `.mcp.json` configures Hibiki with the `hibiki-copilot` public client ID and Neon as `NeonNative` with the same restricted URL previously in `.vscode/mcp.json`. Neither entry contains credentials.

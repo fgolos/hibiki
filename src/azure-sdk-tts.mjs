@@ -61,6 +61,7 @@ export function planSdkRequests(script,limits={}){
     ...speechUtterance(source,SPEECH_PROFILE),
     id:source.id,
     expectedAnswerId:source.expectedAnswerId,
+    adaptiveDifficulty:source.adaptiveDifficulty,
     planIndex,
     pauseAfterMs:source.pauseAfterMs??0,
     responseCueBeforePause:source.responseCueBeforePause??false

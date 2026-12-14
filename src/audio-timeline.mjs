@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readWav, pcmWav, responseCuePcm } from './wav.mjs';
+import { ADAPTIVE_RECALL_POLICY } from './adaptive-recall.mjs';
 
 export const SAMPLE_RATE=24000;
 export const TICKS_PER_SECOND=10000000;
@@ -152,6 +153,57 @@ export function validateRequestAudioTimeline(timeline,audioBytes,utterances,meta
   if(actualFrames!==timeline.providerFrames+insertedFrames)
     throw fail('Request audio timeline frame total differs from its PCM assembly');
   return timeline;
+}
+
+export function applyAdaptivePauses(audioBytes,timeline,pausesByUtteranceId){
+  let wav;
+  try{wav=readWav(audioBytes);}catch{throw fail('Request audio is not a valid WAV');}
+  const frameBytes=wav.channels*2,totalFrames=wav.data.length/frameBytes;
+  if(wav.channels!==1||wav.rate!==SAMPLE_RATE||timeline?.sampleRate!==SAMPLE_RATE||
+    timeline.totalFrames!==totalFrames||!Array.isArray(timeline.segments)||
+    !(pausesByUtteranceId instanceof Map))
+    throw fail('Adaptive pause audio and timeline do not match');
+  const chunks=[],segments=[],seen=new Set();
+  let sourceFrame=0,addedFrames=0;
+  for(const segment of timeline.segments){
+    const positions=[segment.startFrame,segment.speechEndFrame,segment.cueEndFrame,segment.endFrame];
+    if(positions.some(position=>!Number.isSafeInteger(position))||
+      segment.startFrame<sourceFrame||segment.startFrame<0||
+      segment.startFrame>segment.speechEndFrame||segment.speechEndFrame>segment.cueEndFrame||
+      segment.cueEndFrame>segment.endFrame||segment.endFrame>totalFrames)
+      throw fail('Adaptive pause source timeline positions are invalid');
+    const pauseMs=pausesByUtteranceId.get(segment.utteranceId)??0;
+    if(!Number.isInteger(pauseMs)||pauseMs<0||pauseMs>ADAPTIVE_RECALL_POLICY.maxPauseMs||
+      (pauseMs>0&&segment.endFrame!==segment.cueEndFrame))
+      throw fail('Adaptive pause conflicts with authored timing');
+    chunks.push(wav.data.subarray(sourceFrame*frameBytes,segment.endFrame*frameBytes));
+    const pauseFrames=pauseMs*SAMPLE_RATE/1000;
+    if(pauseFrames)chunks.push(Buffer.alloc(pauseFrames*frameBytes));
+    segments.push({
+      ...segment,
+      startFrame:segment.startFrame+addedFrames,
+      speechEndFrame:segment.speechEndFrame+addedFrames,
+      cueEndFrame:segment.cueEndFrame+addedFrames,
+      endFrame:segment.endFrame+addedFrames+pauseFrames
+    });
+    if(pausesByUtteranceId.has(segment.utteranceId))seen.add(segment.utteranceId);
+    sourceFrame=segment.endFrame;
+    addedFrames+=pauseFrames;
+  }
+  if(seen.size!==pausesByUtteranceId.size)
+    throw fail('Adaptive pause references an unknown utterance');
+  chunks.push(wav.data.subarray(sourceFrame*frameBytes));
+  const data=Buffer.concat(chunks);
+  const bytes=pcmWav(data,wav.rate,wav.channels);
+  return {
+    bytes,
+    timeline:{
+      ...timeline,
+      audioSha256:sha256(bytes),
+      totalFrames:data.length/frameBytes,
+      segments
+    }
+  };
 }
 
 export function combineAudioTimelines(timelines,script,totalFrames,audioBytes){

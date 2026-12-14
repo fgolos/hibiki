@@ -9,6 +9,7 @@ import {claimRenderJob,claimRenderBatch,updateRenderProgress} from '../src/long-
 import {renderBatch,finalizeRender} from '../src/long-render-worker.mjs';
 import {combineWav} from '../src/wav.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
+import {hash} from '../src/mcp-auth.mjs';
 
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const other='450f22e6-64f0-4879-9741-6c7d93c2ac28';
@@ -17,12 +18,12 @@ const script={version:1,title:'Lesson',categories:[],utterances:[
  {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
  {id:'b',locale:'ja-JP',text:'日本語。'}
 ]};
-function wav(){
- const b=Buffer.alloc(48044);
+function wav(frames=24000){
+ const b=Buffer.alloc(44+frames*2);
  b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);
  b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
  b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);b.writeUInt16LE(2,32);
- b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(48000,40);
+ b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(frames*2,40);
  return b;
 }
 async function setup(){
@@ -362,6 +363,80 @@ test('SDK request evidence and revision-bound answer timeline activate atomicall
   assert.ok(store.objects.has(row.audio_key));
  }finally{await db.close();}
 });
+
+test('adaptive pause uses an answer span from another SDK batch without another synthesis request',async()=>{
+ const {db,sql}=await setup(),store=memoryStorage();
+ const adaptive={
+  version:1,title:'Adaptive',categories:[],learnerProficiency:'intermediate',
+  utterances:Array.from({length:51},(_,index)=>({
+   id:`u${index}`,
+   locale:index%2?'ja-JP':'ru-RU',
+   text:index%2?'日本語です。':'Скажи ответ.'
+  }))
+ };
+ adaptive.utterances[49]={
+  id:'cue',locale:'ru-RU',text:'Скажи ответ.',adaptiveDifficulty:'standard',
+  responseCueBeforePause:true,expectedAnswerId:'answer'
+ };
+ adaptive.utterances[50]={id:'answer',locale:'ja-JP',text:'答えです。'};
+ let synthesisRequests=0;
+ try{
+  await sql`UPDATE episode_revisions SET script=${JSON.stringify(adaptive)}::jsonb WHERE episode_id=${id}::uuid AND revision=2`;
+  const s=(await sql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0].script;
+  const plan=longRenderPlan(s,SDK_TRANSPORT);
+  assert.equal(plan.requests,2);
+  assert.equal(plan.adaptivePauseBudgetMs,10000);
+  await claimRenderJob(sql,id,2,s,plan);
+  for(let index=0;index<plan.batches;index++){
+   const request=planSdkRequests(s)[index];
+   const raw=wav(request.utterances.length===1?72000:24000);
+   const ranges=request.utterances.length===1
+    ?[[1000,65800]]
+    :request.utterances.map((_,position)=>[100+position*200,200+position*200]);
+   const events=request.expectedBookmarks.map((marker,eventIndex)=>({
+    type:'bookmarkReached',
+    id:marker,
+    ticks:Math.round(ranges[Math.floor(eventIndex/2)][eventIndex%2]*10000000/24000)
+   }));
+   const assembled=assembleBookmarkedWav(raw,request.utterances,events,request.index);
+   const renderSdk=async(_requests,_env,_limits,timing)=>{
+    synthesisRequests+=_requests.length;
+    await timing.onEvidence({bytes:raw,events,complete:true},request);
+    await timing.onRequest(1);
+    return {...assembled,timelines:[assembled.timeline],warnings:[]};
+   };
+   await renderBatch(sql,id,2,index,{env,storage:store.adapter,renderSdk});
+  }
+  assert.equal(synthesisRequests,plan.requests);
+  const result=await finalizeRender(sql,id,2,{env,storage:store.adapter});
+  assert.equal(result.status,'ready');
+  assert.equal(result.durationMs,9556);
+  const row=(await sql`SELECT e.active_revision,r.audio_timeline FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id AND r.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,2);
+  assert.equal(row.audio_timeline.answerSpans[0].frames,64800);
+  assert.equal(row.audio_timeline.totalFrames,229344);
+  assert.equal(row.audio_timeline.segments[49].endFrame-row.audio_timeline.segments[49].cueEndFrame,132000);
+  assert.equal(row.audio_timeline.segments[50].requestIndex,1);
+  assert.equal(row.audio_timeline.segments[50].startFrame,158344);
+  const adaptiveRecall=row.audio_timeline.adaptiveRecall;
+  assert.equal(adaptiveRecall.policyVersion,plan.adaptiveRecall.version);
+  assert.equal(adaptiveRecall.approvedPlanFingerprint,hash(JSON.stringify({id,revision:2,script:s,plan})));
+  assert.deepEqual(adaptiveRecall.cues,[{
+   cueUtteranceId:'cue',answerUtteranceId:'answer',answerFrames:64800,
+   difficulty:'standard',proficiency:'intermediate',pauseMs:5500
+  }]);
+  assert.equal(adaptiveRecall.outcomeFingerprint,hash(JSON.stringify([
+   adaptiveRecall.approvedPlanFingerprint,
+   adaptiveRecall.policyVersion,
+   adaptiveRecall.learnerProficiency,
+   adaptiveRecall.cues.map(cue=>[
+    cue.cueUtteranceId,cue.answerUtteranceId,cue.answerFrames,
+    cue.difficulty,cue.proficiency,cue.pauseMs
+   ])
+  ])));
+ }finally{await db.close();}
+});
+
 test('finalization rejects SDK parts not bound to their exact audio, request, revision and frame count',async()=>{
  for(const corruption of ['same-length-wav','wrong-request','wrong-revision','compensating-frames']){
   const {db,sql}=await setup(),store=memoryStorage();
@@ -413,8 +488,8 @@ test('finalization rejects SDK parts not bound to their exact audio, request, re
 });
 test('SDK bookmark failure keeps evidence private and leaves the prior playable revision active',async()=>{
  const {db,sql}=await setup(),store=memoryStorage();
- const linked={...script,utterances:[
-  {id:'cue',locale:'ru-RU',text:'Скажи ответ.',pauseAfterMs:100,responseCueBeforePause:true,expectedAnswerId:'answer'},
+ const linked={...script,learnerProficiency:'intermediate',utterances:[
+  {id:'cue',locale:'ru-RU',text:'Скажи ответ.',adaptiveDifficulty:'standard',responseCueBeforePause:true,expectedAnswerId:'answer'},
   {id:'answer',locale:'ja-JP',text:'答えです。'}
  ]};
  try{

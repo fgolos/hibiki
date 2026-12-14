@@ -27,7 +27,8 @@ export function speechUtterance(u,profile=SPEECH_PROFILE){
   if(!Number.isFinite(rate)||rate<0.5||rate>1.5)throw Error('Invalid speech rate');
   if(!Number.isInteger(u.pauseAfterMs??0)||(u.pauseAfterMs??0)<0||(u.pauseAfterMs??0)>30000)throw Error('Invalid pause');
   if(u.responseCueBeforePause!==undefined&&typeof u.responseCueBeforePause!=='boolean')throw Error('Invalid response cue');
-  if(u.responseCueBeforePause===true&&(u.pauseAfterMs??0)<=0)throw Error('Response cue requires a positive pause');
+  if(u.responseCueBeforePause===true&&u.pauseAfterMs===undefined&&u.adaptiveDifficulty===undefined)
+    throw Error('Response cue requires an authored or adaptive pause');
   if(u.locale==='ru-RU'){
     if(u.reading!==undefined||u.voice!==undefined||rate!==1)throw Error('Russian narrator uses default pace and no reading or speaker override');
     if(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))throw Error('Russian speech must not contain Japanese text');
@@ -44,9 +45,11 @@ export function planFragments(script,limits=LIMITS,profile=limits.profile??SPEEC
   if(!Array.isArray(script.utterances)||!script.utterances.length||script.utterances.length>limits.maxUtterances)throw Error('Render exceeds utterance limit');
   const fragments=[];let pauses=0,cueDuration=0;
   for(const u of script.utterances){
+    if(u.adaptiveDifficulty!==undefined&&u.pauseAfterMs===undefined)
+      throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');
     const f=speechUtterance(u,profile);pauses+=f.pauseAfterMs;if(f.responseCueBeforePause)cueDuration+=RESPONSE_CUE_DURATION_MS;
     const prev=fragments.at(-1);
-    if(prev&&prev.voice===f.voice&&prev.locale===f.locale&&prev.rate===f.rate&&prev.style===f.style&&!prev.pauseAfterMs&&prev.text.length+1+f.text.length<=MAX_FRAGMENT_CHARACTERS){
+    if(prev&&prev.voice===f.voice&&prev.locale===f.locale&&prev.rate===f.rate&&prev.style===f.style&&!prev.pauseAfterMs&&!prev.responseCueBeforePause&&prev.text.length+1+f.text.length<=MAX_FRAGMENT_CHARACTERS){
       prev.text+=' '+f.text;prev.pauseAfterMs=f.pauseAfterMs;prev.responseCueBeforePause=f.responseCueBeforePause;prev.utteranceIds.push(u.id);
     }else fragments.push({...f,utteranceIds:[u.id]});
   }

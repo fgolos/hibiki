@@ -51,7 +51,7 @@ export function combineWav(clips) {
   for(const clip of decoded) {
     if(clip.channels!==channels||clip.rate!==rate) throw Error('Inconsistent audio format');
     if(!Number.isInteger(clip.pauseAfterMs)||clip.pauseAfterMs<0||clip.pauseAfterMs>30000) throw Error('Invalid pause');
-    if(typeof clip.responseCueBeforePause!=='boolean'||(clip.responseCueBeforePause&&clip.pauseAfterMs<=0))throw Error('Invalid response cue');
+    if(typeof clip.responseCueBeforePause!=='boolean')throw Error('Invalid response cue');
     blocks.push(clip.data);
     if(clip.responseCueBeforePause)blocks.push(responseCuePcm(rate,channels));
     blocks.push(Buffer.alloc(Math.round(rate*clip.pauseAfterMs/1000)*frameBytes));

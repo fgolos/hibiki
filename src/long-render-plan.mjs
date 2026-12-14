@@ -3,6 +3,7 @@ import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, fragmentSSML, planFragments } from
 import { validateScript } from './script.mjs';
 import { SDK_LIMITS, SDK_TRANSPORT, planSdkRequests, summarizeSdkRequests } from './azure-sdk-tts.mjs';
 import { RESPONSE_CUE_DURATION_MS } from './wav.mjs';
+import { ADAPTIVE_RECALL_POLICY, adaptiveRecallPlan, isAdaptiveRecallCue } from './adaptive-recall.mjs';
 
 export const LONG_RENDER_LIMITS = Object.freeze({
   profile:SPEECH_PROFILE, maxUtterances:200, maxCharacters:30000,
@@ -15,9 +16,14 @@ export function longRenderPlan(script,transport='rest'){
   if(validateScript(script).length)throw Error('Invalid script: structural validation failed');
   if(!['rest',SDK_TRANSPORT].includes(transport))throw Error('Unsupported render transport');
   const sdk=transport===SDK_TRANSPORT;
+  const adaptivePlan=adaptiveRecallPlan(script);
+  if(adaptivePlan&&!sdk)throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');
   const fragments=sdk?null:planFragments(script,LONG_RENDER_LIMITS);
   const requests=sdk?planSdkRequests(script,LONG_RENDER_LIMITS):null;
   const requestCount=sdk?requests.length:fragments.length;
+  const adaptivePauseBudgetMs=adaptivePlan
+    ?adaptivePlan.cues.length*ADAPTIVE_RECALL_POLICY.maxPauseMs
+    :0;
   const plan={
     profile:SPEECH_PROFILE,
     transport,
@@ -42,7 +48,7 @@ export function longRenderPlan(script,transport='rest'){
   };
   if(sdk){
     const estimatedProviderAudioMs=requests.reduce((n,request)=>n+request.estimatedProviderAudioMs,0);
-    const estimatedFinalAudioMs=estimatedProviderAudioMs+plan.pauseMs+plan.cues*RESPONSE_CUE_DURATION_MS;
+    const estimatedFinalAudioMs=estimatedProviderAudioMs+plan.pauseMs+adaptivePauseBudgetMs+plan.cues*RESPONSE_CUE_DURATION_MS;
     if(estimatedFinalAudioMs>LONG_RENDER_LIMITS.maxDurationMs)
       throw Error('Render exceeds conservative estimated duration limit');
     plan.requestPlan=summarizeSdkRequests(requests);
@@ -53,8 +59,18 @@ export function longRenderPlan(script,transport='rest'){
       endBookmark:request.bookmarkMap.find(bookmark=>bookmark.utteranceId===utterance.id&&bookmark.edge==='end').id,
       cueFrames:utterance.responseCueBeforePause?Math.round(24000*RESPONSE_CUE_DURATION_MS/1000):0,
       pauseFrames:Math.round(24000*utterance.pauseAfterMs/1000),
-      ...(utterance.expectedAnswerId?{expectedAnswerId:utterance.expectedAnswerId}:{})
+      ...(utterance.expectedAnswerId?{expectedAnswerId:utterance.expectedAnswerId}:{}),
+      ...(isAdaptiveRecallCue(script.utterances[utterance.planIndex])?{adaptivePause:{
+        difficulty:utterance.adaptiveDifficulty,
+        proficiency:script.learnerProficiency,
+        minPauseMs:ADAPTIVE_RECALL_POLICY.minPauseMs,
+        maxPauseMs:ADAPTIVE_RECALL_POLICY.maxPauseMs
+      }}:{})
     })));
+    if(adaptivePlan){
+      plan.adaptiveRecall=adaptivePlan;
+      plan.adaptivePauseBudgetMs=adaptivePauseBudgetMs;
+    }
     plan.estimatedProviderAudioMs=estimatedProviderAudioMs;
     plan.estimatedFinalAudioMs=estimatedFinalAudioMs;
     plan.maxSsmlBytesPerRequest=SDK_LIMITS.maxSsmlBytes;

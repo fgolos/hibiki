@@ -3,10 +3,11 @@ import { hash } from './mcp-auth.mjs';
 import { planFragments,renderAzureFragments,REQUEST_INTERVAL_MS } from './azure-tts.mjs';
 import { combineWav,readWav } from './wav.mjs';
 import { renderSdkRequests,SDK_TRANSPORT,SDK_LIMITS,planSdkRequests } from './azure-sdk-tts.mjs';
-import { bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
+import { applyAdaptivePauses,bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
 import { audioStorage,STORAGE_LIMITS } from './storage.mjs';
 import { BATCH_SIZE,LONG_RENDER_LIMITS,longRenderPlan } from './long-render-plan.mjs';
 import { claimRenderBatch,completeRenderBatch,claimRenderFinalization,completeRenderJob,completeRenderCleanup,failRenderBatch,updateRenderProgress,markRenderUnknown } from './long-render-jobs.mjs';
+import { calculateAdaptivePauseMs,isAdaptiveRecallCue } from './adaptive-recall.mjs';
 
 const batchKey=(id,revision,index)=>`render-parts/${id}/${revision}/${index}.wav`;
 const timelineKey=(id,revision,index)=>`render-parts/${id}/${revision}/${index}.json`;
@@ -98,7 +99,7 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
     if(hash(JSON.stringify({id,revision,script,plan}))!==job.plan_fingerprint||
       plan.profile!==job.profile||plan.transport!==job.transport||plan.requests!==job.fragment_count||plan.batches!==job.batch_count)
       throw Error('Render plan changed');
-    const remaining=LONG_RENDER_LIMITS.maxDurationMs-Number(job.duration_ms);
+    const remaining=LONG_RENDER_LIMITS.maxDurationMs-Number(job.duration_ms)-(plan.adaptivePauseBudgetMs??0);
     if(remaining<=0)throw Object.assign(Error('Render exceeds duration limit'),{statusCode:'audio_duration_limit'});
     const store=storage(env);
     let output,completedUnits;
@@ -220,14 +221,75 @@ export async function finalizeRender(sql,id,revision,{env=process.env,storage=au
         timelines.push(timeline);
       }
     }
+    let adaptivePauseTotalMs=0;
+    const adaptiveOutcomes=[];
+    const adaptiveCues=job.script.utterances.filter(isAdaptiveRecallCue);
+    if(adaptiveCues.length){
+      const segmentsById=new Map(timelines.flatMap(timeline=>timeline.segments)
+        .map(segment=>[segment.utteranceId,segment]));
+      const pausesByRequest=new Map();
+      for(const cue of adaptiveCues){
+        const answer=segmentsById.get(cue.expectedAnswerId);
+        const cueSegment=segmentsById.get(cue.id);
+        if(!answer||!cueSegment)throw Error('Adaptive recall answer timeline is incomplete');
+        const pauseMs=calculateAdaptivePauseMs(
+          answer.speechEndFrame-answer.startFrame,
+          cue.adaptiveDifficulty,
+          job.script.learnerProficiency
+        );
+        const answerFrames=answer.speechEndFrame-answer.startFrame;
+        if(!pausesByRequest.has(cueSegment.requestIndex))pausesByRequest.set(cueSegment.requestIndex,new Map());
+        pausesByRequest.get(cueSegment.requestIndex).set(cue.id,pauseMs);
+        adaptivePauseTotalMs+=pauseMs;
+        adaptiveOutcomes.push({
+          cueUtteranceId:cue.id,
+          answerUtteranceId:cue.expectedAnswerId,
+          answerFrames,
+          difficulty:cue.adaptiveDifficulty,
+          proficiency:job.script.learnerProficiency,
+          pauseMs
+        });
+      }
+      for(const [requestIndex,pauses] of pausesByRequest){
+        const updated=applyAdaptivePauses(clips[requestIndex].bytes,timelines[requestIndex],pauses);
+        clips[requestIndex]={bytes:updated.bytes};
+        timelines[requestIndex]=updated.timeline;
+      }
+    }
     if(Date.now()>=workDeadline)throw deadlineError();
     finalizeStage='assembling';
     output=combineWav(clips);
+    const expectedDurationMs=Number(job.duration_ms)+adaptivePauseTotalMs;
     if(output.durationMs>LONG_RENDER_LIMITS.maxDurationMs||
-       Math.abs(output.durationMs-Number(job.duration_ms))>job.batch_count)throw Error('Invalid combined duration');
+       Math.abs(output.durationMs-expectedDurationMs)>job.batch_count)throw Error('Invalid combined duration');
     const timeline=job.transport===SDK_TRANSPORT
       ?combineAudioTimelines(timelines,job.script,readWav(output.bytes).data.length/2,output.bytes)
       :null;
+    if(adaptiveOutcomes.length){
+      if(!timeline)throw Error('Adaptive recall requires an SDK audio timeline');
+      const adaptiveRecall={
+        policyVersion:plan.adaptiveRecall.version,
+        learnerProficiency:job.script.learnerProficiency,
+        approvedPlanFingerprint:job.plan_fingerprint,
+        cues:adaptiveOutcomes
+      };
+      timeline.adaptiveRecall={
+        ...adaptiveRecall,
+        outcomeFingerprint:hash(JSON.stringify([
+          job.plan_fingerprint,
+          plan.adaptiveRecall.version,
+          job.script.learnerProficiency,
+          adaptiveOutcomes.map(cue=>[
+            cue.cueUtteranceId,
+            cue.answerUtteranceId,
+            cue.answerFrames,
+            cue.difficulty,
+            cue.proficiency,
+            cue.pauseMs
+          ])
+        ]))
+      };
+    }
     const key=`episodes/${id}/${revision}.wav`;
     finalizeStage='uploading';
     if(Date.now()>=workDeadline)throw deadlineError();

@@ -77,8 +77,22 @@ test('real SDK handshake lists 9 annotated tools; read-only token cannot write',
 });
 test('write token sends original structured utterances and stable key',async()=>{
   const {client,close}=await connected(READ+' '+WRITE,{create_episode:async args=>args});
-  const scriptWithCue={...script,utterances:[{...script.utterances[0],expectedAnswerId:'b'},script.utterances[1],{id:'c',locale:'ja-JP',text:'回答。',pauseAfterMs:4000,responseCueBeforePause:true}]};
+  const scriptWithCue={...script,learnerProficiency:'intermediate',utterances:[
+    {...script.utterances[0],expectedAnswerId:'b',adaptiveDifficulty:'standard'},
+    script.utterances[1],
+    {id:'c',locale:'ja-JP',text:'回答。',pauseAfterMs:4000,responseCueBeforePause:true}
+  ]};
   try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
+});
+test('adaptive timing render requirement is reported explicitly',async()=>{
+  const {client,close}=await connected(READ+' '+WRITE,{
+    prepare_render:async()=>{throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');}
+  });
+  try{
+    const result=await client.callTool({name:'prepare_render',arguments:{id,revision:1,transport:'rest'}});
+    assert.equal(result.isError,true);
+    assert.match(result.content[0].text,/Adaptive recall timing requires Speech SDK bookmark timelines/);
+  }finally{await close();}
 });
 test('render disabled before database or provider access',async()=>{
   const ops=libraryOps(()=>{throw Error('SQL should not be called');},{origin:'https://example.test',env:{}});
