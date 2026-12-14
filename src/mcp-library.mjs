@@ -1,11 +1,11 @@
 import { catalog } from './catalog.mjs';
 import { validateScript } from './script.mjs';
-import { renderSpeech,renderGrant,requireRenderGrant,validateRenderPlan } from './speech.mjs';
+import { LIMITS,SPEECH_PROFILE,planFragments,renderAzure } from './azure-tts.mjs';
 import { audioStorage } from './storage.mjs';
-import { createRenderApproval,verifyRenderApproval } from './long-render-plan.mjs';
+import { episodeDurationLimit,longRenderPlan } from './long-render-plan.mjs';
 import { claimRenderJob,markRenderUnknown } from './long-render-jobs.mjs';
 
-export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,storage=audioStorage,authorizeRender=renderGrant,startLongRender}={}){
+export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storage=audioStorage,startLongRender}={}){
   const c=catalog(sql);
   const link=id=>origin+'/#'+id;
   const publicRow=row=>{const {audio_key,...safe}=row;return {...safe,url:link(row.id)};};
@@ -38,19 +38,20 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
     },
     async prepare_render({id,revision,transport='rest'}){
+      if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');
       if(!startLongRender)throw Error('Rendering disabled: long rendering unavailable');
       const latest=await c.get(id);
       if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
       if(latest.status!=='queued')throw Error('Render unavailable: revision is not queued');
-      return createRenderApproval(env,id,revision,latest.script,transport);
+      return {...longRenderPlan(latest.script,transport,env),id,revision};
     },
-    async render_episode({id,revision,transport='rest',planFingerprint}){
+    async render_episode({id,revision,transport='rest'}){
+      if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');
       if(startLongRender){
         const latest=await c.get(id);
         if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
         if(latest.status!=='queued')return publicRow(latest);
-        const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script,transport);
-        requireRenderGrant(env,id,revision,plan.profile,authorizeRender);
+        const plan=longRenderPlan(latest.script,transport,env);
         await claimRenderJob(sql,id,revision,latest.script,plan);
         try{await startLongRender(id,revision,plan.batches);}
         catch{
@@ -60,13 +61,12 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         return {id,revision,status:'running',url:link(id),requests:plan.requests};
       }
       if(transport!=='rest')throw Error('Rendering disabled: selected transport requires long rendering');
-      const grant=authorizeRender(env,id,revision);
-      if(!grant)throw Error('Rendering disabled: owner must approve TTS budget');
+      const limits={...LIMITS,profile:SPEECH_PROFILE,maxDurationMs:Math.min(LIMITS.maxDurationMs,episodeDurationLimit(env))};
       const latest=await c.get(id);if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
       if(latest.status!=='queued')return publicRow(latest);
       const script=latest.script;
       if(validateScript(script).length)throw Error('Invalid script: structural validation failed');
-      try{validateRenderPlan(script,grant);}catch(e){throw Error('Render exceeds current limits or unsupported script: '+e.message);}
+      try{planFragments(script,limits);}catch(e){throw Error('Render exceeds current limits or unsupported script: '+e.message);}
       // Atomic claim: concurrent calls never synthesize the same revision twice.
       const claim=await sql`UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
       WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='queued'
@@ -75,8 +75,8 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
       RETURNING revision`;
       if(!claim.length){const row=await c.get(id);if(!row)throw Error('Episode not found');return publicRow(row);}
       try{
-        const output=await render(script,env,undefined,grant),key='episodes/'+id+'/'+revision+'.wav';
-        if(!Number.isInteger(output.durationMs)||output.durationMs<=0||output.durationMs>grant.maxDurationMs)throw Error('Invalid render duration');
+        const output=await render(script,env,undefined,limits),key='episodes/'+id+'/'+revision+'.wav';
+        if(!Number.isInteger(output.durationMs)||output.durationMs<=0||output.durationMs>limits.maxDurationMs)throw Error('Invalid render duration');
         await storage(env).put(key,output.bytes,'audio/wav');
         await sql.transaction([
           sql`UPDATE episode_revisions SET status='ready',audio_key=${key},duration_ms=${output.durationMs},updated_at=now() WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`,
@@ -85,7 +85,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         return {id,revision,status:'ready',durationMs:output.durationMs,url:link(id),...(output.warnings?.length?{warnings:output.warnings}:{})};
       }catch(e){
         const code=String(e?.statusCode??e?.name??'error').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,36);
-        const fragmentIndex=Number.isInteger(e?.fragmentIndex)&&e.fragmentIndex>=1&&e.fragmentIndex<=grant.maxFragments?e.fragmentIndex:null;
+        const fragmentIndex=Number.isInteger(e?.fragmentIndex)&&e.fragmentIndex>=1&&e.fragmentIndex<=limits.maxFragments?e.fragmentIndex:null;
         const errorCode=fragmentIndex?code+'_f'+fragmentIndex:code;
         const metrics=e?.audioMetrics;
         const metricKeys=['durationMs','longestQuietMs','longestQuietStartMs','quietPercent'];

@@ -1,4 +1,3 @@
-import { authConfig, hash, equal } from './mcp-auth.mjs';
 import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, fragmentSSML, planFragments, speechLength } from './azure-tts.mjs';
 import { validateScript } from './script.mjs';
 import { SDK_LIMITS, SDK_TRANSPORT, planSdkRequests, summarizeSdkRequests } from './azure-sdk-tts.mjs';
@@ -12,14 +11,24 @@ export const LONG_RENDER_LIMITS = Object.freeze({
 });
 export const BATCH_SIZE = 30;
 
-export function longRenderPlan(script,transport='rest'){
+export function episodeDurationLimit(env=process.env){
+  const value=env.HIBIKI_MAX_EPISODE_DURATION_MS;
+  if(value===undefined)return LONG_RENDER_LIMITS.maxDurationMs;
+  if(typeof value!=='string'||!/^[1-9]\d*$/.test(value)||
+    !Number.isSafeInteger(Number(value))||Number(value)>LONG_RENDER_LIMITS.maxDurationMs)
+    throw Error('Invalid HIBIKI_MAX_EPISODE_DURATION_MS configuration');
+  return Number(value);
+}
+
+export function longRenderPlan(script,transport='rest',env=process.env){
   if(validateScript(script).length)throw Error('Invalid script: structural validation failed');
   if(!['rest',SDK_TRANSPORT].includes(transport))throw Error('Unsupported render transport');
+  const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   const sdk=transport===SDK_TRANSPORT;
   const adaptivePlan=adaptiveRecallPlan(script);
   if(adaptivePlan&&!sdk)throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');
-  const fragments=sdk?null:planFragments(script,LONG_RENDER_LIMITS);
-  const requests=sdk?planSdkRequests(script,LONG_RENDER_LIMITS):null;
+  const fragments=sdk?null:planFragments(script,limits);
+  const requests=sdk?planSdkRequests(script,limits):null;
   const requestCount=sdk?requests.length:fragments.length;
   const adaptivePauseBudgetMs=adaptivePlan
     ?adaptivePlan.cues.length*ADAPTIVE_RECALL_POLICY.maxPauseMs
@@ -38,7 +47,7 @@ export function longRenderPlan(script,transport='rest'){
       :fragments.reduce((n,f)=>n+fragmentSSML(f).length,0),
     pauseMs:script.utterances.reduce((n,u)=>n+(u.pauseAfterMs??0),0),
     cues:script.utterances.filter(u=>u.responseCueBeforePause===true).length,
-    maxDurationMs:LONG_RENDER_LIMITS.maxDurationMs,
+    maxDurationMs:limits.maxDurationMs,
     maxProcessingMsPerBatch:LONG_RENDER_LIMITS.maxProcessingMs,
     maxFinalizationProcessingMs:LONG_RENDER_LIMITS.maxFinalizationMs,
     minimumRequestIntervalMs:REQUEST_INTERVAL_MS,
@@ -49,7 +58,7 @@ export function longRenderPlan(script,transport='rest'){
   if(sdk){
     const estimatedProviderAudioMs=requests.reduce((n,request)=>n+request.estimatedProviderAudioMs,0);
     const estimatedFinalAudioMs=estimatedProviderAudioMs+plan.pauseMs+adaptivePauseBudgetMs+plan.cues*RESPONSE_CUE_DURATION_MS;
-    if(estimatedFinalAudioMs>LONG_RENDER_LIMITS.maxDurationMs)
+    if(estimatedFinalAudioMs>limits.maxDurationMs)
       throw Error('Render exceeds conservative estimated duration limit');
     plan.requestPlan=summarizeSdkRequests(requests);
     plan.assemblyPlan=requests.flatMap(request=>request.utterances.map(utterance=>({
@@ -84,21 +93,5 @@ export function longRenderPlan(script,transport='rest'){
     plan.requestsPerWorkflowStep=1;
     plan.timeline={sampleRate:24000,tickToFrame:'round(ticks * 24000 / 10000000)',providerOffsetsAreEstimates:true};
   }
-  return plan;
-}
-
-export function createRenderApproval(env,id,revision,script,transport='rest'){
-  const config=authConfig(env);
-  if(!config)throw Error('Rendering disabled: Preview authorization unavailable');
-  const plan=longRenderPlan(script,transport);
-  const planFingerprint=hash(JSON.stringify({id,revision,script,plan}));
-  return {...plan,id,revision,planFingerprint};
-}
-
-export function verifyRenderApproval(env,planFingerprint,id,revision,script,transport='rest'){
-  if(!authConfig(env))throw Error('Rendering disabled: Preview authorization unavailable');
-  const plan=longRenderPlan(script,transport);
-  if(!equal(planFingerprint,hash(JSON.stringify({id,revision,script,plan}))))
-    throw Error('Rendering disabled: render plan changed or confirmation missing');
   return plan;
 }

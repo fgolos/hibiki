@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRenderApproval,verifyRenderApproval,longRenderPlan} from '../src/long-render-plan.mjs';
+import {episodeDurationLimit,longRenderPlan} from '../src/long-render-plan.mjs';
 import {SPEECH_PROFILE} from '../src/azure-tts.mjs';
 import {SDK_TRANSPORT} from '../src/azure-sdk-tts.mjs';
+import {hash} from '../src/mcp-auth.mjs';
 
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
@@ -10,34 +11,27 @@ const script={version:1,title:'Lesson',categories:[],utterances:[
   {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
   {id:'b',locale:'ja-JP',text:'日本語。',reading:'にほんご。'}
 ]};
+const fingerprint=(s,transport='rest')=>hash(JSON.stringify({id,revision:2,script:s,plan:longRenderPlan(s,transport,env)}));
 
-test('approval binds the exact revision, script, profile and calculated limits',()=>{
- const p=createRenderApproval(env,id,2,script);
+test('render plan reports profile and calculated limits',()=>{
+ const p=longRenderPlan(script,'rest',env);
  assert.equal(p.requests,2);assert.equal(p.profile,SPEECH_PROFILE);
  assert.equal(p.spokenUtf16Units,'Скажи.'.length+'にほんご。'.length);
  assert.ok(p.ssmlUtf16Units>p.spokenUtf16Units);
  assert.equal(p.pauseMs,4000);assert.equal(p.cues,1);
- assert.equal(verifyRenderApproval(env,p.planFingerprint,id,2,script).requests,2);
- for(const [e,t,i,r,s] of [
-  [env,p.planFingerprint,id,3,script],
-  [env,p.planFingerprint,id,2,{...script,title:'Different'}],
-  [env,p.planFingerprint+'x',id,2,script],
-  [{...env,VERCEL_ENV:'production'},p.planFingerprint,id,2,script]
- ])assert.throws(()=>verifyRenderApproval(e,t,i,r,s),/Rendering disabled/);
 });
 test('unannotated fingerprints stay stable and annotations bind both render transports',()=>{
- assert.equal(createRenderApproval(env,id,2,script).planFingerprint,'ifz-LB8H0y_8QBcOQscrXtfPYKWojDvkImL9opZRleQ');
- assert.equal(createRenderApproval(env,id,2,script,SDK_TRANSPORT).planFingerprint,'KvH7AC_fAVljQtoWs86e0IeJfKQ3HtABTPOMhVY3wpA');
+ assert.equal(fingerprint(script),'ifz-LB8H0y_8QBcOQscrXtfPYKWojDvkImL9opZRleQ');
+ assert.equal(fingerprint(script,SDK_TRANSPORT),'KvH7AC_fAVljQtoWs86e0IeJfKQ3HtABTPOMhVY3wpA');
  const annotated={...script,utterances:[
   {id:'a',locale:'ru-RU',text:'Это замок.',ttsAnnotations:[{start:4,end:9,surface:'замок',ipa:'ˈzamək'}]},
   {id:'b',locale:'ja-JP',text:'人気。',ttsAnnotations:[{start:0,end:2,surface:'人気',ttsAlias:'ひとけ'}]}
  ]};
  for(const transport of ['rest',SDK_TRANSPORT]){
-  const approval=createRenderApproval(env,id,2,annotated,transport);
+  const original=fingerprint(annotated,transport);
   const changed=structuredClone(annotated);
   changed.utterances[1].ttsAnnotations[0].ttsAlias='にんき';
-  assert.throws(()=>verifyRenderApproval(env,approval.planFingerprint,id,2,changed,transport),/plan changed/);
-  assert.notEqual(createRenderApproval(env,id,2,changed,transport).planFingerprint,approval.planFingerprint);
+  assert.notEqual(fingerprint(changed,transport),original);
  }
 });
 test('pronunciation values count conservatively toward plan character limits',()=>{
@@ -48,12 +42,12 @@ test('pronunciation values count conservatively toward plan character limits',()
   assert.equal(longRenderPlan(annotated,transport).spokenUtf16Units,'にちようび'.length);
 });
 
-test('unsupported and over-limit plans fail before approval',()=>{
+test('unsupported and over-limit plans fail before rendering',()=>{
  assert.throws(()=>longRenderPlan({...script,utterances:[{id:'a',locale:'ru-RU',text:'日本語'}]}));
  assert.throws(()=>longRenderPlan({...script,utterances:Array.from({length:201},(_,i)=>({id:String(i),locale:'ru-RU',text:'Да.'}))}));
 });
 
-test('explicit SDK approval plans all 22 utterances as one bounded bookmarked request',()=>{
+test('SDK plans all 22 utterances as one bounded bookmarked request',()=>{
  const many={...script,utterances:Array.from({length:22},(_,i)=>({
   id:`u${i}`,locale:i%2?'ja-JP':'ru-RU',text:i%2?'日本語。':'Ответ.'
  }))};
@@ -67,9 +61,16 @@ test('explicit SDK approval plans all 22 utterances as one bounded bookmarked re
  assert.ok(plan.estimatedFinalAudioMs<=plan.maxDurationMs);
  assert.equal(plan.requestsPerWorkflowStep,1);
  assert.equal(longRenderPlan(many).transport,'rest');
- const approval=createRenderApproval(env,id,2,many,SDK_TRANSPORT);
- assert.equal(verifyRenderApproval(env,approval.planFingerprint,id,2,many,SDK_TRANSPORT).transport,SDK_TRANSPORT);
- assert.throws(()=>verifyRenderApproval(env,approval.planFingerprint,id,2,many),/Rendering disabled/);
+});
+
+test('episode duration configuration is bounded, validated and applied to both transports',()=>{
+ assert.equal(episodeDurationLimit({}),2700000);
+ const limited={HIBIKI_MAX_EPISODE_DURATION_MS:'4000'};
+ assert.equal(episodeDurationLimit(limited),4000);
+ for(const transport of ['rest',SDK_TRANSPORT])
+  assert.throws(()=>longRenderPlan(script,transport,limited),/duration limit/);
+ for(const value of ['', '0', '-1', '1.5', '2700001', 'Infinity', ' 1000', '9007199254740992'])
+  assert.throws(()=>episodeDurationLimit({HIBIKI_MAX_EPISODE_DURATION_MS:value}),/Invalid HIBIKI_MAX_EPISODE_DURATION_MS/);
 });
 
 test('SDK plan rejects estimated total output beyond the episode duration cap',()=>{

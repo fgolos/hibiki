@@ -2,7 +2,15 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: Issue #33 multilingual pronunciation
+## Current checkpoint: Issue #41 render-grant removal
+
+- The owner decided ordinary DEV episode rendering needs no per-render grant or extra confirmation. The updated source accepts a direct authenticated MCP render request, retains Preview isolation and existing job safeguards, and uses internal fingerprints for integrity only. [Issue #41](https://github.com/fgolos/hibiki/issues/41) tracks the change.
+- Offline verification: `npm test` passed 177/177, including an in-memory MCP create/render/ready flow; the curated MCP-only build compiled 20 Workflow steps and one Workflow locally on Windows. Independent security review reported no vulnerabilities. Live DEV acceptance is still pending.
+- Source work is isolated from the separate #33 pronunciation session. The existing MCP DEV alias `https://hibiki-mcp-fgolos.vercel.app/mcp` still runs the previously deployed grant-gated code; this change has not been deployed or verified live. The protected web Preview is https://hibiki-dev-fgolos.vercel.app/. Production remains untouched.
+- Prior render-grant and approval instructions below describe historical checkpoints, not the new owner decision. Do not remove historical evidence or change #33's independent research.
+- Next: review the focused change and authorize a commit before opening the PR. A later DEV deployment and live acceptance are separate actions.
+
+## Historical checkpoint: Issue #33 multilingual pronunciation
 
 - The owner-approved DEV benchmark completed in one Azure request: 16 samples, 32 validated bookmarks, 68,250 ms audio, no warnings. The owner listened: original Japanese 3/4 correct (人気 read にんき in both contexts); whole-utterance kana and `sub` aliases each 4/4. 間に合います was correct in all variants; separate Japanese vocabulary was correct. Isolated は without an alias was pronounced は, not わ. Inline aliases pronounced Japanese correctly but caused unnatural Russian sentence-final intonation and excessive surrounding pauses. See [listening findings](https://github.com/fgolos/hibiki/issues/33#issuecomment-7703982913) and [research](voice-research.md#issue-33-pronunciation-benchmark-and-owner-listening-2026-12-14).
 - Implementation on `fgolos/issue-33-pronunciation-annotations` adds targeted TTS-only Japanese/Russian alias and IPA spans, independent of [#20](https://github.com/fgolos/hibiki/issues/20) furigana. Independent review identified quality-check mismatches for aliases and IPA; both render paths were corrected and the correction independently verified. Offline `npm test` passed 177/177. No deployment or episode changes. The existing main checkout's uncommitted benchmark handoff remains untouched.
