@@ -18,6 +18,7 @@ let progressStatus=null;
 let progressPoller=null;
 let progressCard=null;
 let progressInitialRevision=null;
+let progressHasInitialAudio=false;
 let progressRefreshButton=null;
 let progressRefreshRequired=false;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
@@ -29,13 +30,24 @@ function status(e){return ({ready:'Готов к прослушиванию',que
 function metadata(e,p){const parts=[formatGeneratedAt(e.generated_at),formatDuration(e.duration_ms)].filter(Boolean);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(e.status!=='ready'){const statusLine=el('div',status(e)+(e.active_revision?' · предыдущая версия доступна':''),'status');p.append(statusLine);return statusLine}return null}
 function tags(e,p){const n=el('div');for(const c of e.categories||[])n.append(el('span',c,'tag'));p.append(n)}
 function err(message){host.replaceChildren(el('p',message||'Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить');b.onclick=refresh;host.append(b)}
-function stopProgressPolling(){progressPoller?.stop();progressPoller=null;progressTimer=null;progressEpisode='';progressSnapshot=null;progressHost=null;progressStatus=null;progressCard=null;progressInitialRevision=null;progressRefreshButton=null;progressRefreshRequired=false}
+function stopProgressPolling(){progressPoller?.stop();progressPoller=null;progressTimer=null;progressEpisode='';progressSnapshot=null;progressHost=null;progressStatus=null;progressCard=null;progressInitialRevision=null;progressHasInitialAudio=false;progressRefreshButton=null;progressRefreshRequired=false}
 function applyRenderProgress(snapshot){if(!progressHost)return;const formatted=formatRenderProgress(snapshot);progressHost.replaceChildren(el('div',formatted.label,'status'));const track=el('div',undefined,'progress-track');const bar=el('div',undefined,'progress-bar');if(!formatted.indeterminate&&Number.isFinite(formatted.percent)){setProgressBarWidth(bar,formatted.percent);progressHost.setAttribute('aria-valuenow',String(formatted.percent));}else{progressHost.setAttribute('aria-valuenow','');}progressHost.setAttribute('data-indeterminate',formatted.indeterminate?'true':'false');track.append(bar);progressHost.append(track)}
-function startProgressPolling(id,initial,statusLine,data){progressEpisode=id;progressInitialRevision=data.active_revision??data.revision;progressSnapshot=initial;progressHost=progressHost||null;progressStatus=statusLine;progressPoller=createRenderProgressPoller({
+function startProgressPolling(id,initial,statusLine,data){progressEpisode=id;progressHasInitialAudio=Boolean(data.audioUrl);progressInitialRevision=progressHasInitialAudio?(data.active_revision??data.revision):null;progressSnapshot=initial;progressHost=progressHost||null;progressStatus=statusLine;progressPoller=createRenderProgressPoller({
  episodeId:id,initialRevision:data.revision,initialProgress:initial,readDetail:()=>read(id),
  setTimer:(callback,delay)=>typeof setTimeout==='function'?setTimeout(callback,delay):null,
  clearTimer:timer=>typeof clearTimeout==='function'?clearTimeout(timer):undefined,
- onUpdate:(latest,snapshot)=>{if(location.hash.substring(1)!==progressEpisode)return;progressSnapshot=snapshot??progressSnapshot;if(progressSnapshot&&(progressSnapshot.status==='running'||progressSnapshot.stage==='synthesizing'||progressSnapshot.stage==='assembling'||progressSnapshot.stage==='uploading'||progressSnapshot.stage==='activating'||progressSnapshot.stage==='queued')&&!progressHost&&progressCard){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');progressCard.append(progressHost)}applyRenderProgress(progressSnapshot);const newRevisionReady=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision&&progressInitialRevision!==latest.active_revision;if(progressStatus)progressStatus.textContent=newRevisionReady?'Новая версия готова · обновить урок':progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':latest.active_revision?'Озвучивается · предыдущая версия доступна':'Озвучивается';if(newRevisionReady&&progressRefreshButton){progressRefreshRequired=true;progressRefreshButton.hidden=false}},
+ onUpdate:(latest,snapshot)=>{
+  if(location.hash.substring(1)!==progressEpisode)return;
+  progressSnapshot=snapshot??progressSnapshot;
+  if(progressSnapshot&&(progressSnapshot.status==='running'||progressSnapshot.stage==='synthesizing'||progressSnapshot.stage==='assembling'||progressSnapshot.stage==='uploading'||progressSnapshot.stage==='activating'||progressSnapshot.stage==='queued')&&!progressHost&&progressCard){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');progressCard.append(progressHost)}
+  applyRenderProgress(progressSnapshot);
+  const readyPlayable=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision&&Boolean(latest.audioUrl);
+  if(progressStatus)progressStatus.textContent=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':latest.active_revision?'Озвучивается · предыдущая версия доступна':'Озвучивается';
+  if(!progressHasInitialAudio&&readyPlayable){void refresh();return}
+  const newRevisionReady=progressHasInitialAudio&&readyPlayable&&progressInitialRevision!==latest.active_revision;
+  if(newRevisionReady&&progressStatus)progressStatus.textContent='Новая версия готова · обновить урок';
+  if(newRevisionReady&&progressRefreshButton){progressRefreshRequired=true;progressRefreshButton.hidden=false}
+ },
  onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Состояние озвучивания временно недоступно';if(progressHost)progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))},
  onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Проверка версии завершена · обновить при необходимости'},
  shouldStop:(latest,snapshot)=>snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'||(latest.status==='ready'&&snapshot==null)
