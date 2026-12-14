@@ -4,7 +4,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {makeServer,makeHandler,boundedMcpBody} from '../api/mcp.mjs';
 import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChallenge,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
-import {LIMITS,SPEECH_PROFILE,renderAzure} from '../src/azure-tts.mjs';
+import {renderAzure} from '../src/azure-tts.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const config=authConfig(env);
@@ -66,13 +66,14 @@ async function connected(scope,ops){
   const client=new Client({name:'test',version:'1'});const [ct,st]=InMemoryTransport.createLinkedPair();
   await server.connect(st);await client.connect(ct);return {client,close:async()=>{await client.close();await server.close();}};
 }
-test('real SDK handshake lists 9 annotated tools; read-only token cannot write',async()=>{
-  let calls=0;const {client,close}=await connected(READ,{list_episodes:async()=>[{id}],create_episode:async()=>{calls++;}});
+test('real SDK handshake lists 9 annotated tools; read-only token cannot create or render',async()=>{
+  let calls=0;const {client,close}=await connected(READ,{list_episodes:async()=>[{id}],create_episode:async()=>{calls++;},render_episode:async()=>{calls++;}});
   try{
     const {tools}=await client.listTools();assert.equal(tools.length,9);
     assert.equal(tools.find(t=>t.name==='delete_episode').annotations.destructiveHint,true);
     const r=await client.callTool({name:'list_episodes',arguments:{}});assert.equal(JSON.parse(r.content[0].text)[0].id,id);
     const denied=await client.callTool({name:'create_episode',arguments:{script,idempotency_key:'test'}});assert.equal(denied.isError,true);assert.equal(calls,0);
+    const render=await client.callTool({name:'render_episode',arguments:{id,revision:1}});assert.equal(render.isError,true);assert.equal(calls,0);
   }finally{await close();}
 });
 test('write token sends original structured utterances and stable key',async()=>{
@@ -114,20 +115,10 @@ test('render disabled before database or provider access',async()=>{
   const ops=libraryOps(()=>{throw Error('SQL should not be called');},{origin:'https://example.test',env:{}});
   await assert.rejects(ops.render_episode({id,revision:1}),/Rendering disabled/);
 });
-test('local caller can supply an exact render authorization without changing the default guard',async()=>{
-  let queries=0;
-  const sql=async()=>{queries++;return [{id,revision:1,status:'failed',script,active_revision:null}];};
-  const authorizeRender=(_env,episodeId,revision)=>episodeId===id&&revision===1?{...LIMITS,profile:SPEECH_PROFILE}:null;
-  const ops=libraryOps(sql,{origin:'https://example.test',env:{},authorizeRender});
-  await assert.rejects(ops.render_episode({id,revision:2}),/Rendering disabled/);
-  assert.equal(queries,0);
-  assert.equal((await ops.render_episode({id,revision:1})).status,'failed');
-  assert.equal(queries,1);
-});
 test('render failure never issues active revision update',async()=>{
   const calls=[];const sql=async(strings,...vals)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
   sql.transaction=()=>{throw Error('unexpected transaction');};
-  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Error('provider failed');}});
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:async()=>{throw Error('provider failed');}});
   const r=await ops.render_episode({id,revision:2});assert.equal(r.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
 });
 
@@ -174,24 +165,22 @@ test('OAuth consent form permits same-origin browser POST, retains nonce and ori
   }
 });
 
-test('render grant is exact, preview-only, and failed revisions cannot be retried',async()=>{
-  const grant={VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE};
+test('rendering is preview-only and failed revisions cannot be retried',async()=>{
   const sql=async()=>[{id,revision:2,status:'failed',script,active_revision:1}];
   const noRender=async()=>{throw Error('must not synthesize');};
-  const ops=libraryOps(sql,{origin:'https://example.test',env:grant,render:noRender});
-  await assert.rejects(ops.render_episode({id,revision:1}),/Rendering disabled/);
-  await assert.rejects(ops.render_episode({id:'other',revision:2}),/Rendering disabled/);
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:noRender});
+  await assert.rejects(ops.render_episode({id,revision:1}),/Revision conflict/);
   assert.equal((await ops.render_episode({id,revision:2})).status,'failed');
-  await assert.rejects(libraryOps(sql,{env:{...grant,VERCEL_ENV:'production'}}).render_episode({id,revision:2}),/Rendering disabled/);
+  await assert.rejects(libraryOps(sql,{env:{VERCEL_ENV:'production'}}).render_episode({id,revision:2}),/Rendering disabled/);
 });
 
 test('invalid speech plan does not claim or synthesize a revision',async()=>{
  let calls=0;
  const sql=async()=>{calls++;return [{id,revision:2,status:'queued',script:{...script,utterances:[{id:'a',locale:'ru-RU',text:'Привет 日本語'}]},active_revision:1}];};
- const ops=libraryOps(sql,{env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Error('unexpected render');}});
+ const ops=libraryOps(sql,{env:{VERCEL_ENV:'preview'},render:async()=>{throw Error('unexpected render');}});
  await assert.rejects(ops.render_episode({id,revision:2}),/unsupported script/);assert.equal(calls,1);
 });
-test('one exact grant claims only once; successful new revision stores audio before activating it',async()=>{
+test('one claim succeeds; new revision stores audio before activating it',async()=>{
  let status='queued',active=1,renders=0;const events=[];
  const sql=(strings,...vals)=>{
    const query=strings.join(' ');
@@ -202,7 +191,7 @@ test('one exact grant claims only once; successful new revision stores audio bef
    throw Error('Unexpected query');
  };
  sql.transaction=async queries=>Promise.all(queries);
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},
  render:async()=>{renders++;assert.equal(active,1);return {bytes:Buffer.alloc(44),durationMs:1000};},
  storage:()=>({put:async()=>{assert.equal(active,1);events.push('store');}})});
  const [a,b]=await Promise.all([ops.render_episode({id,revision:2}),ops.render_episode({id,revision:2})]);
@@ -212,7 +201,7 @@ test('one exact grant claims only once; successful new revision stores audio bef
 test('real adapter quality failure is recorded without uploading or changing active audio',async()=>{
  const calls=[];const sql=async(strings)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
  sql.transaction=()=>{throw Error('unexpected transaction');};
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
  render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>Buffer.alloc(10)}),g),
  storage:()=>{throw Error('unexpected upload');}});
  const result=await ops.render_episode({id,revision:2});
@@ -227,7 +216,7 @@ test('later silent clip after a valid one fails the whole revision: no partial u
  const calls=[];const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
  sql.transaction=()=>{throw Error('unexpected transaction');};
  let requests=0;
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
  render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,20)}),g,{now:()=>0,wait:async()=>{}}),
  storage:()=>{throw Error('unexpected upload');}});
  const r=await ops.render_episode({id,revision:2});
@@ -251,7 +240,7 @@ test('clip failure records ordinal and returns only safe numeric diagnostic fiel
  const calls=[];
  const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
  sql.transaction=()=>{throw Error('unexpected transaction');};
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48,private:'not exposed'}});}});
+ const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48,private:'not exposed'}});}});
  const r=await ops.render_episode({id,revision:2});
  assert.equal(r.status,'failed');assert.equal(r.code,'audio_excess_silence');
  assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});

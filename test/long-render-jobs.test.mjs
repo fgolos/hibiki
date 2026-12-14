@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {longRenderPlan} from '../src/long-render-plan.mjs';
-import {SPEECH_PROFILE,MASHA_PROFILE} from '../src/azure-tts.mjs';
 import {SDK_TRANSPORT,planSdkRequests} from '../src/azure-sdk-tts.mjs';
 import {assembleBookmarkedWav} from '../src/audio-timeline.mjs';
 import {claimRenderJob,claimRenderBatch,updateRenderProgress} from '../src/long-render-jobs.mjs';
@@ -11,10 +10,13 @@ import {renderBatch,finalizeRender} from '../src/long-render-worker.mjs';
 import {combineWav} from '../src/wav.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
 import {hash} from '../src/mcp-auth.mjs';
+import {makeServer} from '../api/mcp.mjs';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const other='450f22e6-64f0-4879-9741-6c7d93c2ac28';
-const env={VERCEL_ENV:'preview',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2'};
+const env={VERCEL_ENV:'preview'};
 const script={version:1,title:'Lesson',categories:[],utterances:[
  {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
  {id:'b',locale:'ja-JP',text:'日本語。'}
@@ -70,7 +72,7 @@ test('one active job and a batch may be claimed only once',async()=>{
   assert.equal(rows[0].n,1);
  }finally{await db.close();}
 });
-test('worker refuses to synthesize when the persisted approval plan fingerprint changes',async()=>{
+test('worker refuses to synthesize when the persisted plan fingerprint changes',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{
   await claimRenderJob(sql,id,2,s,longRenderPlan(s));
@@ -89,22 +91,22 @@ test('worker refuses to synthesize when the persisted approval plan fingerprint 
   assert.equal(rows[0].stage,'unknown');
  }finally{await db.close();}
 });
-test('worker requires the exact Preview grant before claiming a synthesis batch',async()=>{
+test('worker refuses non-Preview rendering before claiming a synthesis batch',async()=>{
  const {db,sql,script:s}=await setup();
  try{
   await claimRenderJob(sql,id,2,s,longRenderPlan(s));
   const before=(await sql`SELECT started_batch,stage,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
   let calls=0;
   await assert.rejects(renderBatch(sql,id,2,0,{
-   env:{...env,HIBIKI_RENDER_REVISION:'3'},
+   env:{VERCEL_ENV:'production'},
    render:async()=>{calls++;}
-  }),/exact Preview render grant unavailable/);
+  }),/outside Preview/);
   const job=(await sql`SELECT started_batch,stage,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
   assert.equal(calls,0);
   assert.deepEqual(job,before);
  }finally{await db.close();}
 });
-test('finalizer refuses to publish audio when the persisted approval plan fingerprint changes',async()=>{
+test('finalizer refuses to publish audio when the persisted plan fingerprint changes',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{
   await claimRenderJob(sql,id,2,s,longRenderPlan(s));
@@ -625,40 +627,94 @@ test('known failure preserves old audio and unknown outcome retains the global l
   }finally{await db.close();}
  }
 });
-test('prepared approval starts the exact revision once and rejects changed or missing approval',async()=>{
+test('direct render starts the revision once without a prepared plan',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
  let starts=0;
  const ops=libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{starts++;}});
  try{
-  const plan=await ops.prepare_render({id,revision:2});
-  await assert.rejects(ops.render_episode({id,revision:2}),/confirmation missing/);
-  await assert.rejects(ops.render_episode({id:other,revision:2,planFingerprint:plan.planFingerprint}),/confirmation missing/);
   const [a,b]=await Promise.allSettled([
-   ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint}),
-   ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint})
+   ops.render_episode({id,revision:2}),
+   ops.render_episode({id,revision:2})
   ]);
   assert.ok([a,b].some(r=>r.status==='fulfilled'&&r.value.status==='running'));
   assert.equal(starts,1);
  }finally{await db.close();}
 });
-test('workflow start requires an exact episode, revision, and profile grant before claiming',async()=>{
+test('authenticated MCP client creates and renders an episode without preparation',async()=>{
+ const {db,sql}=await setup(),store=memoryStorage();
+ const starts=[];
+ const ops=libraryOps(sql,{env,origin:'https://example.test',startLongRender:async(...args)=>{starts.push(args);}});
+ const server=makeServer({claims:{scope:'library.read library.write'},ops,challenge:()=>''});
+ const client=new Client({name:'test',version:'1'});
+ const [clientTransport,serverTransport]=InMemoryTransport.createLinkedPair();
+ try{
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const create=await client.callTool({name:'create_episode',arguments:{script,idempotency_key:'direct-render'}});
+  assert.notEqual(create.isError,true);
+  const episode=JSON.parse(create.content[0].text);
+  const render=await client.callTool({name:'render_episode',arguments:{id:episode.id,revision:episode.revision}});
+  assert.notEqual(render.isError,true);
+  assert.equal(JSON.parse(render.content[0].text).status,'running');
+  const duplicate=await client.callTool({name:'render_episode',arguments:{id:episode.id,revision:episode.revision}});
+  assert.notEqual(duplicate.isError,true);
+  assert.equal(starts.length,1);
+  const running=await client.callTool({name:'get_episode',arguments:{id:episode.id}});
+  assert.equal(JSON.parse(running.content[0].text).render_progress.status,'running');
+  await renderBatch(sql,episode.id,episode.revision,0,{env,storage:store.adapter,render:async fragments=>({
+   ...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),
+   warnings:[]
+  })});
+  await finalizeRender(sql,episode.id,episode.revision,{env,storage:store.adapter});
+  const ready=await client.callTool({name:'get_episode',arguments:{id:episode.id}});
+  const result=JSON.parse(ready.content[0].text);
+  assert.equal(result.status,'ready');
+  assert.equal(result.active_revision,episode.revision);
+  assert.equal(result.render_progress.status,'ready');
+ }finally{
+  await client.close();
+  await server.close();
+  await db.close();
+ }
+});
+test('configured duration limit is applied before and during a render',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ const limited={...env,HIBIKI_MAX_EPISODE_DURATION_MS:'7000'};
+ try{
+  const plan=longRenderPlan(s,'rest',limited);
+  await claimRenderJob(sql,id,2,s,plan);
+  let actualLimit;
+  await renderBatch(sql,id,2,0,{env:limited,storage:store.adapter,render:async(fragments,_env,_fetch,limits)=>{
+   actualLimit=limits.maxDurationMs;
+   return {...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),warnings:[]};
+  }});
+  assert.equal(actualLimit,7000);
+  const result=await finalizeRender(sql,id,2,{env:limited,storage:store.adapter});
+  assert.ok(result.durationMs<=7000);
+ }finally{await db.close();}
+});
+test('a batch exceeding the configured duration cannot replace playable audio',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ const limited={...env,HIBIKI_MAX_EPISODE_DURATION_MS:'7000'};
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s,'rest',limited));
+  await assert.rejects(renderBatch(sql,id,2,0,{env:limited,storage:store.adapter,render:async()=>({
+   ...combineWav([{bytes:wav(24000*8)}]),warnings:[]
+  })}),/outcome unknown/);
+  const row=(await sql`SELECT e.active_revision,j.stage FROM episodes e JOIN render_jobs j ON j.episode_id=e.id AND j.revision=2 WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.active_revision,1);
+  assert.equal(row.stage,'unknown');
+  assert.equal(store.objects.has(`episodes/${id}/2.wav`),false);
+ }finally{await db.close();}
+});
+test('invalid duration configuration refuses to claim a workflow job',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
  let starts=0;
- const plan=await libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{starts++;}})
-  .prepare_render({id,revision:2,transport:SDK_TRANSPORT});
  try{
-  for(const grant of [
-   {...preview,HIBIKI_RENDER_EPISODE_ID:other},
-   {...preview,HIBIKI_RENDER_REVISION:'3'},
-   {...preview,HIBIKI_RENDER_PROFILE:MASHA_PROFILE}
-  ]){
-   const ops=libraryOps(sql,{env:grant,origin:'https://example.test',startLongRender:async()=>{starts++;}});
-   await assert.rejects(ops.render_episode({
-    id,revision:2,transport:SDK_TRANSPORT,planFingerprint:plan.planFingerprint
-   }),/exact Preview render grant unavailable/);
-  }
+  const ops=libraryOps(sql,{env:{...preview,HIBIKI_MAX_EPISODE_DURATION_MS:'0'},origin:'https://example.test',startLongRender:async()=>{starts++;}});
+  await assert.rejects(ops.render_episode({id,revision:2,transport:SDK_TRANSPORT}),/Invalid HIBIKI_MAX_EPISODE_DURATION_MS/);
   const row=(await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0];
   const jobs=(await sql`SELECT count(*)::int AS count FROM render_jobs`)[0];
   assert.equal(starts,0);
@@ -666,7 +722,7 @@ test('workflow start requires an exact episode, revision, and profile grant befo
   assert.equal(jobs.count,0);
  }finally{await db.close();}
 });
-test('SDK transport selection is fingerprinted and REST remains the default',async()=>{
+test('SDK transport selection is stored and REST remains the default',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
  let starts=0;
@@ -676,8 +732,7 @@ test('SDK transport selection is fingerprinted and REST remains the default',asy
   assert.equal(rest.transport,'rest');
   const sdk=await ops.prepare_render({id,revision:2,transport:SDK_TRANSPORT});
   assert.equal(sdk.transport,SDK_TRANSPORT);
-  await assert.rejects(ops.render_episode({id,revision:2,transport:'rest',planFingerprint:sdk.planFingerprint}),/render plan changed/);
-  await ops.render_episode({id,revision:2,transport:SDK_TRANSPORT,planFingerprint:sdk.planFingerprint});
+  await ops.render_episode({id,revision:2,transport:SDK_TRANSPORT});
   assert.equal(starts,1);
   const row=(await sql`SELECT transport FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
   assert.equal(row.transport,SDK_TRANSPORT);
@@ -686,17 +741,15 @@ test('SDK transport selection is fingerprinted and REST remains the default',asy
 test('explicit SDK selection cannot fall through to the legacy REST renderer',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
- let authorizationCalls=0,renderCalls=0,storageCalls=0;
+ let renderCalls=0,storageCalls=0;
  const ops=libraryOps(sql,{env:preview,origin:'https://example.test',
-  authorizeRender:()=>{authorizationCalls++;return {maxDurationMs:1000};},
   render:async()=>{renderCalls++;return {...combineWav([{bytes:wav()}]),warnings:[]};},
   storage:()=>{storageCalls++;return memoryStorage().adapter();}
  });
  try{
-  await assert.rejects(ops.render_episode({id,revision:2,transport:SDK_TRANSPORT,planFingerprint:'legacy-grant'}),/requires long rendering/);
+  await assert.rejects(ops.render_episode({id,revision:2,transport:SDK_TRANSPORT}),/requires long rendering/);
   const row=(await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0];
   assert.equal(row.status,'queued');
-  assert.equal(authorizationCalls,0);
   assert.equal(renderCalls,0);
   assert.equal(storageCalls,0);
  }finally{await db.close();}
@@ -704,11 +757,9 @@ test('explicit SDK selection cannot fall through to the legacy REST renderer',as
 test('an uncertain workflow start never frees the job for another render',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
- const ops=libraryOps(sql,{env:preview,origin:'https://example.test',authorizeRender:()=>({profile:SPEECH_PROFILE}),startLongRender:async()=>{throw Error('timeout');}});
+ const ops=libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{throw Error('timeout');}});
  try{
-  const plan=await ops.prepare_render({id,revision:2});
-  await assert.rejects(ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint}),/outcome unknown/);
-  const otherPlan=await ops.prepare_render({id:other,revision:2});
-  await assert.rejects(ops.render_episode({id:other,revision:2,planFingerprint:otherPlan.planFingerprint}),/another render is running/);
+  await assert.rejects(ops.render_episode({id,revision:2}),/outcome unknown/);
+  await assert.rejects(ops.render_episode({id:other,revision:2}),/another render is running/);
  }finally{await db.close();}
 });

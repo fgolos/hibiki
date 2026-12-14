@@ -1,12 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hash } from './mcp-auth.mjs';
 import { planFragments,renderAzureFragments,REQUEST_INTERVAL_MS } from './azure-tts.mjs';
-import { requireRenderGrant } from './speech.mjs';
 import { combineWav,readWav } from './wav.mjs';
 import { renderSdkRequests,SDK_TRANSPORT,SDK_LIMITS,planSdkRequests } from './azure-sdk-tts.mjs';
 import { applyAdaptivePauses,bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
 import { audioStorage,STORAGE_LIMITS } from './storage.mjs';
-import { BATCH_SIZE,LONG_RENDER_LIMITS,longRenderPlan } from './long-render-plan.mjs';
+import { BATCH_SIZE,LONG_RENDER_LIMITS,episodeDurationLimit,longRenderPlan } from './long-render-plan.mjs';
 import { claimRenderBatch,completeRenderBatch,claimRenderFinalization,completeRenderJob,completeRenderCleanup,failRenderBatch,updateRenderProgress,markRenderUnknown } from './long-render-jobs.mjs';
 import { calculateAdaptivePauseMs,isAdaptiveRecallCue } from './adaptive-recall.mjs';
 
@@ -67,7 +66,7 @@ function deadlineOperation(deadline,operation,controller=new AbortController()){
 export async function renderBatch(sql,id,revision,index,{env=process.env,storage=audioStorage,render=renderAzureFragments,renderSdk=renderSdkRequests,wait=sleep,
   stepTimeoutMs=LONG_RENDER_LIMITS.maxProcessingMs,sdkWindowMs,cooldownOverrideMs}={}){
   ensurePreview(env);
-  requireRenderGrant(env,id,revision,LONG_RENDER_LIMITS.profile);
+  const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxProcessingMs)
     throw Error('Invalid render batch timeout');
   if(sdkWindowMs!==undefined&&(renderSdk===renderSdkRequests||!Number.isInteger(sdkWindowMs)||sdkWindowMs<1))
@@ -97,21 +96,21 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
     const rows=await boundedSql`SELECT script FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=${revision} AND status='running'`;
     const script=rows[0]?.script;
     if(!script||hash(JSON.stringify(script))!==job.script_hash)throw Error('Render script changed');
-    const plan=longRenderPlan(script,job.transport);
+    const plan=longRenderPlan(script,job.transport,env);
     if(hash(JSON.stringify({id,revision,script,plan}))!==job.plan_fingerprint||
       plan.profile!==job.profile||plan.transport!==job.transport||plan.requests!==job.fragment_count||plan.batches!==job.batch_count)
       throw Error('Render plan changed');
-    const remaining=LONG_RENDER_LIMITS.maxDurationMs-Number(job.duration_ms)-(plan.adaptivePauseBudgetMs??0);
+    const remaining=limits.maxDurationMs-Number(job.duration_ms)-(plan.adaptivePauseBudgetMs??0);
     if(remaining<=0)throw Object.assign(Error('Render exceeds duration limit'),{statusCode:'audio_duration_limit'});
     const store=storage(env);
     let output,completedUnits;
     if(job.transport===SDK_TRANSPORT){
-      const requests=planSdkRequests(script,LONG_RENDER_LIMITS).slice(index,index+1);
+      const requests=planSdkRequests(script,limits).slice(index,index+1);
       const requestWindow=sdkWindowMs??(SDK_LIMITS.requestTimeoutMs+SDK_LIMITS.partialEvidenceTimeoutMs+SDK_LIMITS.cleanupTimeoutMs+REQUEST_INTERVAL_MS);
       if(workDeadline-Date.now()<requestWindow+cooldownMs)throw deadlineError();
       const renderDeadline=workDeadline-cooldownMs;
       renderStarted=true;
-      output=await deadlineOperation(renderDeadline,signal=>renderSdk(requests,env,{...LONG_RENDER_LIMITS,maxDurationMs:remaining},{
+      output=await deadlineOperation(renderDeadline,signal=>renderSdk(requests,env,{...limits,maxDurationMs:remaining},{
         signal,waitAfterLast:true,
         onEvidence:async(evidence,request)=>{
           const base=evidenceKey(id,revision,request.index);
@@ -122,11 +121,11 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
       }));
       completedUnits=requests.length;
     }else{
-      const fragments=planFragments(script,LONG_RENDER_LIMITS).slice(index*BATCH_SIZE,(index+1)*BATCH_SIZE);
+      const fragments=planFragments(script,limits).slice(index*BATCH_SIZE,(index+1)*BATCH_SIZE);
       const renderDeadline=workDeadline;
       if(renderDeadline<=Date.now())throw deadlineError();
       renderStarted=true;
-      output=await deadlineOperation(renderDeadline,signal=>render(fragments,env,fetch,{...LONG_RENDER_LIMITS,maxDurationMs:remaining,maxProcessingMs:renderDeadline-Date.now()},{
+      output=await deadlineOperation(renderDeadline,signal=>render(fragments,env,fetch,{...limits,maxDurationMs:remaining,maxProcessingMs:renderDeadline-Date.now()},{
         signal,waitAfterLast:true,
         onFragment:async completed=>{await updateRenderProgress(deadlineSql(sql,renderDeadline,0,signal),id,revision,index*BATCH_SIZE+completed,'synthesizing')}
       }));
@@ -138,7 +137,7 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
       :output.warnings.map(w=>({...w,fragmentIndex:w.fragmentIndex+index*BATCH_SIZE}));
     await storageOperation(workDeadline,options=>store.put(batchKey(id,revision,index),output.bytes,'audio/wav',options));
     if(job.transport===SDK_TRANSPORT){
-      const request=planSdkRequests(script,LONG_RENDER_LIMITS)[index];
+      const request=planSdkRequests(script,limits)[index];
       if(!request||request.index!==index||output.timelines?.length!==1)
         throw Error('SDK request output does not match the approved batch');
       const timeline=bindRequestAudioTimeline(output.timelines[0],output.bytes,{
@@ -150,7 +149,7 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
       await storageOperation(workDeadline,options=>store.put(timelineKey(id,revision,index),JSON.stringify(timeline),'application/json',options));
     }
     completionStarted=true;
-    await completeRenderBatch(boundedSql,id,revision,index,output.durationMs,LONG_RENDER_LIMITS.maxDurationMs,warnings,
+    await completeRenderBatch(boundedSql,id,revision,index,output.durationMs,limits.maxDurationMs,warnings,
       job.transport===SDK_TRANSPORT?index+completedUnits:index*BATCH_SIZE+completedUnits);
     return {completed:index+1,total:job.batch_count};
   }catch(error){
@@ -186,6 +185,7 @@ export async function renderBatch(sql,id,revision,index,{env=process.env,storage
 
 export async function finalizeRender(sql,id,revision,{env=process.env,storage=audioStorage,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs}={}){
   ensurePreview(env);
+  const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxFinalizationMs)
     throw Error('Invalid render finalization timeout');
   const stepDeadline=Date.now()+stepTimeoutMs;
@@ -206,11 +206,11 @@ export async function finalizeRender(sql,id,revision,{env=process.env,storage=au
   const store=storage(env);
   let output,activationStarted=false,finalizeStage='reading_parts';
   try{
-    const plan=longRenderPlan(job.script,job.transport);
+    const plan=longRenderPlan(job.script,job.transport,env);
     if(hash(JSON.stringify({id,revision,script:job.script,plan}))!==job.plan_fingerprint)
       throw Error('Render plan changed');
     const clips=[],timelines=[];
-    const requests=job.transport===SDK_TRANSPORT?planSdkRequests(job.script,LONG_RENDER_LIMITS):null;
+    const requests=job.transport===SDK_TRANSPORT?planSdkRequests(job.script,limits):null;
     if(requests&&requests.length!==job.batch_count)throw Error('Approved SDK request count changed');
     for(let i=0;i<job.batch_count;i++){
       const bytes=Buffer.from(await storageOperation(workDeadline,options=>store.get(batchKey(id,revision,i),options)));
@@ -262,7 +262,7 @@ export async function finalizeRender(sql,id,revision,{env=process.env,storage=au
     finalizeStage='assembling';
     output=combineWav(clips);
     const expectedDurationMs=Number(job.duration_ms)+adaptivePauseTotalMs;
-    if(output.durationMs>LONG_RENDER_LIMITS.maxDurationMs||
+    if(output.durationMs>limits.maxDurationMs||
        Math.abs(output.durationMs-expectedDurationMs)>job.batch_count)throw Error('Invalid combined duration');
     const timeline=job.transport===SDK_TRANSPORT
       ?combineAudioTimelines(timelines,job.script,readWav(output.bytes).data.length/2,output.bytes)
