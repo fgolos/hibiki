@@ -1,6 +1,13 @@
 # Hibiki — project handoff
 
-**Last updated: 2026-12-12.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+**Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+
+## Hibiki MCP in VS Code (2026-12-14)
+
+- Workspace-root `.mcp.json` configures Hibiki with the `hibiki-copilot` public client ID and Neon as `NeonNative` with the same restricted URL previously in `.vscode/mcp.json`. Neither entry contains credentials.
+- The owner reported a successful `NeonNative` read-only query on project `steep-hat-81587037`, DEV branch `br-flat-hat-bgr0jn4f`, database `hibiki`: `current_database()` returned `hibiki` and `current_user` returned `hibiki_copilot_reader`. The old duplicate configuration was removed after this test. Project scope does not pin the branch; explicitly target DEV and `hibiki` for every database operation.
+- The original Copilot chat remained stuck starting Hibiki after the configuration changed. In a new Copilot chat, the host reported authentication required and then connected/ready; no new browser prompt appeared. The owner reported a successful read-only `list_categories` call. Saved authentication may have been reused; its scope and persistence were not independently verified.
+- No writes, renders, deployments or Production operations were tested. If a changed server stalls in an existing chat, try a new Copilot chat. The active web Preview remains https://hibiki-dev-fgolos.vercel.app/; the MCP alias is https://hibiki-mcp-fgolos.vercel.app/mcp.
 
 ## Issue #18 Preview OAuth bootstrap fix (2026-12-12)
 

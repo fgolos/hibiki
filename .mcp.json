@@ -1,0 +1,15 @@
+{
+	"mcpServers": {
+		"Hibiki": {
+			"type": "http",
+			"url": "https://hibiki-mcp-fgolos.vercel.app/mcp",
+			"tools": ["*"],
+			"oauthClientId": "hibiki-copilot"
+		},
+		"NeonNative": {
+			"type": "http",
+			"url": "https://mcp.neon.tech/mcp?readonly=true&category=querying&category=schema&projectId=steep-hat-81587037&secrets=none&roleName=hibiki_copilot_reader",
+			"tools": ["*"]
+		}
+	}
+}
