@@ -85,3 +85,45 @@ test('pronunciation annotations validate exact UTF-16 spans, locale and exclusiv
   const wrongLocale=structuredClone(s);wrongLocale.utterances[1].ttsAnnotations[0].ttsAlias='かな';
   assert.ok(validateScript(wrongLocale).some(e=>e.includes('ttsAlias')));
 });
+
+test('furigana annotations validate author-supplied kana spans independently of TTS annotations',()=>{
+  const s={version:1,title:'Furigana',categories:[],utterances:[
+    {id:'ja',locale:'ja-JP',text:'😀食べる。',readingAnnotations:[
+      {start:2,end:6,surface:'食べる。',kana:'たべる'}
+    ],ttsAnnotations:[{start:2,end:3,surface:'食',ttsAlias:'た'}]}
+  ]};
+  assert.deepEqual(validateScript(s),[]);
+  const invalid=[
+    a=>a.start=1,
+    a=>a.end=99,
+    a=>a.surface='食べた。',
+    a=>a.kana='tabe',
+    a=>a.kana='たべる。',
+    a=>a.extra='ignored'
+  ];
+  for(const mutate of invalid){
+    const copy=structuredClone(s);mutate(copy.utterances[0].readingAnnotations[0]);
+    assert.ok(validateScript(copy).some(e=>e.includes('readingAnnotations')));
+  }
+  const katakana=structuredClone(s);
+  katakana.utterances[0].readingAnnotations[0].kana='タベル';
+  assert.deepEqual(validateScript(katakana),[]);
+  const overlap=structuredClone(s);
+  overlap.utterances[0].readingAnnotations.push({start:4,end:5,surface:'る',kana:'る'});
+  assert.ok(validateScript(overlap).some(e=>e.includes('overlaps')));
+  const outOfOrder=structuredClone(s);
+  outOfOrder.utterances[0].readingAnnotations=[
+    {start:4,end:5,surface:'る',kana:'る'},
+    {start:2,end:3,surface:'食',kana:'しょく'}
+  ];
+  assert.ok(validateScript(outOfOrder).some(e=>e.includes('overlaps or precedes')));
+  const wrongLocale=structuredClone(s);
+  wrongLocale.utterances[0].locale='ru-RU';
+  assert.ok(validateScript(wrongLocale).some(e=>e.includes('readingAnnotations require ja-JP')));
+  const conflictingReading=structuredClone(s);
+  conflictingReading.utterances[0].reading='たべる。';
+  assert.ok(validateScript(conflictingReading).some(e=>e.includes('cannot be combined with reading')));
+  const empty=structuredClone(s);
+  empty.utterances[0].readingAnnotations=[];
+  assert.ok(validateScript(empty).some(e=>e.includes('must contain 1–100 annotations')));
+});
