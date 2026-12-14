@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { open, lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
@@ -13,6 +13,7 @@ import { readWav, pcmWav } from '../../src/wav.mjs';
 
 const DEV_RESOURCE_ID = '/subscriptions/cc75dc89-775a-4bc0-a439-a9412fd9ac9c/resourceGroups/WEU-VIL-Dev-4/providers/Microsoft.CognitiveServices/accounts/fg-speech-service-hypertts';
 const DEV_REGION = 'westeurope';
+const DEV_ENDPOINT = new URL('https://fg-speech-service-hypertts.cognitiveservices.azure.com/');
 const EXPECTED = Object.freeze({
   fingerprint: '55ac59544d68c4f15d79de8ca397641b69328e4f084f9325dc004e0c12634b26',
   ssmlSha256: '1c2143fcdc73b562998e088a9ee1b4162d2c5d681f1a0c2626fe7fbb5719817a',
@@ -66,6 +67,34 @@ function assertDevTarget(env, { requireKey = false } = {}) {
     throw Error('Azure Speech key is unavailable in the local process environment');
 }
 
+export function createResourceBoundSdk(sdk) {
+  if (!sdk?.SpeechConfig || typeof sdk.SpeechConfig.fromEndpoint !== 'function')
+    throw Error('Speech SDK does not support the pinned resource endpoint');
+  return {
+    ...sdk,
+    SpeechConfig: {
+      ...sdk.SpeechConfig,
+      fromSubscription: key => sdk.SpeechConfig.fromEndpoint(DEV_ENDPOINT, key)
+    }
+  };
+}
+
+async function assertNoReparsePoints(path) {
+  const absolute = resolve(path);
+  const { root } = parse(absolute);
+  let current = root;
+  for (const segment of absolute.slice(root.length).split(/[\\/]+/).filter(Boolean)) {
+    current = join(current, segment);
+    try {
+      if ((await lstat(current)).isSymbolicLink())
+        throw Error('Benchmark state paths must not contain symbolic links or junctions');
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+  }
+}
+
 function expectedGrant(request, authorizationId, authorizedAt, expiresAt) {
   return {
     version: 1,
@@ -100,6 +129,10 @@ export function authorizationPrompt(request) {
   return `AUTHORIZE ONE DEV SPEECH REQUEST ${request.benchmarkFingerprint}`;
 }
 
+export function runConfirmationPrompt(request) {
+  return `RUN ONE DEV SPEECH REQUEST ${request.benchmarkFingerprint} ${request.ssmlSha256} ${request.profile} ${DEV_RESOURCE_ID} ${DEV_ENDPOINT.href}`;
+}
+
 export async function authorizeOneShot({
   env = process.env,
   authorizationPath,
@@ -110,20 +143,23 @@ export async function authorizeOneShot({
   assertDevTarget(env);
   const request = benchmarkRequest(fixture);
   if (confirmation !== authorizationPrompt(request))
-    throw Error('Exact owner confirmation is required to authorize one request');
+    throw Error('Exact local confirmation phrase is required to create the grant');
   if (typeof authorizationPath !== 'string' || !authorizationPath)
     throw Error('A local authorization file path is required');
+  await assertNoReparsePoints(authorizationPath);
   await assertPlanNotAttempted(authorizationPath, request.benchmarkFingerprint);
 
   const authorizedAt = new Date(now()).toISOString();
   const expiresAt = new Date(Date.parse(authorizedAt) + AUTHORIZATION_TTL_MS).toISOString();
   const grant = expectedGrant(request, randomBytes(32).toString('hex'), authorizedAt, expiresAt);
   await mkdir(dirname(authorizationPath), { recursive: true, mode: 0o700 });
+  await assertNoReparsePoints(authorizationPath);
   await writeFile(authorizationPath, JSON.stringify(grant, null, 2), { flag: 'wx', mode: 0o600 });
   return grant;
 }
 
 async function readExactGrant(authorizationPath, request, now) {
+  await assertNoReparsePoints(authorizationPath);
   const file = await lstat(authorizationPath);
   if (!file.isFile() || file.isSymbolicLink())
     throw Error('One-shot authorization must be a regular local file');
@@ -152,6 +188,7 @@ async function readExactGrant(authorizationPath, request, now) {
 
 async function consumeGrant(authorizationPath, grant, now) {
   const attemptPath = attemptMarkerPath(authorizationPath, grant.fingerprint);
+  await assertNoReparsePoints(attemptPath);
   let attempt;
   try {
     attempt = await open(attemptPath, 'wx', 0o600);
@@ -175,6 +212,7 @@ async function consumeGrant(authorizationPath, grant, now) {
   }
 
   const consumedPath = `${authorizationPath}.${grant.authorizationId}.consumed`;
+  await assertNoReparsePoints(consumedPath);
   let marker;
   try {
     marker = await open(consumedPath, 'wx', 0o600);
@@ -276,7 +314,7 @@ document.getElementById('export-notes').addEventListener('click',()=>{
   const lines=[...document.querySelectorAll('textarea[data-sample]')]
     .map(field=>[field.dataset.sample,field.value.trim()])
     .filter(([,note])=>note)
-    .map(([id,note])=>id+'\\t'+note);
+    .map(([id,note])=>id+'\\t'+note.replace(/[\\t\\r\\n]+/g,' '));
   const blob=new Blob([lines.join('\\n')+'\\n'],{type:'text/plain;charset=utf-8'});
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='pronunciation-benchmark-notes.txt';link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),0);
@@ -339,9 +377,11 @@ async function writeArtifacts(outputDirectory, fixture, request, rendered) {
 }
 
 function defaultLocalRoot(env) {
-  const root = env.LOCALAPPDATA || (process.platform === 'win32' ? '' : join(homedir(), '.local', 'share'));
-  if (!root || !/^[a-zA-Z]:[\\/]/.test(root))
-    throw Error('A Windows local-drive LOCALAPPDATA path is required for private listening artifacts');
+  if (process.platform !== 'win32')
+    throw Error('The live pronunciation benchmark runner is supported only on Windows');
+  const root = join(homedir(), 'AppData', 'Local');
+  if (env.LOCALAPPDATA && resolve(env.LOCALAPPDATA).toLowerCase() !== resolve(root).toLowerCase())
+    throw Error('LOCALAPPDATA must use the current Windows profile default path');
   return join(root, 'Hibiki', 'pronunciation-benchmark');
 }
 
@@ -359,6 +399,7 @@ export async function executeAuthorizedBenchmark({
   fixture = readBenchmarkFixture(),
   authorizationPath = defaultAuthorizationPath(env),
   outputDirectory = defaultOutputDirectory(env),
+  confirmation,
   sdk,
   renderer = renderSdkRequests,
   now = () => Date.now()
@@ -366,8 +407,13 @@ export async function executeAuthorizedBenchmark({
   assertDevTarget(env, { requireKey: true });
   const request = benchmarkRequest(fixture);
   const grant = await readExactGrant(authorizationPath, request, now);
+  if (confirmation !== runConfirmationPrompt(request))
+    throw Error('Exact run confirmation is required immediately before the DEV request');
+  const speechSdk = createResourceBoundSdk(sdk ?? await import('microsoft-cognitiveservices-speech-sdk'));
+  await assertNoReparsePoints(outputDirectory);
   await mkdir(dirname(outputDirectory), { recursive: true, mode: 0o700 });
   await mkdir(outputDirectory, { mode: 0o700 });
+  await assertNoReparsePoints(outputDirectory);
   await consumeGrant(authorizationPath, grant, now);
   await writeFile(join(outputDirectory, 'attempt.json'), JSON.stringify({
     version: 1,
@@ -384,7 +430,7 @@ export async function executeAuthorizedBenchmark({
     [request],
     env,
     { maxDurationMs: SDK_LIMITS.maxProviderAudioMs },
-    { sdk, waitAfterLast: false }
+    { sdk: speechSdk, waitAfterLast: false }
   );
   const artifacts = await writeArtifacts(outputDirectory, fixture, request, rendered);
   return {
@@ -396,48 +442,67 @@ export async function executeAuthorizedBenchmark({
   };
 }
 
-async function main(args) {
+async function runCli(args, {
+  env = process.env,
+  input = stdin,
+  output = stdout,
+  fixture = readBenchmarkFixture(),
+  authorizationPath = defaultAuthorizationPath(env),
+  outputDirectory,
+  sdk,
+  now
+} = {}) {
   const command = args[0];
-  const fixture = readBenchmarkFixture();
   const request = benchmarkRequest(fixture);
-  const authorizationPath = defaultAuthorizationPath(process.env);
-  if (command === 'authorize' && args.length === 1) {
-    assertDevTarget(process.env);
-    console.log(`Samples: ${EXPECTED.samples}; requests: 1; bookmarks: ${EXPECTED.bookmarks}`);
-    console.log(`Profile: ${request.profile}; estimate: ${request.estimatedDurationSeconds.toFixed(3)} seconds.`);
-    console.log(`Benchmark fingerprint: ${request.benchmarkFingerprint}`);
-    console.log(`SSML SHA-256: ${request.ssmlSha256}`);
-    console.log('Target is the fixed DEV Speech resource. This creates a single-use authorization; it sends no Azure request.');
-    console.log(authorizationPrompt(request));
-    if (!stdin.isTTY || !stdout.isTTY)
-      throw Error('Owner authorization requires an interactive terminal');
-    const terminal = createInterface({ input: stdin, output: stdout });
-    let confirmation;
+  const ask = async () => {
+    if (!input.isTTY || !output.isTTY)
+      throw Error('Interactive owner confirmation requires a terminal');
+    const terminal = createInterface({ input, output });
     try {
-      confirmation = await terminal.question('Type the full authorization phrase: ');
+      return await terminal.question('Type the full displayed phrase: ');
     } finally {
       terminal.close();
     }
+  };
+  if (command === 'authorize' && args.length === 1) {
+    assertDevTarget(env);
+    output.write(`Samples: ${EXPECTED.samples}; requests: 1; bookmarks: ${EXPECTED.bookmarks}\n`);
+    output.write(`Profile: ${request.profile}; estimate: ${request.estimatedDurationSeconds.toFixed(3)} seconds.\n`);
+    output.write(`Benchmark fingerprint: ${request.benchmarkFingerprint}\n`);
+    output.write(`SSML SHA-256: ${request.ssmlSha256}\n`);
+    output.write(`Pinned resource endpoint: ${DEV_ENDPOINT.href}\n`);
+    output.write('This local phrase is an accidental-execution guard, not authenticated owner consent. It sends no Azure request.\n');
+    output.write(`${authorizationPrompt(request)}\n`);
+    const confirmation = await ask();
     const grant = await authorizeOneShot({
-      env: process.env,
+      env,
       authorizationPath,
       fixture,
-      confirmation
+      confirmation,
+      now
     });
-    console.log(`One-use authorization created locally; expires at ${grant.expiresAt}. No Azure request was made.`);
+    output.write(`Local authorization created; expires at ${grant.expiresAt}. No Azure request was made.\n`);
     return;
   }
   if (command === 'run' && args.length === 1) {
-    const result = await executeAuthorizedBenchmark({ env: process.env, fixture, authorizationPath });
-    console.log(`One request completed; ${result.sampleCount} validated samples, ${result.durationMs} ms.`);
-    console.log(`Listening page: ${result.listeningPage}`);
+    assertDevTarget(env, { requireKey: true });
+    output.write('A separate, current owner approval in chat is required before proceeding. The local phrase cannot establish consent.\n');
+    output.write(`${runConfirmationPrompt(request)}\n`);
+    const confirmation = await ask();
+    const result = await executeAuthorizedBenchmark({
+      env, fixture, authorizationPath, outputDirectory, confirmation, sdk, now
+    });
+    output.write(`One request completed; ${result.sampleCount} validated samples, ${result.durationMs} ms.\n`);
+    output.write(`Listening page: ${result.listeningPage}\n`);
     return;
   }
   throw Error('Usage: node experiments/pronunciation-benchmark/run-live.mjs <authorize|run>');
 }
 
+export { runCli };
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  main(process.argv.slice(2)).catch(error => {
+  runCli(process.argv.slice(2)).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

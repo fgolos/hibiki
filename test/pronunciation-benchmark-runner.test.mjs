@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { Readable, Writable } from 'node:stream';
+import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { benchmarkRequest, authorizationPrompt, authorizeOneShot, executeAuthorizedBenchmark } from '../experiments/pronunciation-benchmark/run-live.mjs';
+import { benchmarkRequest, authorizationPrompt, runConfirmationPrompt, authorizeOneShot, createResourceBoundSdk, defaultAuthorizationPath, executeAuthorizedBenchmark, runCli } from '../experiments/pronunciation-benchmark/run-live.mjs';
 import { readWav } from '../src/wav.mjs';
 
 const DEV_RESOURCE_ID = '/subscriptions/cc75dc89-775a-4bc0-a439-a9412fd9ac9c/resourceGroups/WEU-VIL-Dev-4/providers/Microsoft.CognitiveServices/accounts/fg-speech-service-hypertts';
@@ -73,9 +75,12 @@ function fakeSdk(request, { omitLastBookmark = false } = {}) {
     state,
     sdk: {
       SpeechConfig: {
-        fromSubscription: (key, region) => {
-          state.config = { key, region };
-          return {};
+        fromSubscription: () => {
+          throw Error('Regional SpeechConfig must not be used by the live benchmark');
+        },
+        fromEndpoint: (endpoint, key) => {
+          state.config = { endpoint: endpoint.href, key };
+          return state.config;
         }
       },
       SpeechSynthesisOutputFormat: { Riff24Khz16BitMonoPcm: 'riff' },
@@ -106,7 +111,32 @@ async function authorize(paths, overrides = {}) {
   });
 }
 
-test('owner authorization requires the exact DEV benchmark confirmation and creates a short-lived single-use grant', async t => {
+function terminalInput(text) {
+  const input = Readable.from([`${text}\n`]);
+  input.isTTY = true;
+  let transcript = '';
+  const output = new Writable({
+    write(chunk, _encoding, callback) {
+      transcript += chunk.toString();
+      callback();
+    }
+  });
+  output.isTTY = true;
+  return { input, output, transcript: () => transcript };
+}
+
+function runOptions(paths, overrides = {}) {
+  return {
+    env: env(),
+    authorizationPath: paths.authorizationPath,
+    outputDirectory: paths.outputDirectory,
+    confirmation: runConfirmationPrompt(benchmarkRequest()),
+    now: () => fixedNow + 1000,
+    ...overrides
+  };
+}
+
+test('local authorization requires the exact DEV benchmark phrase and creates a short-lived grant', async t => {
   const paths = await setup(t);
   const request = benchmarkRequest();
   await assert.rejects(authorizeOneShot({
@@ -114,7 +144,7 @@ test('owner authorization requires the exact DEV benchmark confirmation and crea
     authorizationPath: paths.authorizationPath,
     confirmation: 'yes',
     now: () => fixedNow
-  }), /Exact owner confirmation/);
+  }), /Exact local confirmation phrase/);
   await assert.rejects(access(paths.authorizationPath), { code: 'ENOENT' });
 
   const grant = await authorize(paths);
@@ -128,6 +158,22 @@ test('owner authorization requires the exact DEV benchmark confirmation and crea
   assert.equal(grant.bookmarkCount, 32);
   assert.equal(Date.parse(grant.expiresAt) - Date.parse(grant.authorizedAt), 15 * 60 * 1000);
   assert.doesNotMatch(await readFile(paths.authorizationPath, 'utf8'), /mock-only-key/);
+});
+
+test('CLI authorization state cannot be redirected away from the current Windows profile', () => {
+  assert.throws(() => defaultAuthorizationPath({
+    LOCALAPPDATA: 'C:\\other-profile\\AppData\\Local'
+  }), /current Windows profile default path/);
+});
+
+test('Speech SDK is bound to the pinned DEV resource endpoint, not merely its region or environment label', () => {
+  const request = benchmarkRequest();
+  const { sdk, state } = fakeSdk(request);
+  const boundSdk = createResourceBoundSdk(sdk);
+  const config = boundSdk.SpeechConfig.fromSubscription('mock-only-key', 'westeurope');
+  assert.equal(state.config.endpoint, 'https://fg-speech-service-hypertts.cognitiveservices.azure.com/');
+  assert.equal(state.config.key, 'mock-only-key');
+  assert.equal(config, state.config);
 });
 
 test('authorization refuses production, wrong resource, changed plan and mismatched grant before any SDK submission', async t => {
@@ -148,11 +194,7 @@ test('authorization refuses production, wrong resource, changed plan and mismatc
   const { state, sdk } = fakeSdk(benchmarkRequest());
   await (await import('node:fs/promises')).writeFile(paths.authorizationPath, JSON.stringify(grant));
   await assert.rejects(executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: paths.outputDirectory,
-    sdk,
-    now: () => fixedNow + 1000
+    ...runOptions(paths, { sdk })
   }), /does not exactly match/);
   assert.equal(state.submissions.length, 0);
 });
@@ -163,16 +205,16 @@ test('one authorized request produces a full WAV, 16 bookmark-bounded WAV sample
   const request = benchmarkRequest();
   const { state, sdk } = fakeSdk(request);
   const result = await executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: paths.outputDirectory,
-    sdk,
-    now: () => fixedNow + 1000
+    ...runOptions(paths, { sdk })
   });
 
   assert.equal(state.submissions.length, 1);
   assert.equal(state.submissions[0], request.ssml);
-  assert.deepEqual(state.config, { key: 'mock-only-key', region: 'westeurope' });
+  assert.deepEqual(state.config, {
+    endpoint: 'https://fg-speech-service-hypertts.cognitiveservices.azure.com/',
+    key: 'mock-only-key',
+    speechSynthesisOutputFormat: 'riff'
+  });
   assert.equal(state.closes, 1);
   assert.equal(result.requestCount, 1);
   assert.equal(result.sampleCount, 16);
@@ -187,9 +229,18 @@ test('one authorized request produces a full WAV, 16 bookmark-bounded WAV sample
   assert.equal(manifest.bookmarkCount, 32);
   assert.equal(manifest.samples.length, 16);
   assert.deepEqual(manifest.samples.map(sample => sample.id), request.utterances.map(utterance => utterance.id));
-  for (const sample of manifest.samples) {
+  const fullPcm = fullWav.data;
+  const bytesPerFrame = fullWav.channels * 2;
+  for (const [index, sample] of manifest.samples.entries()) {
     assert.ok(sample.speechEndFrame > sample.startFrame);
-    assert.equal(readWav(await readFile(join(paths.outputDirectory, sample.wav))).rate, 24000);
+    assert.equal(sample.startFrame, 100 + index * 12000);
+    assert.equal(sample.speechEndFrame, sample.startFrame + 10000);
+    const sampleWav = readWav(await readFile(join(paths.outputDirectory, sample.wav)));
+    assert.equal(sampleWav.rate, 24000);
+    assert.deepEqual(
+      sampleWav.data,
+      fullPcm.subarray(sample.startFrame * bytesPerFrame, sample.speechEndFrame * bytesPerFrame)
+    );
   }
 
   const page = await readFile(result.listeningPage, 'utf8');
@@ -200,6 +251,33 @@ test('one authorized request produces a full WAV, 16 bookmark-bounded WAV sample
   assert.match(page, /まにあいます/);
   assert.match(page, /Listening notes/);
   assert.doesNotMatch(page, /https?:\/\//);
+  assert.match(page, /src="samples\/[^"]+\.wav"/);
+  assert.doesNotMatch(page, /src="https?:\/\//);
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const button = { addEventListener(_name, listener) { this.listener = listener; } };
+  const blobs = [];
+  const link = { click() {}, set href(value) { this.url = value; } };
+  runInNewContext(script, {
+    document: {
+      getElementById: () => button,
+      querySelectorAll: () => [
+        { dataset: { sample: 'case-1' }, value: 'first note' },
+        { dataset: { sample: 'case-2' }, value: 'second\nline\twith columns' }
+      ],
+      createElement: () => link
+    },
+    Blob: class {
+      constructor(parts, options) { blobs.push({ text: parts.join(''), type: options.type }); }
+    },
+    URL: { createObjectURL: () => 'blob:notes', revokeObjectURL() {} },
+    setTimeout() {}
+  });
+  button.listener();
+  assert.deepEqual(blobs[0], {
+    text: 'case-1\tfirst note\ncase-2\tsecond line with columns\n',
+    type: 'text/plain;charset=utf-8'
+  });
+  assert.equal(link.download, 'pronunciation-benchmark-notes.txt');
   await assert.rejects(access(paths.authorizationPath), { code: 'ENOENT' });
   await access(`${paths.authorizationPath}.${request.benchmarkFingerprint}.attempted`);
 });
@@ -210,21 +288,17 @@ test('invalid bookmark outcome consumes the plan authorization and prevents anot
   const request = benchmarkRequest();
   const { state, sdk } = fakeSdk(request, { omitLastBookmark: true });
   await assert.rejects(executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: paths.outputDirectory,
-    sdk,
-    now: () => fixedNow + 1000
+    ...runOptions(paths, { sdk })
   }), /bookmarks/);
   assert.equal(state.submissions.length, 1);
   assert.equal(state.closes, 1);
   await assert.rejects(authorize(paths), /already had an attempt/);
   await assert.rejects(executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: join(paths.root, 'second-listening'),
-    sdk,
-    now: () => fixedNow + 2000
+    ...runOptions(paths, {
+      outputDirectory: join(paths.root, 'second-listening'),
+      sdk,
+      now: () => fixedNow + 2000
+    })
   }), { code: 'ENOENT' });
   assert.equal(state.submissions.length, 1);
 });
@@ -234,19 +308,69 @@ test('expired grants and existing output paths fail before consuming authorizati
   await authorize(paths);
   await mkdir(paths.outputDirectory);
   await assert.rejects(executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: paths.outputDirectory,
-    sdk: fakeSdk(benchmarkRequest()).sdk,
-    now: () => fixedNow + 16 * 60 * 1000
+    ...runOptions(paths, {
+      sdk: fakeSdk(benchmarkRequest()).sdk,
+      now: () => fixedNow + 16 * 60 * 1000
+    })
   }), /expired/);
   await access(paths.authorizationPath);
   await assert.rejects(executeAuthorizedBenchmark({
-    env: env(),
-    authorizationPath: paths.authorizationPath,
-    outputDirectory: paths.outputDirectory,
-    sdk: fakeSdk(benchmarkRequest()).sdk,
-    now: () => fixedNow + 1000
+    ...runOptions(paths, { sdk: fakeSdk(benchmarkRequest()).sdk })
   }), /EEXIST/);
   await access(paths.authorizationPath);
+});
+
+test('real CLI authorize/run command flow makes one mocked submission and requires run-time confirmation', async t => {
+  const paths = await setup(t);
+  const request = benchmarkRequest();
+  const authorizeTerminal = terminalInput(authorizationPrompt(request));
+  await runCli(['authorize'], {
+    env: env(),
+    input: authorizeTerminal.input,
+    output: authorizeTerminal.output,
+    authorizationPath: paths.authorizationPath,
+    now: () => fixedNow
+  });
+  assert.match(authorizeTerminal.transcript(), /No Azure request was made/);
+  assert.doesNotMatch(authorizeTerminal.transcript(), /mock-only-key/);
+
+  const { state, sdk } = fakeSdk(request);
+  const runTerminal = terminalInput(runConfirmationPrompt(request));
+  await runCli(['run'], {
+    env: env(),
+    input: runTerminal.input,
+    output: runTerminal.output,
+    authorizationPath: paths.authorizationPath,
+    outputDirectory: paths.outputDirectory,
+    sdk,
+    now: () => fixedNow + 1000
+  });
+  assert.equal(state.submissions.length, 1);
+  assert.match(runTerminal.transcript(), /A separate, current owner approval in chat is required/);
+  assert.match(runTerminal.transcript(), /One request completed; 16 validated samples/);
+  assert.doesNotMatch(runTerminal.transcript(), /mock-only-key/);
+});
+
+test('run confirmation must match the benchmark immediately before consuming authorization', async t => {
+  const paths = await setup(t);
+  await authorize(paths);
+  const { state, sdk } = fakeSdk(benchmarkRequest());
+  await assert.rejects(executeAuthorizedBenchmark({
+    ...runOptions(paths, { confirmation: 'yes', sdk })
+  }), /Exact run confirmation/);
+  assert.equal(state.submissions.length, 0);
+  await access(paths.authorizationPath);
+});
+
+test('uncertain renderer failure keeps the local attempt marker and prevents local reuse', async t => {
+  const paths = await setup(t);
+  const request = benchmarkRequest();
+  await authorize(paths);
+  await assert.rejects(executeAuthorizedBenchmark({
+    ...runOptions(paths, {
+      renderer: async () => { throw Error('mock uncertain provider outcome'); }
+    })
+  }), /mock uncertain provider outcome/);
+  await access(`${paths.authorizationPath}.${request.benchmarkFingerprint}.attempted`);
+  await assert.rejects(authorize(paths), /already had an attempt/);
 });
