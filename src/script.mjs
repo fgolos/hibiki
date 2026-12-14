@@ -5,6 +5,8 @@ import { ADAPTIVE_DIFFICULTIES, RECALL_PROFICIENCIES, isAdaptiveRecallCue } from
 const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const bounded = (v, low, high) => typeof v === 'number' && Number.isFinite(v) && v >= low && v <= high;
+const splitsSurrogatePair = (value, offset) => offset > 0 && offset < value.length &&
+  /[\uD800-\uDBFF]/.test(value[offset - 1]) && /[\uDC00-\uDFFF]/.test(value[offset]);
 
 export function validateTtsAnnotations(u, path = 'utterance') {
   const errors = [], annotations = u.ttsAnnotations;
@@ -14,8 +16,6 @@ export function validateTtsAnnotations(u, path = 'utterance') {
   if (!['ja-JP', 'ru-RU'].includes(u.locale)) errors.push(path + '.ttsAnnotations require a supported speech locale');
   if (u.reading !== undefined) errors.push(path + '.ttsAnnotations cannot be combined with reading');
   if (typeof u.text !== 'string') return [...errors, path + '.ttsAnnotations require text'];
-  const splitSurrogate = offset => offset > 0 && offset < u.text.length &&
-    /[\uD800-\uDBFF]/.test(u.text[offset - 1]) && /[\uDC00-\uDFFF]/.test(u.text[offset]);
   let previousEnd = 0;
   for (const [i, a] of annotations.entries()) {
     const item = `${path}.ttsAnnotations[${i}]`;
@@ -26,7 +26,7 @@ export function validateTtsAnnotations(u, path = 'utterance') {
       errors.push(item + ' range must be a nonempty in-bounds UTF-16 interval');
       continue;
     }
-    if (splitSurrogate(a.start) || splitSurrogate(a.end)) errors.push(item + ' range splits a Unicode surrogate pair');
+    if (splitsSurrogatePair(u.text, a.start) || splitsSurrogatePair(u.text, a.end)) errors.push(item + ' range splits a Unicode surrogate pair');
     if (a.start < previousEnd) errors.push(item + ' overlaps or precedes the previous annotation');
     previousEnd = a.end;
     if (typeof a.surface !== 'string' || a.surface !== u.text.slice(a.start, a.end) || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(a.surface))
@@ -44,6 +44,37 @@ export function validateTtsAnnotations(u, path = 'utterance') {
       !/[\p{Script=Latin}\p{Script=Greek}]/u.test(a.ipa)) {
       errors.push(item + '.ipa must contain IPA symbols');
     }
+  }
+  return errors;
+}
+
+export function validateReadingAnnotations(u, path = 'utterance') {
+  const errors = [], annotations = u.readingAnnotations;
+  if (annotations === undefined) return errors;
+  if (!Array.isArray(annotations) || annotations.length < 1 || annotations.length > 100)
+    return [path + '.readingAnnotations must contain 1–100 annotations'];
+  if (u.locale !== 'ja-JP') errors.push(path + '.readingAnnotations require ja-JP');
+  if (typeof u.text !== 'string') return [...errors, path + '.readingAnnotations require text'];
+  const validKana = /^[\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309Aーゝゞヽヾ]+$/u;
+  let previousEnd = 0;
+  for (const [i, a] of annotations.entries()) {
+    const item = `${path}.readingAnnotations[${i}]`;
+    if (!object(a)) { errors.push(item + ' must be an object'); continue; }
+    if (Object.keys(a).some(key => !['start', 'end', 'surface', 'kana'].includes(key)))
+      errors.push(item + ' contains unknown fields');
+    if (!Number.isInteger(a.start) || !Number.isInteger(a.end) || a.start < 0 || a.end <= a.start || a.end > u.text.length) {
+      errors.push(item + ' range must be a nonempty in-bounds UTF-16 interval');
+      continue;
+    }
+    if (splitsSurrogatePair(u.text, a.start) || splitsSurrogatePair(u.text, a.end))
+      errors.push(item + ' range splits a Unicode surrogate pair');
+    if (a.start < previousEnd) errors.push(item + ' overlaps or precedes the previous annotation');
+    previousEnd = a.end;
+    if (typeof a.surface !== 'string' || a.surface !== u.text.slice(a.start, a.end))
+      errors.push(item + '.surface must match the text span');
+    if (!text(a.kana, 200) || a.kana !== a.kana.trim() || !validKana.test(a.kana) ||
+      !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(a.kana))
+      errors.push(item + '.kana must contain Japanese kana');
   }
   return errors;
 }
@@ -71,6 +102,7 @@ export function validateScript(s) {
     if (!text(u.text, 2000)) errors.push(path + '.text required (max 2000 characters)');
     if (typeof u.text === 'string') characters += u.text.length;
     if (u.reading !== undefined && (u.locale !== 'ja-JP' || !text(u.reading, 2000))) errors.push(path + '.reading invalid');
+    errors.push(...validateReadingAnnotations(u, path));
     errors.push(...validateTtsAnnotations(u, path));
     if (u.translation !== undefined && !text(u.translation, 2000)) errors.push(path + '.translation invalid');
     if (u.voice !== undefined && !text(u.voice, 64)) errors.push(path + '.voice invalid');

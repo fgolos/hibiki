@@ -265,6 +265,7 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  const host=new Element('section'),window=new Element('window'),timers=[];
  window.navigator={};window.innerHeight=500;window.document={documentElement:{},body:{}};
  const initial=timedEpisode();initial.title='Episode';initial.status='running';initial.categories=[];
+ initial.active_script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
  initial.render_progress={revision:2,status:'running',stage:'synthesizing',progress_version:1};
  const latest=structuredClone(initial);latest.active_revision=2;latest.audio_timeline_revision=2;
  latest.status='ready';latest.audioUrl='/new-audio';latest.active_script=null;
@@ -276,7 +277,7 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},window,location:{hash:'#episode'},
+  document:{querySelector:()=>host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>++calls===1?initial:latest}),
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
@@ -291,6 +292,8 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  assert.equal(resume.hidden,true);
  const grouped=transcript.children[1];
  assert.deepEqual(grouped.children.map(child=>child.attributes['data-utterance-id']),['ja','ru']);
+ assert.equal(grouped.children[0].children[0].tag,'ruby');
+ assert.deepEqual(grouped.children[0].children[0].children.map(child=>child.textContent),['日本語','にほんご']);
  grouped.children[1].emit('click');
  assert.equal(player.currentTime,1.6);
  assert.equal(player.paused,false);
@@ -930,4 +933,101 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  replacement.emit('loadedmetadata');
  assert.equal(replacement.currentTime,25);
  assert.equal(replacement.playCalls,0);
+});
+
+test('furigana renders as safe ruby, toggles accessibly, and persists the display preference',async()=>{
+ class Element {
+  constructor(tag){
+   this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};this.hidden=false;this._textContent='';
+  }
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=String(value)}
+  getAttribute(name){return this.attributes[name]??null}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  set textContent(value){this._textContent=String(value);this.children=[]}
+  get textContent(){return this._textContent+this.children.map(child=>child.textContent).join('')}
+ }
+ const values=new Map();
+ const window={
+  navigator:{},localStorage:{
+   getItem:key=>values.get(key)??null,
+   setItem:(key,value)=>values.set(key,String(value))
+  },addEventListener(){}
+ };
+ let response;
+ const host=new Element('section');
+ const script=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+ const helpers={formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation};
+ const render=async()=>{
+  runInNewContext(script,{
+   document:{querySelector:()=>host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
+   window,location:{hash:'#episode'},fetch:async()=>({ok:true,json:async()=>response}),
+   setTimeout:()=>1,clearTimeout(){},helpers
+  });
+  await new Promise(resolve=>setImmediate(resolve));
+  return host.children.find(child=>child.className==='card');
+ };
+ const source='日本語 <img src=x onerror=alert(1)>';
+ response={id:'episode',title:'Episode',description:'',categories:[],status:'ready',revision:1,active_revision:1,audioUrl:null,
+  script:{utterances:[{id:'ja',locale:'ja-JP',text:source,readingAnnotations:[{start:0,end:3,surface:'日本語',kana:'にほんご'}]}]}};
+ let card=await render();
+ let transcript=card.children.find(child=>child.className==='transcript');
+ let toggle=transcript.children[0].children.find(child=>child.tag==='button');
+ const japanese=transcript.children[1].children[0];
+ const ruby=japanese.children.find(child=>child.tag==='ruby');
+ assert.equal(transcript.getAttribute('data-furigana-visible'),'true');
+ assert.equal(toggle.textContent,'Скрыть фуригану');
+ assert.equal(toggle.getAttribute('aria-pressed'),'true');
+ assert.equal(ruby.children[0].tag,'rb');
+ assert.equal(ruby.children[0].textContent,'日本語');
+ assert.equal(ruby.children[1].tag,'rt');
+ assert.equal(ruby.children[1].textContent,'にほんご');
+ assert.equal(japanese.children.some(child=>child.tag==='img'),false);
+ assert.equal(japanese.children.at(-1).textContent,' <img src=x onerror=alert(1)>');
+ assert.equal(response.script.utterances[0].text,source);
+ toggle.onclick();
+ assert.equal(transcript.getAttribute('data-furigana-visible'),'false');
+ assert.equal(toggle.getAttribute('aria-pressed'),'false');
+ assert.equal(toggle.textContent,'Показать фуригану');
+ assert.equal(values.get('hibiki.furiganaVisible'),'false');
+
+ card=await render();
+ transcript=card.children.find(child=>child.className==='transcript');
+ toggle=transcript.children[0].children.find(child=>child.tag==='button');
+ assert.equal(transcript.getAttribute('data-furigana-visible'),'false');
+ assert.equal(toggle.textContent,'Показать фуригану');
+
+ response={...response,script:{utterances:[{id:'plain',locale:'ja-JP',text:'古いスクリプト。'}]}};
+ card=await render();
+ transcript=card.children.find(child=>child.className==='transcript');
+ assert.equal(transcript.children[0].children.some(child=>child.tag==='button'),false);
+ assert.equal(transcript.children[1].children[0].textContent,'古いスクリプト。');
+
+ const canonical='😀日本語を学ぶ。';
+ const malformed=[
+  [{start:2,end:5,surface:'違う',kana:'にほんご'}],
+  [{start:2,end:5,surface:'日本語',kana:'にほんご'},{start:3,end:4,surface:'本',kana:'ほん'}],
+  [{start:5,end:6,surface:'を',kana:'を'},{start:2,end:3,surface:'日',kana:'に'}],
+  [{start:1,end:3,surface:canonical.slice(1,3),kana:'に'}],
+  [{start:2,end:99,surface:'日本語',kana:'にほんご'}],
+  [{start:2,end:5,surface:'日本語',kana:'invalid'}],
+  [{start:2,end:5,surface:'日本語',kana:'にほんご',extra:true}],
+  [],
+  [null],
+  {length:1}
+ ];
+ for(const readingAnnotations of malformed){
+  response={...response,script:{utterances:[{id:'bad',locale:'ja-JP',text:canonical,readingAnnotations}]}};
+  card=await render();
+  assert.ok(card,'invalid annotations do not prevent episode display');
+  transcript=card.children.find(child=>child.className==='transcript');
+  assert.equal(transcript.children[1].children[0].textContent,canonical);
+  assert.equal(transcript.children[1].children[0].children.length,0);
+  assert.ok(transcript.children.some(child=>child.textContent?.includes('фуриганы недоступны')));
+ }
 });
