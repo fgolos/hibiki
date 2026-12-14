@@ -2,7 +2,16 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: Issue #33 live benchmark preparation (2026-12-14)
+## Current checkpoint: Issue #33 DEV credential binding
+
+- [PR #36](https://github.com/fgolos/hibiki/pull/36) merged to `main` as `47a52da9a3777ad22539e6c49872b97a60e051ee`; its merged local branch was deleted after verification. The earlier draft status below is historical.
+- Read-only Azure Portal Resource JSON for the exact DEV Speech resource, API `2024-10-01`, lists the West Europe regional endpoint and no `customSubDomainName`. The hostname assumed by PR #36 is not established by resource metadata. Microsoft recommends regional Speech SDK endpoints outside private-endpoint scenarios.
+- Owner approved an offline-only patch: the isolated runner uses the existing regional SDK path and obtains its key from Azure management for the fixed DEV resource using an explicitly matched subscription and tenant context. The caller's environment key is ignored. The grant is rechecked after key lookup and before the attempt marker; lookup failure never submits speech. Mock tests do not establish that local Azure PowerShell authentication or key-list permission works. The prior Preview secret's exact resource binding remains unverified.
+- Offline verification: `npm test` passed 166/166, including a real Windows PowerShell process with mocked Azure commands; the approved fingerprint and SSML hash remain unchanged. Syntax and CRLF-aware whitespace checks passed.
+- No DEV key was accessed, no grant or live benchmark request created, and no deployment, database, Production or existing episode changed. Actual key access and the exact one-shot synthesis each require separate owner approval. Do not retry an uncertain synthesis. The real browser listening page remains unverified.
+- Active protected web Preview: https://hibiki-dev-fgolos.vercel.app/. Issue #33 remains open; its issue update is pending owner authorization for a remote change.
+
+## Historical checkpoint: Issue #33 live benchmark preparation (2026-12-14)
 
 - [#21](https://github.com/fgolos/hibiki/issues/21) is closed after its exact render-grant safety fix was reviewed and merged in [#34](https://github.com/fgolos/hibiki/pull/34). Revision 5 DEV render and owner acceptance are complete; no pronunciation change or rerender was included.
 - Pronunciation benchmark [PR #35](https://github.com/fgolos/hibiki/pull/35) was merged to `main` at `fc75f8c76e598620f58df6ac4eca0accca868514`. The checkout was fast-forwarded to that merge; the merged local branch was deleted after verifying its tip and merge, and a fresh branch `fgolos/issue-33-live-benchmark-runner` was created.

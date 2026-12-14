@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { runInNewContext } from 'node:vm';
+import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { benchmarkRequest, authorizationPrompt, runConfirmationPrompt, authorizeOneShot, createResourceBoundSdk, defaultAuthorizationPath, executeAuthorizedBenchmark, runCli } from '../experiments/pronunciation-benchmark/run-live.mjs';
+import { benchmarkRequest, authorizationPrompt, runConfirmationPrompt, authorizeOneShot, getDevSpeechKey, defaultAuthorizationPath, executeAuthorizedBenchmark, runCli } from '../experiments/pronunciation-benchmark/run-live.mjs';
 import { readWav } from '../src/wav.mjs';
 
 const DEV_RESOURCE_ID = '/subscriptions/cc75dc89-775a-4bc0-a439-a9412fd9ac9c/resourceGroups/WEU-VIL-Dev-4/providers/Microsoft.CognitiveServices/accounts/fg-speech-service-hypertts';
 const env = () => ({
-  AZURE_SPEECH_KEY: 'mock-only-key',
+  AZURE_SPEECH_KEY: 'untrusted-environment-key',
   AZURE_SPEECH_REGION: 'westeurope',
   AZURE_SPEECH_RESOURCE_ID: DEV_RESOURCE_ID
 });
@@ -75,11 +76,8 @@ function fakeSdk(request, { omitLastBookmark = false } = {}) {
     state,
     sdk: {
       SpeechConfig: {
-        fromSubscription: () => {
-          throw Error('Regional SpeechConfig must not be used by the live benchmark');
-        },
-        fromEndpoint: (endpoint, key) => {
-          state.config = { endpoint: endpoint.href, key };
+        fromSubscription: (key, region) => {
+          state.config = { region, key };
           return state.config;
         }
       },
@@ -132,6 +130,7 @@ function runOptions(paths, overrides = {}) {
     outputDirectory: paths.outputDirectory,
     confirmation: runConfirmationPrompt(benchmarkRequest()),
     now: () => fixedNow + 1000,
+    getKey: async () => 'mock-only-key',
     ...overrides
   };
 }
@@ -166,14 +165,65 @@ test('CLI authorization state cannot be redirected away from the current Windows
   }), /current Windows profile default path/);
 });
 
-test('Speech SDK is bound to the pinned DEV resource endpoint, not merely its region or environment label', () => {
-  const request = benchmarkRequest();
-  const { sdk, state } = fakeSdk(request);
-  const boundSdk = createResourceBoundSdk(sdk);
-  const config = boundSdk.SpeechConfig.fromSubscription('mock-only-key', 'westeurope');
-  assert.equal(state.config.endpoint, 'https://fg-speech-service-hypertts.cognitiveservices.azure.com/');
-  assert.equal(state.config.key, 'mock-only-key');
-  assert.equal(config, state.config);
+test('management key lookup pins the DEV context and resource and never includes a key in arguments', async () => {
+  const key = await getDevSpeechKey({
+    systemRoot: 'C:\\Windows',
+    execute: (executable, args, options, callback) => {
+      assert.match(executable, /WindowsPowerShell.*powershell\.exe$/i);
+      assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+      const command = Buffer.from(args[3], 'base64').toString('utf16le');
+      assert.match(command, /cc75dc89-775a-4bc0-a439-a9412fd9ac9c/);
+      assert.match(command, /067e9632-ea4c-4ed9-9e6d-e294956e284b/);
+      assert.match(command, /Environment\.Name -eq 'AzureCloud'/);
+      assert.match(command, /-ResourceGroupName 'WEU-VIL-Dev-4' -Name 'fg-speech-service-hypertts'/);
+      assert.match(command, /-DefaultProfile \$contexts\[0\]/);
+      assert.doesNotMatch(args.join(' '), /mock-only-key/);
+      assert.equal(options.timeout, 120000);
+      callback(null, 'mock-only-key', '');
+    }
+  });
+  assert.equal(key, 'mock-only-key');
+  await assert.rejects(getDevSpeechKey({
+    systemRoot: 'C:\\Windows',
+    execute: (_executable, _args, _options, callback) =>
+      callback(Error('mock-only-key must not leak'), 'mock-only-key', 'mock-only-key')
+  }), error => /Unable to obtain/.test(error.message) && !error.message.includes('mock-only-key'));
+  await assert.rejects(getDevSpeechKey({
+    systemRoot: 'C:\\Windows',
+    execute: () => { throw Error('mock-only-key'); }
+  }), error => /Unable to obtain/.test(error.message) && !error.message.includes('mock-only-key'));
+  await assert.rejects(getDevSpeechKey({
+    systemRoot: 'C:\\Windows',
+    execute: (_executable, _args, _options, callback) => callback(null, 'invalid key\n', '')
+  }), /invalid DEV Speech key/);
+});
+
+test('Windows PowerShell executes the DEV lookup with mocked Az commands', { skip: process.platform !== 'win32' }, async () => {
+  const mocks = `
+function Get-AzContext {
+  param([switch]$ListAvailable)
+  [pscustomobject]@{
+    Subscription = [pscustomobject]@{ Id = 'cc75dc89-775a-4bc0-a439-a9412fd9ac9c' }
+    Tenant = [pscustomobject]@{ Id = '067e9632-ea4c-4ed9-9e6d-e294956e284b' }
+    Environment = [pscustomobject]@{ Name = 'AzureCloud' }
+  }
+}
+function Get-AzCognitiveServicesAccountKey {
+  param($ResourceGroupName, $Name, $DefaultProfile)
+  if ($ResourceGroupName -ne 'WEU-VIL-Dev-4' -or $Name -ne 'fg-speech-service-hypertts' -or
+      $DefaultProfile.Environment.Name -ne 'AzureCloud') { throw 'Incorrect mock target' }
+  [pscustomobject]@{ Key1 = 'mock-only-key' }
+}
+`;
+  const executeWith = prefix => (executable, args, options, callback) => {
+    const command = prefix + Buffer.from(args[3], 'base64').toString('utf16le');
+    execFile(executable, [...args.slice(0, 3), Buffer.from(command, 'utf16le').toString('base64')], options, callback);
+  };
+  const key = await getDevSpeechKey({ execute: executeWith(mocks) });
+  assert.equal(key, 'mock-only-key');
+  await assert.rejects(getDevSpeechKey({
+    execute: executeWith(mocks.replace("Name = 'AzureCloud'", "Name = 'OtherCloud'"))
+  }), /Unable to obtain/);
 });
 
 test('authorization refuses production, wrong resource, changed plan and mismatched grant before any SDK submission', async t => {
@@ -211,7 +261,7 @@ test('one authorized request produces a full WAV, 16 bookmark-bounded WAV sample
   assert.equal(state.submissions.length, 1);
   assert.equal(state.submissions[0], request.ssml);
   assert.deepEqual(state.config, {
-    endpoint: 'https://fg-speech-service-hypertts.cognitiveservices.azure.com/',
+    region: 'westeurope',
     key: 'mock-only-key',
     speechSynthesisOutputFormat: 'riff'
   });
@@ -226,6 +276,10 @@ test('one authorized request produces a full WAV, 16 bookmark-bounded WAV sample
   const sampleFiles = await readdir(join(paths.outputDirectory, 'samples'));
   assert.equal(sampleFiles.length, 16);
   const manifest = JSON.parse(await readFile(join(paths.outputDirectory, 'manifest.json'), 'utf8'));
+  for (const file of ['manifest.json', 'attempt.json', 'index.html']) {
+    const contents = await readFile(join(paths.outputDirectory, file), 'utf8');
+    assert.doesNotMatch(contents, /mock-only-key|untrusted-environment-key/);
+  }
   assert.equal(manifest.bookmarkCount, 32);
   assert.equal(manifest.samples.length, 16);
   assert.deepEqual(manifest.samples.map(sample => sample.id), request.utterances.map(utterance => utterance.id));
@@ -289,7 +343,7 @@ test('invalid bookmark outcome consumes the plan authorization and prevents anot
   const { state, sdk } = fakeSdk(request, { omitLastBookmark: true });
   await assert.rejects(executeAuthorizedBenchmark({
     ...runOptions(paths, { sdk })
-  }), /bookmarks/);
+  }), /failed or returned invalid audio; attempt consumed/);
   assert.equal(state.submissions.length, 1);
   assert.equal(state.closes, 1);
   await assert.rejects(authorize(paths), /already had an attempt/);
@@ -343,6 +397,7 @@ test('real CLI authorize/run command flow makes one mocked submission and requir
     authorizationPath: paths.authorizationPath,
     outputDirectory: paths.outputDirectory,
     sdk,
+    getKey: async () => 'mock-only-key',
     now: () => fixedNow + 1000
   });
   assert.equal(state.submissions.length, 1);
@@ -368,9 +423,33 @@ test('uncertain renderer failure keeps the local attempt marker and prevents loc
   await authorize(paths);
   await assert.rejects(executeAuthorizedBenchmark({
     ...runOptions(paths, {
-      renderer: async () => { throw Error('mock uncertain provider outcome'); }
+      renderer: async () => { throw Error('mock-only-key'); }
     })
-  }), /mock uncertain provider outcome/);
+  }), error => /attempt consumed, do not retry/.test(error.message) && !error.message.includes('mock-only-key'));
   await access(`${paths.authorizationPath}.${request.benchmarkFingerprint}.attempted`);
   await assert.rejects(authorize(paths), /already had an attempt/);
+});
+
+test('key lookup failure and authorization expiry during lookup never submit or consume the grant', async t => {
+  const paths = await setup(t);
+  const request = benchmarkRequest();
+  await authorize(paths);
+  const { state, sdk } = fakeSdk(request);
+  await assert.rejects(executeAuthorizedBenchmark({
+    ...runOptions(paths, { sdk, getKey: async () => { throw Error('management unavailable'); } })
+  }), /management unavailable/);
+  await access(paths.authorizationPath);
+  await assert.rejects(access(`${paths.authorizationPath}.${request.benchmarkFingerprint}.attempted`), { code: 'ENOENT' });
+  let time = fixedNow + 1000;
+  await assert.rejects(executeAuthorizedBenchmark({
+    ...runOptions(paths, {
+      sdk,
+      outputDirectory: join(paths.root, 'expired-listening'),
+      now: () => time,
+      getKey: async () => { time = fixedNow + 16 * 60 * 1000; return 'mock-only-key'; }
+    })
+  }), /expired/);
+  assert.equal(state.submissions.length, 0);
+  await access(paths.authorizationPath);
+  await assert.rejects(access(`${paths.authorizationPath}.${request.benchmarkFingerprint}.attempted`), { code: 'ENOENT' });
 });
