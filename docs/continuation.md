@@ -2,13 +2,12 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: Issue #41 render-grant removal
+## Current checkpoint: DEV pronunciation acceptance
 
-- The owner decided ordinary DEV episode rendering needs no per-render grant or extra confirmation. The updated source accepts a direct authenticated MCP render request, retains Preview isolation and existing job safeguards, and uses internal fingerprints for integrity only. [Issue #41](https://github.com/fgolos/hibiki/issues/41) tracks the change.
-- Offline verification: `npm test` passed 177/177, including an in-memory MCP create/render/ready flow; the curated MCP-only build compiled 20 Workflow steps and one Workflow locally on Windows. Independent security review reported no vulnerabilities. Live DEV acceptance is still pending.
-- Source work is isolated from the separate #33 pronunciation session. The existing MCP DEV alias `https://hibiki-mcp-fgolos.vercel.app/mcp` still runs the previously deployed grant-gated code; this change has not been deployed or verified live. The protected web Preview is https://hibiki-dev-fgolos.vercel.app/. Production remains untouched.
-- Prior render-grant and approval instructions below describe historical checkpoints, not the new owner decision. Do not remove historical evidence or change #33's independent research.
-- Next: review the focused change and authorize a commit before opening the PR. A later DEV deployment and live acceptance are separate actions.
+- [#42](https://github.com/fgolos/hibiki/pull/42) merged and was deployed as isolated MCP Preview `dpl_26YzUQ8q1mDydsne6CgcRJHv3n6t` at https://hibiki-mcp-fgolos.vercel.app/mcp. Direct authenticated `speech-sdk` rendering without per-render grants or mandatory plan confirmation was subsequently verified in real episodes. The protected web Preview remains https://hibiki-dev-fgolos.vercel.app/; Production was not changed.
+- The owner listened to the [rainy-day lesson](https://hibiki-dev-fgolos.vercel.app/#6340b1f8-eb92-4e8c-bdf3-69533fb18f7a) and the [city outing lesson](https://hibiki-dev-fgolos.vercel.app/#455d263b-2d4f-42b5-9e34-2f677a01d640). The latter had one reported Russian stress error on an unannotated word; overall quality was accepted for current DEV use, not as a guarantee of perfect speech. [#33](https://github.com/fgolos/hibiki/issues/33#issuecomment-7709344913) is closed. Future feedback goes to [#2](https://github.com/fgolos/hibiki/issues/2); reopen #33 for a material systemic problem.
+- ChatGPT's whole-script review procedure is in [the teaching protocol](teaching-protocol.md) and [#33](https://github.com/fgolos/hibiki/issues/33#issuecomment-7707955586). Next priorities: [#40](https://github.com/fgolos/hibiki/issues/40), then [#19](https://github.com/fgolos/hibiki/issues/19) and [#20](https://github.com/fgolos/hibiki/issues/20).
+- Earlier checkpoints below are historical. The CLI smoke check created an automation bypass that the owner revoked; a subsequent protection check reported zero bypass entries and Vercel Authentication configured. Avoid `vercel curl` because it can create a persistent bypass.
 
 ## Historical checkpoint: Issue #33 multilingual pronunciation
 

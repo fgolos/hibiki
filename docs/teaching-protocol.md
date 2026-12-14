@@ -15,7 +15,7 @@
 - For example, speak Japanese `人気。` with Nanami, then the complete Russian sentence `Это слово означает «популярность».` with Svetlana, rather than inserting the Japanese word in the middle of a Russian sentence.
 - A Japanese translation is optional display metadata. Speak an idiomatic Russian rendering when needed for audio-only comprehension, ideally within the explanation rather than a separate mechanical echo. Do not equate a Japanese construction with one forced Russian phrase.
 - Example: contrast a neutral announcement of travel plans with the same fact offered as context for an open suitcase. Explain what changed and what did not; acknowledge both forms can be grammatical.
-- Verify context-specific kanji, dates, counters and vocabulary readings; annotate only spans needing correction. Explicitly annotate isolated grammatical particles when their grammatical pronunciation differs from their standalone reading (e.g. `は` → `わ`). Verify Russian lexical stress and annotate targeted homographs when needed; rephrase naturally when appropriate. Combining-acute aliases and IPA with Svetlana remain unverified by listening. Do not claim pitch accent or pronunciation validation from text alone.
+- Review every Japanese utterance in context, including kanji, particles, dates and counters. For the current approach, provide a complete kana `reading` while preserving canonical display text; explicitly handle isolated grammatical particles whose pronunciation differs from their standalone reading. Kana does not establish pitch accent or naturalness. Review stress across every Russian utterance, including ordinary words, not only homographs; use explicit IPA where warranted and rephrase naturally if a pronunciation cannot be resolved.
 - State tasks clearly, give realistic answer pauses and model responses *after* the pause. Repetition has a learning purpose, not a mechanical quota.
 - Mark only learner-response pauses with `responseCueBeforePause: true`; leave ordinary transitions unmarked. Hibiki places the short cue before the response window.
 
@@ -28,9 +28,9 @@ For `ja-JP` or `ru-RU`, `ttsAnnotations` is an optional ordered array of non-ove
 {"id":"ru","locale":"ru-RU","text":"Это замок.","ttsAnnotations":[{"start":4,"end":9,"surface":"замок","ttsAlias":"за́мок"}]}
 ```
 
-Russian IPA may include primary stress `ˈ`, as documented in [Microsoft's locale phoneme tables](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-ssml-phonetic-sets). Microsoft says to mark all syllable boundaries when placing IPA stress before the stressed syllable; otherwise stress can fall on the preceding syllable. Check the [pronunciation guidance](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-synthesis-markup-pronunciation#phoneme-element) and locale phone set when authoring. Structural validation does not prove a transcription is linguistically correct, supported by a particular voice or pronounced as intended. Listen to the next real lesson, including several Russian stress corrections (both IPA and combining-acute aliases), before treating either as effective with Svetlana.
+For Russian corrections prefer IPA over combining-acute aliases. Check stress, palatalization, vowel reduction and syllables against [Microsoft's Russian phoneme set](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-ssml-phonetic-sets) and [pronunciation guidance](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-synthesis-markup-pronunciation#phoneme-element); mark all syllable boundaries and put `ˈ` before the stressed syllable. Resolve uncertainty with a reliable reference or natural rephrasing rather than guessing. Structural validation does not prove a transcription is correct or spoken as intended.
 
-For the next real DEV lesson, consider a level-appropriate outing near a station: contrast a popular shop (`人気`, にんき) with a deserted station (`人気`, ひとけ), and include an isolated grammatical `は` with `わ` and a date or counter if useful to the lesson. Include natural Russian contexts for several stress contrasts, such as `за́мок` (castle), `мука́` (flour) and `плачу́` (I pay); use both IPA and combining-acute aliases, checking IPA and syllable boundaries against Microsoft's Russian phone set. Choose the exact content in conversation with the learner rather than forcing these words into an unnatural lesson. Prepare the normal DEV render plan, obtain one owner confirmation for one paid attempt, and listen for accuracy and naturalness.
+Audit every utterance before submitting the script through MCP, check exact ordered UTF-16 spans, and preserve answer links and adaptive cues. Keep Japanese speech readings separate from future display furigana. Note which Russian words are annotated: unannotated words may still be mispronounced, and IPA can affect naturalness. The owner accepted the current approach for DEV after listening to fresh lessons, with one unannotated stress error; this is not a guarantee of perfect pronunciation. See the [whole-script procedure](https://github.com/fgolos/hibiki/issues/33#issuecomment-7707955586) and [listening results](https://github.com/fgolos/hibiki/issues/33#issuecomment-7709344913).
 
 ## Adaptive recall authoring
 
@@ -59,13 +59,13 @@ For the next real DEV lesson, consider a level-appropriate outing near a station
 }
 ```
 
-The implementation is under review in [#32](https://github.com/fgolos/hibiki/pull/32); do not assume it is deployed. Owner listening acceptance needs a separately approved exact Preview plan and render.
+Adaptive recall is deployed in DEV, and the owner accepted its timing in the earlier [#21 listening test](https://github.com/fgolos/hibiki/issues/21).
 
 ## Before audio generation
 1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.
 2. Check Japanese grammar, readings, deliberate translations and language of every utterance. Remove unneeded repeated translations, abrupt jumps, false contrasts and unexplained terms.
 3. Use standard Svetlana Neural for Russian and standard Nanami/Keita for Japanese. Svetlana uses default pace. Masha MAI is deferred due to repeated provider silence failures. Set Japanese pace deliberately (0.88 was accepted in the audition). No further voice experiments unless an actual learning need arises.
-4. Preserve the complete original script as a versioned draft. Paid synthesis only for an approved bounded revision. Do not replace playable audio until the new version is ready. Never claim listened or accepted when only rendering was checked.
+4. Preserve the complete original script as a versioned draft. The user's request for audio authorizes ordinary authenticated DEV rendering; no additional grant or confirmation is required. Do not replace playable audio until the new version is ready. Never claim listened or accepted when only rendering was checked.
 5. Record actual listening feedback and adapt these guidelines as the owner's preferences become clearer.
 
 ## Flexible formats
