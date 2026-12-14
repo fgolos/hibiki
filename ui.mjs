@@ -163,6 +163,135 @@ export function transcriptBlocks(utterances) {
   return rows;
 }
 
+// Timeline frames refer to the active audio row returned with the active script.
+export function transcriptTimeline(episode) {
+  const timeline=episode?.audio_timeline;
+  const revision=episode?.active_revision;
+  const script=episode?.active_script??(episode?.revision===revision?episode?.script:null);
+  if(!episode?.audioUrl||!Number.isSafeInteger(revision)||revision<1||episode.audio_timeline_revision!==revision||
+    !timeline||timeline.version!==1||
+    (timeline.revision!==undefined&&timeline.revision!==revision)||
+    !Number.isSafeInteger(timeline.sampleRate)||timeline.sampleRate<=0||
+    !Number.isSafeInteger(timeline.totalFrames)||timeline.totalFrames<=0||
+    !/^[a-f0-9]{64}$/i.test(timeline.audioSha256??'')||
+    !Array.isArray(script?.utterances)||!Array.isArray(timeline.segments)||
+    !script.utterances.length||timeline.segments.length!==script.utterances.length)return null;
+  const ids=new Set();
+  let end=0;
+  for(const [index,segment] of timeline.segments.entries()){
+    const id=script.utterances[index]?.id;
+    if(typeof id!=='string'||!id||ids.has(id)||segment?.utteranceId!==id)return null;
+    const positions=[segment.startFrame,segment.speechEndFrame,segment.cueEndFrame,segment.endFrame];
+    if(positions.some(value=>!Number.isSafeInteger(value))||
+      segment.startFrame<end||segment.startFrame>=segment.speechEndFrame||
+      segment.speechEndFrame>segment.cueEndFrame||segment.cueEndFrame>segment.endFrame||
+      segment.endFrame>timeline.totalFrames)return null;
+    ids.add(id);
+    end=segment.endFrame;
+  }
+  return timeline;
+}
+
+export function transcriptAtTime(timeline,seconds) {
+  if(!timeline||!Number.isFinite(seconds)||seconds<0)return null;
+  const frame=seconds*timeline.sampleRate;
+  return timeline.segments.find(segment=>frame>=segment.startFrame&&frame<segment.endFrame)?.utteranceId??null;
+}
+
+export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{}}) {
+  let following=true,activeId=null,valid=true,ready=false;
+  for(const button of buttons.values())button.disabled=true;
+  const listeners=[];
+  const listen=(target,type,handler)=>{
+    target.addEventListener(type,handler);
+    listeners.push(()=>target.removeEventListener(type,handler));
+  };
+  const followCurrent=()=>{
+    const button=buttons.get(activeId);
+    if(button&&following&&!audio.paused){
+      const rect=button.getBoundingClientRect();
+      if(rect.top<0||rect.bottom>window.innerHeight)button.scrollIntoView({block:'nearest',behavior:'auto'});
+    }
+  };
+  const highlight=()=>{
+    const id=valid&&ready?transcriptAtTime(timeline,audio.currentTime):null;
+    if(id===activeId)return;
+    if(activeId)buttons.get(activeId)?.removeAttribute('aria-current');
+    activeId=id;
+    const button=buttons.get(id);
+    if(button){
+      button.setAttribute('aria-current','true');
+      followCurrent();
+    }
+  };
+  const suspend=()=>{
+    if(!valid||!ready||!following)return;
+    following=false;
+    resume.hidden=false;
+  };
+  const disableTiming=()=>{
+    valid=false;
+    ready=false;
+    for(const button of buttons.values())button.disabled=true;
+    resume.hidden=true;
+    highlight();
+    onFailure('timing-unavailable');
+  };
+  const checkDuration=()=>{
+    if(!Number.isFinite(audio.duration))return;
+    if(Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
+      disableTiming();
+    }else if(valid){
+      ready=true;
+      for(const button of buttons.values())button.disabled=false;
+      onReady();
+      highlight();
+    }
+  };
+  const onKey=event=>{
+    if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(event.key)&&
+      !['INPUT','TEXTAREA','SELECT'].includes(event.target?.tagName)&&
+      !(event.key===' '&&event.target?.tagName==='BUTTON'))suspend();
+  };
+  const onPointer=event=>{
+    if(event.target===window.document.documentElement||event.target===window.document.body)suspend();
+  };
+  listen(window,'wheel',suspend);
+  listen(window,'touchmove',suspend);
+  listen(window,'keydown',onKey);
+  listen(window,'pointerdown',onPointer);
+  listen(audio,'timeupdate',highlight);
+  listen(audio,'seeking',highlight);
+  listen(audio,'play',()=>{highlight();followCurrent()});
+  listen(audio,'loadedmetadata',()=>{
+    if(Number.isFinite(audio.duration))checkDuration();
+    else disableTiming();
+  });
+  listen(resume,'click',()=>{
+    following=true;
+    resume.hidden=true;
+    highlight();
+    followCurrent();
+  });
+  for(const segment of timeline.segments){
+    const button=buttons.get(segment.utteranceId);
+    listen(button,'click',()=>{
+      if(!valid||!ready)return;
+      try{
+        audio.currentTime=segment.startFrame/timeline.sampleRate;
+        highlight();
+        const playback=audio.play();
+        playback?.catch?.(()=>onFailure('playback-failed'));
+      }catch{
+        onFailure('playback-failed');
+      }
+    });
+  }
+  checkDuration();
+  highlight();
+  return {clear(){for(const remove of listeners)remove()}};
+}
+
 export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,artworkUrl='/hibiki-artwork.svg'}={}) {
   const mediaSession=navigator?.mediaSession;
   const episodeId=episode?.id;

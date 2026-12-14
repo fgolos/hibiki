@@ -110,7 +110,16 @@ test('default local server remains offline mock and read-only', async () => {
 
     const detail = await fetch(base + '/api/library?id=00000000-0000-4000-8000-000000000001');
     assert.equal(detail.status, 200);
-    assert.equal((await detail.json()).audioUrl, '/mock-audio.wav');
+    const episode=await detail.json();
+    assert.equal(episode.audioUrl, '/mock-audio.wav');
+    assert.equal(episode.audio_timeline_revision,episode.active_revision);
+    assert.deepEqual(episode.audio_timeline.segments.map(segment=>segment.utteranceId),episode.script.utterances.map(utterance=>utterance.id));
+    const range=await fetch(base+'/mock-audio.wav',{headers:{Range:'bytes=10-19'}});
+    assert.equal(range.status,206);
+    assert.match(range.headers.get('content-range'),/^bytes 10-19\//);
+    assert.equal((await range.arrayBuffer()).byteLength,10);
+    const invalid=await fetch(base+'/mock-audio.wav',{headers:{Range:'bytes=999999-'}});
+    assert.equal(invalid.status,416);
 
     const artwork = await fetch(base + '/hibiki-artwork.svg');
     assert.equal(artwork.status, 200);
