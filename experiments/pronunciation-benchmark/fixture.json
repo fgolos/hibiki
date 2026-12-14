@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "title": "Japanese pronunciation and bilingual voice benchmark",
+  "liveSampleIds": [
+    "ja-context-a",
+    "ja-popularity-a",
+    "ja-particles-a",
+    "ja-counter-date-a",
+    "ja-context-b",
+    "ja-popularity-b",
+    "ja-particles-b",
+    "ja-counter-date-b",
+    "ja-context-c",
+    "ja-popularity-c",
+    "ja-particles-c",
+    "ja-counter-date-c",
+    "bilingual-a-separate",
+    "bilingual-b-vocabulary",
+    "bilingual-a-particle-separate",
+    "bilingual-c-particle"
+  ],
+  "samples": [
+    {
+      "id": "ja-context-a",
+      "group": "context-reading",
+      "arm": "A",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "間に合います。駅と学校の間です。",
+      "expectedReadings": ["まにあいます", "あいだ"]
+    },
+    {
+      "id": "ja-popularity-a",
+      "group": "context-reading",
+      "arm": "A",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "人気があります。人気がない場所です。",
+      "expectedReadings": ["にんき", "ひとけ"]
+    },
+    {
+      "id": "ja-particles-a",
+      "group": "particles-and-verbs",
+      "arm": "A",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "私は駅へ行き、水を買います。",
+      "writtenParticles": ["は", "へ", "を"],
+      "expectedReadings": ["わ", "え", "お", "いき", "かいます"]
+    },
+    {
+      "id": "ja-counter-date-a",
+      "group": "counters-and-dates",
+      "arm": "A",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "三月三日に水を一本届けます。",
+      "expectedReadings": ["さんがつみっか", "お", "いっぽん", "とどけます"]
+    },
+    {
+      "id": "ja-context-b",
+      "group": "context-reading",
+      "arm": "B",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "間に合います。駅と学校の間です。",
+      "reading": "まにあいます。えきとがっこうのあいだです。",
+      "expectedReadings": ["まにあいます", "あいだ"]
+    },
+    {
+      "id": "ja-popularity-b",
+      "group": "context-reading",
+      "arm": "B",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "人気があります。人気がない場所です。",
+      "reading": "にんきがあります。ひとけがないばしょです。",
+      "expectedReadings": ["にんき", "ひとけ"]
+    },
+    {
+      "id": "ja-particles-b",
+      "group": "particles-and-verbs",
+      "arm": "B",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "私は駅へ行き、水を買います。",
+      "reading": "わたしわえきえいき、みずおかいます。",
+      "writtenParticles": ["は", "へ", "を"],
+      "expectedReadings": ["わ", "え", "お", "いき", "かいます"]
+    },
+    {
+      "id": "ja-counter-date-b",
+      "group": "counters-and-dates",
+      "arm": "B",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "三月三日に水を一本届けます。",
+      "reading": "さんがつみっかにみずおいっぽんとどけます。",
+      "expectedReadings": ["さんがつみっか", "お", "いっぽん", "とどけます"]
+    },
+    {
+      "id": "ja-context-c",
+      "group": "context-reading",
+      "arm": "C",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "間に合います。駅と学校の間です。",
+      "ttsAnnotations": [
+        { "start": 0, "end": 1, "surface": "間", "ttsAlias": "ま" },
+        { "start": 12, "end": 13, "surface": "間", "ttsAlias": "あいだ" }
+      ],
+      "expectedReadings": ["まにあいます", "あいだ"]
+    },
+    {
+      "id": "ja-popularity-c",
+      "group": "context-reading",
+      "arm": "C",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "人気があります。人気がない場所です。",
+      "ttsAnnotations": [
+        { "start": 0, "end": 2, "surface": "人気", "ttsAlias": "にんき" },
+        { "start": 8, "end": 10, "surface": "人気", "ttsAlias": "ひとけ" }
+      ],
+      "expectedReadings": ["にんき", "ひとけ"]
+    },
+    {
+      "id": "ja-particles-c",
+      "group": "particles-and-verbs",
+      "arm": "C",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "私は駅へ行き、水を買います。",
+      "writtenParticles": ["は", "へ", "を"],
+      "expectedReadings": ["わ", "え", "お", "いき", "かいます"],
+      "ttsAnnotations": [
+        { "start": 1, "end": 2, "surface": "は", "ttsAlias": "わ" },
+        { "start": 3, "end": 4, "surface": "へ", "ttsAlias": "え" },
+        { "start": 8, "end": 9, "surface": "を", "ttsAlias": "お" }
+      ]
+    },
+    {
+      "id": "ja-counter-date-c",
+      "group": "counters-and-dates",
+      "arm": "C",
+      "locale": "ja-JP",
+      "rate": 1,
+      "text": "三月三日に水を一本届けます。",
+      "ttsAnnotations": [
+        { "start": 0, "end": 4, "surface": "三月三日", "ttsAlias": "さんがつみっか" },
+        { "start": 6, "end": 7, "surface": "を", "ttsAlias": "お" },
+        { "start": 7, "end": 9, "surface": "一本", "ttsAlias": "いっぽん" }
+      ],
+      "expectedReadings": ["さんがつみっか", "お", "いっぽん", "とどけます"]
+    },
+    {
+      "id": "bilingual-a-separate",
+      "group": "bilingual-vocabulary",
+      "arm": "A",
+      "comparisonId": "vocabulary-term",
+      "segments": [
+        { "locale": "ru-RU", "text": "Слово означает «популярность»." },
+        { "locale": "ja-JP", "rate": 1, "text": "人気" }
+      ],
+      "expectedReadings": ["にんき"]
+    },
+    {
+      "id": "bilingual-b-vocabulary",
+      "group": "bilingual-vocabulary",
+      "arm": "B",
+      "comparisonId": "vocabulary-term",
+      "segments": [
+        { "locale": "ru-RU", "text": "Слово " },
+        {
+          "locale": "ja-JP",
+          "rate": 1,
+          "text": "人気",
+          "ttsAnnotations": [
+            { "start": 0, "end": 2, "surface": "人気", "ttsAlias": "にんき" }
+          ]
+        },
+        { "locale": "ru-RU", "text": " означает «популярность»." }
+      ],
+      "expectedReadings": ["にんき"]
+    },
+    {
+      "id": "bilingual-a-particle-separate",
+      "group": "bilingual-particle",
+      "arm": "A",
+      "comparisonId": "topic-particle",
+      "segments": [
+        { "locale": "ru-RU", "text": "Частица обозначает тему." },
+        { "locale": "ja-JP", "rate": 1, "text": "は" }
+      ],
+      "writtenParticles": ["は"],
+      "expectedReadings": ["わ"]
+    },
+    {
+      "id": "bilingual-c-particle",
+      "group": "bilingual-particle",
+      "arm": "C",
+      "comparisonId": "topic-particle",
+      "segments": [
+        { "locale": "ru-RU", "text": "Частица " },
+        {
+          "locale": "ja-JP",
+          "rate": 1,
+          "text": "は",
+          "ttsAnnotations": [
+            { "start": 0, "end": 1, "surface": "は", "ttsAlias": "わ" }
+          ]
+        },
+        { "locale": "ru-RU", "text": " обозначает тему." }
+      ],
+      "writtenParticles": ["は"],
+      "expectedReadings": ["わ"]
+    }
+  ]
+}
