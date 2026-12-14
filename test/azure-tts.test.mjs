@@ -31,12 +31,13 @@ test('three fixed voices, standard Svetlana, Japanese reading/rate and escaped X
  assert.match(utteranceSSML(ja('c','質問',{voice:'speaker-b'})),/ja-JP-KeitaNeural/);
 });
 test('display furigana does not alter speech fragments or SSML',()=>{
- const plain={utterances:[ja('a','日本語を学びます。')]};
- const annotated={utterances:[ja('a','日本語を学びます。',{readingAnnotations:[
+ const plain={utterances:[ja('a','日本語を学びます。',{reading:'にほんごをまなびます。'})]};
+ const annotated={utterances:[ja('a','日本語を学びます。',{reading:'にほんごをまなびます。',readingAnnotations:[
   {start:0,end:3,surface:'日本語',kana:'にほんご'}
  ]})]};
  assert.deepEqual(planFragments(annotated),planFragments(plain));
  assert.equal(utteranceSSML(annotated.utterances[0]),utteranceSSML(plain.utterances[0]));
+ assert.match(utteranceSSML(annotated.utterances[0]),/にほんごをまなびます。/);
 });
 test('Masha profile uses one encouraging Russian voice while keeping Japanese SSML unchanged',()=>{
  const m=utteranceSSML(ru('a','Привет & <мир>'),MASHA_PROFILE);

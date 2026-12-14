@@ -54,7 +54,6 @@ export function validateReadingAnnotations(u, path = 'utterance') {
   if (!Array.isArray(annotations) || annotations.length < 1 || annotations.length > 100)
     return [path + '.readingAnnotations must contain 1–100 annotations'];
   if (u.locale !== 'ja-JP') errors.push(path + '.readingAnnotations require ja-JP');
-  if (u.reading !== undefined) errors.push(path + '.readingAnnotations cannot be combined with reading');
   if (typeof u.text !== 'string') return [...errors, path + '.readingAnnotations require text'];
   const validKana = /^[\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309Aーゝゞヽヾ]+$/u;
   let previousEnd = 0;

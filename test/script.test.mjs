@@ -120,9 +120,12 @@ test('furigana annotations validate author-supplied kana spans independently of 
   const wrongLocale=structuredClone(s);
   wrongLocale.utterances[0].locale='ru-RU';
   assert.ok(validateScript(wrongLocale).some(e=>e.includes('readingAnnotations require ja-JP')));
-  const conflictingReading=structuredClone(s);
-  conflictingReading.utterances[0].reading='たべる。';
-  assert.ok(validateScript(conflictingReading).some(e=>e.includes('cannot be combined with reading')));
+  const withReading=structuredClone(s);
+  delete withReading.utterances[0].ttsAnnotations;
+  withReading.utterances[0].reading='たべる。';
+  assert.deepEqual(validateScript(withReading),[]);
+  withReading.utterances[0].ttsAnnotations=s.utterances[0].ttsAnnotations;
+  assert.ok(validateScript(withReading).some(e=>e.includes('.ttsAnnotations cannot be combined with reading')));
   const empty=structuredClone(s);
   empty.utterances[0].readingAnnotations=[];
   assert.ok(validateScript(empty).some(e=>e.includes('must contain 1–100 annotations')));

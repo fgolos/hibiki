@@ -36,7 +36,7 @@ Audit every utterance before submitting the script through MCP, check exact orde
 
 Japanese utterances may include an optional `readingAnnotations` array. Each entry is `{ "start": 0, "end": 3, "surface": "日本語", "kana": "にほんご" }`: offsets are zero-based, half-open UTF-16 positions in the exact canonical `text`; `surface` must equal that span; entries are ordered, non-overlapping and in bounds. A range cannot split a surrogate pair. `surface` may include mixed kanji/kana and punctuation; `kana` must contain Japanese hiragana or katakana (including their combining voicing marks and iteration/prolonged-sound marks). The UI renders semantic ruby without changing source text or audio.
 
-Authors supply and review each reading in context. Structural validation confirms the annotation matches the source and kana character set, not that the reading is linguistically correct. Do not combine display annotations with the whole-utterance spoken `reading` override. `readingAnnotations` stays distinct from speech-only `ttsAnnotations`; no automatic annotation or historical backfill is performed. The browser-wide show/hide preference is stored locally and defaults to showing furigana.
+Authors supply and review each reading in context. Structural validation confirms the annotation matches the source and kana character set, not that the reading is linguistically correct. Display annotations may coexist with the whole-utterance spoken `reading` override. `readingAnnotations` stays distinct from speech-only `ttsAnnotations`; no automatic annotation or historical backfill is performed. The browser-wide show/hide preference is stored locally and defaults to showing furigana.
 
 ## Adaptive recall authoring
 

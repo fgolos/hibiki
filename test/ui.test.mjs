@@ -1007,4 +1007,27 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  transcript=card.children.find(child=>child.className==='transcript');
  assert.equal(transcript.children[0].children.some(child=>child.tag==='button'),false);
  assert.equal(transcript.children[1].children[0].textContent,'古いスクリプト。');
+
+ const canonical='😀日本語を学ぶ。';
+ const malformed=[
+  [{start:2,end:5,surface:'違う',kana:'にほんご'}],
+  [{start:2,end:5,surface:'日本語',kana:'にほんご'},{start:3,end:4,surface:'本',kana:'ほん'}],
+  [{start:5,end:6,surface:'を',kana:'を'},{start:2,end:3,surface:'日',kana:'に'}],
+  [{start:1,end:3,surface:canonical.slice(1,3),kana:'に'}],
+  [{start:2,end:99,surface:'日本語',kana:'にほんご'}],
+  [{start:2,end:5,surface:'日本語',kana:'invalid'}],
+  [{start:2,end:5,surface:'日本語',kana:'にほんご',extra:true}],
+  [],
+  [null],
+  {length:1}
+ ];
+ for(const readingAnnotations of malformed){
+  response={...response,script:{utterances:[{id:'bad',locale:'ja-JP',text:canonical,readingAnnotations}]}};
+  card=await render();
+  assert.ok(card,'invalid annotations do not prevent episode display');
+  transcript=card.children.find(child=>child.className==='transcript');
+  assert.equal(transcript.children[1].children[0].textContent,canonical);
+  assert.equal(transcript.children[1].children[0].children.length,0);
+  assert.ok(transcript.children.some(child=>child.textContent?.includes('фуриганы недоступны')));
+ }
 });

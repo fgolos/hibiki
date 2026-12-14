@@ -102,6 +102,15 @@ test('SDK SSML matches experiment C voice nesting for escaped Russian and Japane
     '<voice name="ja-JP-KeitaNeural"><bookmark mark="b_1_s"/><prosody rate="-12%">あした</prosody><bookmark mark="b_1_e"/></voice>'+
     '</speak>');
 });
+test('display furigana does not alter SDK SSML with a whole-utterance reading',()=>{
+  const plain={version:1,title:'Reading',categories:[],utterances:[
+    {id:'ja',locale:'ja-JP',text:'日本語。',reading:'にほんご。'}
+  ]};
+  const annotated=structuredClone(plain);
+  annotated.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
+  assert.equal(planSdkRequests(annotated)[0].ssml,planSdkRequests(plain)[0].ssml);
+  assert.match(planSdkRequests(annotated)[0].ssml,/にほんご。/);
+});
 test('SDK wraps pronunciation annotations inside unchanged utterance bookmarks',()=>{
   const s={version:1,title:'Pronunciation',categories:[],learnerProficiency:'beginner',utterances:[
     {id:'cue',locale:'ru-RU',text:'Это замок.',adaptiveDifficulty:'standard',expectedAnswerId:'answer',
