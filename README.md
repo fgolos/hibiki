@@ -43,7 +43,7 @@ Use Node.js 22 or newer for local development and deployment; the pinned Speech 
 
 - [Project handoff / local VS Code setup](docs/continuation.md): current checkpoint, tested local mock mode, restart instructions.
 - [AGENTS.md](AGENTS.md): durable working rules for ChatGPT, Copilot, and other coding agents.
-- [MVP tracker #1 (closed)](https://github.com/fgolos/hibiki/issues/1), [UX feedback inbox #2](https://github.com/fgolos/hibiki/issues/2), and [Production promotion plan #10](https://github.com/fgolos/hibiki/issues/10).
+- [MVP tracker #1 (closed)](https://github.com/fgolos/hibiki/issues/1), [UX feedback inbox #2](https://github.com/fgolos/hibiki/issues/2), [Japanese pronunciation and bilingual speech #33](https://github.com/fgolos/hibiki/issues/33), and [Production promotion plan #10](https://github.com/fgolos/hibiki/issues/10).
 
 ### Local UI modes
 
