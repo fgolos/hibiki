@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from '../ui.mjs';
+import {transcriptAtTime} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
@@ -22,7 +23,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
@@ -155,6 +156,149 @@ test('preserve a nonmatching Russian prompt and Japanese translation',()=>{
  const answer={id:'answer',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра лечу в Японию.'};
  const out=transcriptBlocks([prompt,answer]);
  assert.equal(out[1].translation,answer.translation);
+});
+
+function timedEpisode(){
+ const utterances=[
+  {id:'ja',locale:'ja-JP',text:'日本語',translation:'Перевод.'},
+  {id:'ru',locale:'ru-RU',text:'Перевод. Объяснение.'},
+  {id:'next',locale:'ja-JP',text:'次'}
+ ];
+ return {id:'episode',revision:2,active_revision:1,audio_timeline_revision:1,audioUrl:'/audio',
+  script:{utterances:[]},active_script:{utterances},
+  audio_timeline:{version:1,sampleRate:100,totalFrames:500,audioSha256:'a'.repeat(64),segments:[
+   {utteranceId:'ja',startFrame:10,speechEndFrame:100,cueEndFrame:110,endFrame:150},
+   {utteranceId:'ru',startFrame:160,speechEndFrame:200,cueEndFrame:200,endFrame:200},
+   {utteranceId:'next',startFrame:200,speechEndFrame:300,cueEndFrame:300,endFrame:350}
+  ]}};
+}
+test('timeline boundaries include cue and pause, but not gaps or the following utterance',()=>{
+ const episode=timedEpisode(), timeline=transcriptTimeline(episode);
+ assert.ok(timeline);
+ assert.deepEqual(transcriptBlocks(episode.active_script.utterances)[0].utteranceIds,['ja','ru']);
+ for(const [time,id] of [[0,null],[.1,'ja'],[1,'ja'],[1.1,'ja'],[1.499,'ja'],[1.5,null],[1.6,'ru'],[2,'next'],[3.5,null],[5,null]]){
+  assert.equal(transcriptAtTime(timeline,time),id,`at ${time}`);
+ }
+});
+test('timeline navigation rejects missing, malformed, incomplete or stale timing',()=>{
+ const mutations=[
+  e=>{e.audio_timeline=null},
+  e=>{e.audioUrl=null},
+  e=>{e.active_revision=3},
+  e=>{e.audio_timeline.revision=2},
+  e=>{e.active_script=null},
+  e=>{e.audio_timeline.audioSha256='bad'},
+  e=>{e.audio_timeline.sampleRate=0},
+  e=>{e.audio_timeline.segments.pop()},
+  e=>{e.audio_timeline.segments[0].utteranceId='wrong'},
+  e=>{e.audio_timeline.segments[0].speechEndFrame=9},
+  e=>{e.audio_timeline.segments[1].startFrame=149},
+  e=>{e.audio_timeline.segments[2].endFrame=501},
+  e=>{e.active_script.utterances[1].id='ja'}
+ ];
+ for(const mutate of mutations){const episode=timedEpisode();mutate(episode);assert.equal(transcriptTimeline(episode),null)}
+});
+test('navigation seeks, highlights while paused, follows, suspends and cleans up',async()=>{
+ class Target {
+  constructor(){this.listeners={};this.attributes={};this.hidden=true;this.disabled=false;this.scrolls=[]}
+  addEventListener(type,handler){(this.listeners[type]??=[]).push(handler)}
+  removeEventListener(type,handler){this.listeners[type]=(this.listeners[type]||[]).filter(fn=>fn!==handler)}
+  emit(type,event={}){for(const handler of [...(this.listeners[type]||[])])handler(event)}
+  setAttribute(key,value){this.attributes[key]=value}
+  removeAttribute(key){delete this.attributes[key]}
+  getBoundingClientRect(){return {top:900,bottom:950}}
+  scrollIntoView(options){this.scrolls.push(options)}
+ }
+ const episode=timedEpisode(),timeline=transcriptTimeline(episode);
+ const buttons=new Map(timeline.segments.map(segment=>[segment.utteranceId,new Target()]));
+ const audio=new Target();Object.assign(audio,{currentTime:0,duration:NaN,paused:true,play(){this.paused=false;this.emit('play');return Promise.resolve()}});
+ const window=new Target();Object.assign(window,{innerHeight:500,document:{documentElement:{},body:{}}});
+ const resume=new Target(),failures=[];
+ const navigation=configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure:reason=>failures.push(reason)});
+ assert.ok([...buttons.values()].every(button=>button.disabled));
+ buttons.get('ru').emit('click');
+ assert.equal(audio.currentTime,0);
+ audio.duration=5;audio.emit('loadedmetadata');
+ assert.ok([...buttons.values()].every(button=>!button.disabled));
+ buttons.get('ru').emit('click');
+ assert.equal(audio.currentTime,1.6);
+ assert.equal(buttons.get('ru').attributes['aria-current'],'true');
+ assert.deepEqual(buttons.get('ru').scrolls,[{block:'nearest',behavior:'auto'}]);
+ window.emit('touchmove');
+ assert.equal(resume.hidden,false);
+ audio.currentTime=2;audio.emit('timeupdate');
+ assert.equal(buttons.get('ru').attributes['aria-current'],undefined);
+ assert.equal(buttons.get('next').attributes['aria-current'],'true');
+ assert.equal(buttons.get('next').scrolls.length,0);
+ resume.emit('click');
+ assert.equal(resume.hidden,true);
+ assert.equal(buttons.get('next').scrolls.length,1);
+ audio.paused=true;audio.currentTime=1.1;audio.emit('seeking');
+ assert.equal(buttons.get('ja').attributes['aria-current'],'true');
+ assert.equal(buttons.get('ja').scrolls.length,0);
+ audio.duration=6;audio.emit('loadedmetadata');
+ assert.deepEqual(failures,['timing-unavailable']);
+ assert.ok([...buttons.values()].every(button=>button.disabled));
+ assert.equal(buttons.get('ja').attributes['aria-current'],undefined);
+ window.emit('wheel');
+ assert.equal(resume.hidden,true);
+ navigation.clear();
+ assert.ok(Object.values(window.listeners).every(list=>list.length===0));
+});
+
+test('grouped controls retain both IDs and keep the old timeline until explicit revision refresh',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=5}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  removeAttribute(name){delete this.attributes[name]}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  emit(event){for(const handler of [...(this.listeners[event]||[])])handler({target:this})}
+  getBoundingClientRect(){return {top:0,bottom:10}}
+  scrollIntoView(){}
+  play(){this.paused=false;this.emit('play');return Promise.resolve()}
+  pause(){this.paused=true}
+  load(){}
+ }
+ const host=new Element('section'),window=new Element('window'),timers=[];
+ window.navigator={};window.innerHeight=500;window.document={documentElement:{},body:{}};
+ const initial=timedEpisode();initial.title='Episode';initial.status='running';initial.categories=[];
+ initial.render_progress={revision:2,status:'running',stage:'synthesizing',progress_version:1};
+ const latest=structuredClone(initial);latest.active_revision=2;latest.audio_timeline_revision=2;
+ latest.status='ready';latest.audioUrl='/new-audio';latest.active_script=null;
+ latest.script=structuredClone(initial.active_script);
+ latest.render_progress={revision:2,status:'ready',stage:'ready',progress_version:2};
+ let calls=0;
+ const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+ runInNewContext(html,{
+  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},window,location:{hash:'#episode'},
+  fetch:async()=>({ok:true,json:async()=>++calls===1?initial:latest}),
+  setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children[1], player=card.children.find(child=>child.tag==='audio');
+ const transcript=card.children.find(child=>child.className==='transcript');
+ const grouped=transcript.children[1];
+ assert.deepEqual(grouped.children.map(child=>child.attributes['data-utterance-id']),['ja','ru']);
+ grouped.children[1].emit('click');
+ assert.equal(player.currentTime,1.6);
+ assert.equal(player.paused,false);
+ await timers.shift()();
+ assert.equal(player.src,'/audio');
+ assert.equal(player.currentTime,1.6);
+ assert.equal(grouped.children[1].attributes['aria-current'],'true');
+ const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ assert.equal(refresh.hidden,false);
+ await refresh.onclick();
+ const newCard=host.children[1],newPlayer=newCard.children.find(child=>child.tag==='audio');
+ assert.equal(newPlayer.src,'/new-audio');
+ assert.equal(newPlayer.paused,true);
 });
 
 class FakeAudio {
@@ -389,11 +533,11 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(_name,handler){hashchange=handler}},
-    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  location.hash='#episode-b';
@@ -419,8 +563,8 @@ test('running detail without a job starts UI polling without replacing active au
  const location={hash:'#episode-a'};
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler},setTimeout(){},clearTimeout(){}},
     setTimeout(){},clearTimeout(){},location,
@@ -428,7 +572,7 @@ test('running detail without a job starts UI polling without replacing active au
       id:'episode-a',revision:2,status:'running',active_revision:1,title:'Episode A',
       categories:[],audioUrl:'/audio-v1',script:{utterances:[]}
     })}),
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
@@ -475,14 +619,14 @@ test('initial render automatically mounts the first playable revision',async()=>
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(){}},
     location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(host.children[1].children.some(child=>child.tag==='audio'),false);
@@ -535,13 +679,13 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const poll=[...timers.values()][0];
@@ -581,12 +725,12 @@ test('revision changes show an explicit refresh action instead of replacing epis
  })});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},
     location:{hash:'#episode-a'},
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  audioElement.emit('error');
@@ -636,14 +780,14 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  fetch.calls=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;');
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
  runInNewContext(html,{
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{navigator:{},addEventListener(){}},location,fetch,
   setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
   clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children[1], oldPlayer=players[0];
@@ -691,8 +835,8 @@ test('ready active revision does not offer a redundant refresh action',async()=>
  let nextTimer=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;');
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
  runInNewContext(html,{
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
@@ -704,7 +848,7 @@ test('ready active revision does not offer a redundant refresh action',async()=>
   })}),
   setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
   clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const poll=[...timers.values()][0];
@@ -744,12 +888,12 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const original=players[0];

@@ -2,7 +2,15 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: #40 web DEV deployment
+## Current checkpoint: #19 offline implementation
+
+- On branch `fgolos/issue-19-interactive-transcript`, the reviewed #40 DEV deployment checkpoint was committed as `6d2722c`. The #19 implementation is uncommitted and awaiting owner review and explicit commit approval; no PR or deployment yet.
+- Transcript navigation uses the active revision's stored timeline and script. Grouped utterances retain individual controls; cue and pause frames highlight their preceding utterance, while gaps have no highlight. Following pauses on manual scroll and resumes by button; scrolling is instantaneous. Missing, invalid, stale or duration-mismatched timing disables navigation rather than estimating it. Bookmark-derived speech boundaries remain estimates, not phonetic ground truth.
+- Offline `npm test` passed 184/184. A local silent mock with synthetic timing and byte-range audio was tested in desktop Chrome at a mobile-sized viewport: keyboard activation sought and played, highlighting changed, wheel scrolling suspended following, and reduced motion was enabled. This is not iPhone or screen-reader acceptance.
+- Next: review the changes and explicitly approve the feature commit before pushing and opening a PR. Later owner checks: iPhone tap, keyboard/accessibility, manual scrolling and reduced motion; #40 first-player and revision-transition acceptance with mocks or a naturally occurring render. No live TTS, episode mutations, deployment, or Production changes were performed.
+- Protected DEV web Preview remains https://hibiki-dev-fgolos.vercel.app/; this local implementation is not deployed there. Issues: [#19](https://github.com/fgolos/hibiki/issues/19), [#40](https://github.com/fgolos/hibiki/issues/40).
+
+## Previous checkpoint: #40 web DEV deployment
 
 - [#43](https://github.com/fgolos/hibiki/pull/43) merged as `7323431010891aa50af2f17b079b3619b4331fee`; [#40](https://github.com/fgolos/hibiki/issues/40) is closed. `npm test` passed 180/180 on the merged commit.
 - The protected web DEV alias https://hibiki-dev-fgolos.vercel.app/ targets web-only Preview `dpl_273KsbLniPCSWoiwwPjZy2KgHncX` (https://hibiki-pakua6eti-fgolos.vercel.app/), READY, from a hash-verified allowlisted artifact of that commit. Vercel reports only the `api/library` function. Anonymous `/`, `/ui.mjs`, and `/api/library` redirect to Vercel SSO; project SSO remains enabled and reports zero bypass entries. The MCP DEV alias remains on `dpl_26YzUQ8q1mDydsne6CgcRJHv3n6t`. Previous web target `dpl_U7nH3pZowFrw4EK7iWJKU7GUZTVg` remains available for rollback.

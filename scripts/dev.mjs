@@ -1,5 +1,6 @@
 // Local, read-only UI preview. The mock is the default; Preview mode is opt-in.
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -28,6 +29,16 @@ wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
 wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
 wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
 wav.write('data', 36); wav.writeUInt32LE(bytes, 40);
+// Synthetic positions exercise navigation against the silent offline fixture only.
+const mockTimeline = {
+  version:1, sampleRate:rate, totalFrames:bytes/2,
+  audioSha256:createHash('sha256').update(wav).digest('hex'),
+  segments:lesson.utterances.map((utterance,index)=>{
+    const startFrame=index*bytes/2/lesson.utterances.length;
+    const endFrame=(index+1)*bytes/2/lesson.utterances.length;
+    return {utteranceId:utterance.id,startFrame,speechEndFrame:endFrame,cueEndFrame:endFrame,endFrame};
+  })
+};
 
 function ipv4Number(address) {
   if (!isIPv4(address)) return null;
@@ -159,7 +170,7 @@ export function createDevServer({ env = process.env, preview, htmlPath, uiPath, 
         const requested = url.searchParams.get('id');
         if (!requested) return json(200, { episodes: [metadata] });
         if (requested !== id) return json(404, { error: 'Episode unavailable' });
-        return json(200, { ...metadata, script: lesson, audioUrl: '/mock-audio.wav' });
+        return json(200, { ...metadata, script: lesson, audio_timeline: mockTimeline, audio_timeline_revision:1, audioUrl: '/mock-audio.wav' });
       }
       if (previewReady?.error) return json(503, { error: previewReady.error });
       try {
@@ -224,8 +235,18 @@ export function createDevServer({ env = process.env, preview, htmlPath, uiPath, 
     }
     if (url.pathname === '/mock-audio.wav') {
       if (previewMode) return json(404, { error: 'Not found' });
-      res.writeHead(200, { 'Content-Type':'audio/wav', 'Content-Length':wav.length, 'Cache-Control':'no-store' });
-      res.end(req.method === 'HEAD' ? undefined : wav);
+      const range=req.headers.range;
+      const match=range?.match(/^bytes=(\d+)-(\d*)$/);
+      const start=match?Number(match[1]):0;
+      const end=match&&match[2]?Math.min(Number(match[2]),wav.length-1):wav.length-1;
+      if(range&&(!match||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=wav.length)){
+        res.writeHead(416,{'Content-Range':`bytes */${wav.length}`});
+        return res.end();
+      }
+      const headers={'Content-Type':'audio/wav','Content-Length':end-start+1,'Accept-Ranges':'bytes','Cache-Control':'no-store'};
+      if(range)headers['Content-Range']=`bytes ${start}-${end}/${wav.length}`;
+      res.writeHead(range?206:200,headers);
+      res.end(req.method === 'HEAD' ? undefined : wav.subarray(start,end+1));
       return;
     }
     return json(404, { error: 'Not found' });
