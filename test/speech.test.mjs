@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderGrant,renderSpeech,validateRenderPlan} from '../src/speech.mjs';
+import {renderGrant,renderSpeech,requireRenderGrant,validateRenderPlan} from '../src/speech.mjs';
 import {LIMITS,SPEECH_PROFILE,MASHA_PROFILE} from '../src/azure-tts.mjs';
 
 const id='test-episode',revision=2;
@@ -12,6 +12,11 @@ test('new profile requires freshly authorized exact episode/revision on Preview 
  assert.equal(renderGrant(approved,'other',revision),null);
  assert.equal(renderGrant(approved,id,1),null);
  assert.equal(renderGrant({VERCEL_ENV:'preview',HIBIKI_VOICE_SAMPLE_GRANTS:JSON.stringify([{id,revision,profile:'azure-masha-mai-encouraging'}])},id,revision),null);
+});
+test('required grant must match the requested render profile',()=>{
+ assert.equal(requireRenderGrant(approved,id,revision,SPEECH_PROFILE).profile,SPEECH_PROFILE);
+ assert.throws(()=>requireRenderGrant({...approved,HIBIKI_RENDER_PROFILE:MASHA_PROFILE},id,revision,SPEECH_PROFILE),/exact Preview render grant unavailable/);
+ assert.throws(()=>requireRenderGrant(approved,id,revision,MASHA_PROFILE),/exact Preview render grant unavailable/);
 });
 test('renderer requires explicit new grant and rejects unsupported scripts without provider calls',async()=>{
  const script={utterances:[{id:'1',locale:'ru-RU',text:'Привет'}]};

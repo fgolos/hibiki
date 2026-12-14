@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hash } from './mcp-auth.mjs';
 import { planFragments,renderAzureFragments,REQUEST_INTERVAL_MS } from './azure-tts.mjs';
+import { requireRenderGrant } from './speech.mjs';
 import { combineWav,readWav } from './wav.mjs';
 import { renderSdkRequests,SDK_TRANSPORT,SDK_LIMITS,planSdkRequests } from './azure-sdk-tts.mjs';
 import { applyAdaptivePauses,bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
@@ -66,6 +67,7 @@ function deadlineOperation(deadline,operation,controller=new AbortController()){
 export async function renderBatch(sql,id,revision,index,{env=process.env,storage=audioStorage,render=renderAzureFragments,renderSdk=renderSdkRequests,wait=sleep,
   stepTimeoutMs=LONG_RENDER_LIMITS.maxProcessingMs,sdkWindowMs,cooldownOverrideMs}={}){
   ensurePreview(env);
+  requireRenderGrant(env,id,revision,LONG_RENDER_LIMITS.profile);
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxProcessingMs)
     throw Error('Invalid render batch timeout');
   if(sdkWindowMs!==undefined&&(renderSdk===renderSdkRequests||!Number.isInteger(sdkWindowMs)||sdkWindowMs<1))

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {longRenderPlan} from '../src/long-render-plan.mjs';
+import {SPEECH_PROFILE,MASHA_PROFILE} from '../src/azure-tts.mjs';
 import {SDK_TRANSPORT,planSdkRequests} from '../src/azure-sdk-tts.mjs';
 import {assembleBookmarkedWav} from '../src/audio-timeline.mjs';
 import {claimRenderJob,claimRenderBatch,updateRenderProgress} from '../src/long-render-jobs.mjs';
@@ -13,7 +14,7 @@ import {hash} from '../src/mcp-auth.mjs';
 
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const other='450f22e6-64f0-4879-9741-6c7d93c2ac28';
-const env={VERCEL_ENV:'preview'};
+const env={VERCEL_ENV:'preview',HIBIKI_RENDER_PROFILE:SPEECH_PROFILE,HIBIKI_RENDER_EPISODE_ID:id,HIBIKI_RENDER_REVISION:'2'};
 const script={version:1,title:'Lesson',categories:[],utterances:[
  {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
  {id:'b',locale:'ja-JP',text:'日本語。'}
@@ -86,6 +87,21 @@ test('worker refuses to synthesize when the persisted approval plan fingerprint 
   assert.equal(rows[0].active_revision,1);
   assert.equal(rows[0].status,'running');
   assert.equal(rows[0].stage,'unknown');
+ }finally{await db.close();}
+});
+test('worker requires the exact Preview grant before claiming a synthesis batch',async()=>{
+ const {db,sql,script:s}=await setup();
+ try{
+  await claimRenderJob(sql,id,2,s,longRenderPlan(s));
+  const before=(await sql`SELECT started_batch,stage,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  let calls=0;
+  await assert.rejects(renderBatch(sql,id,2,0,{
+   env:{...env,HIBIKI_RENDER_REVISION:'3'},
+   render:async()=>{calls++;}
+  }),/exact Preview render grant unavailable/);
+  const job=(await sql`SELECT started_batch,stage,progress_version FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  assert.equal(calls,0);
+  assert.deepEqual(job,before);
  }finally{await db.close();}
 });
 test('finalizer refuses to publish audio when the persisted approval plan fingerprint changes',async()=>{
@@ -626,6 +642,30 @@ test('prepared approval starts the exact revision once and rejects changed or mi
   assert.equal(starts,1);
  }finally{await db.close();}
 });
+test('workflow start requires an exact episode, revision, and profile grant before claiming',async()=>{
+ const {db,sql}=await setup();
+ const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
+ let starts=0;
+ const plan=await libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{starts++;}})
+  .prepare_render({id,revision:2,transport:SDK_TRANSPORT});
+ try{
+  for(const grant of [
+   {...preview,HIBIKI_RENDER_EPISODE_ID:other},
+   {...preview,HIBIKI_RENDER_REVISION:'3'},
+   {...preview,HIBIKI_RENDER_PROFILE:MASHA_PROFILE}
+  ]){
+   const ops=libraryOps(sql,{env:grant,origin:'https://example.test',startLongRender:async()=>{starts++;}});
+   await assert.rejects(ops.render_episode({
+    id,revision:2,transport:SDK_TRANSPORT,planFingerprint:plan.planFingerprint
+   }),/exact Preview render grant unavailable/);
+  }
+  const row=(await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0];
+  const jobs=(await sql`SELECT count(*)::int AS count FROM render_jobs`)[0];
+  assert.equal(starts,0);
+  assert.equal(row.status,'queued');
+  assert.equal(jobs.count,0);
+ }finally{await db.close();}
+});
 test('SDK transport selection is fingerprinted and REST remains the default',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
@@ -664,7 +704,7 @@ test('explicit SDK selection cannot fall through to the legacy REST renderer',as
 test('an uncertain workflow start never frees the job for another render',async()=>{
  const {db,sql}=await setup();
  const preview={...env,HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
- const ops=libraryOps(sql,{env:preview,origin:'https://example.test',startLongRender:async()=>{throw Error('timeout');}});
+ const ops=libraryOps(sql,{env:preview,origin:'https://example.test',authorizeRender:()=>({profile:SPEECH_PROFILE}),startLongRender:async()=>{throw Error('timeout');}});
  try{
   const plan=await ops.prepare_render({id,revision:2});
   await assert.rejects(ops.render_episode({id,revision:2,planFingerprint:plan.planFingerprint}),/outcome unknown/);

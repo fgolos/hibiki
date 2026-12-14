@@ -2,7 +2,16 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Issue #21 adaptive recall implementation (2026-12-14)
+## Current status: Issue #21 acceptance and render-grant review (2026-12-14)
+
+- The owner listened to revision 5 and accepted the adaptive recall pause duration and distribution. This does not accept Japanese pronunciation or other speech quality; no revision or render was requested. See the [owner acceptance](https://github.com/fgolos/hibiki/issues/21#issuecomment-7695402826) and [render report](https://github.com/fgolos/hibiki/issues/21#issuecomment-7694953497). Revision 5 remains active/ready at 230,159 ms; revision 4 remains ready with audio at 232,659 ms. [Play revision 5](https://hibiki-dev-fgolos.vercel.app/#bc2b325b-851d-4a5f-8099-c0ccde90577e).
+- Review found that the long-render Workflow did not enforce the exact Preview render grant. The focused fix on `fgolos/issue-21-render-grant` requires the exact episode/revision/profile before Workflow job claim and again before every synthesis batch. Full offline `npm test` passes 147/147. Code and relevant documentation remain uncommitted for owner review; [#21](https://github.com/fgolos/hibiki/issues/21) stays open until the safety fix is merged.
+- The MCP alias uses clean guarded Preview `dpl_9seixvCLgLkBKJUwrmYA2bNwE2TU`. The one-shot grant deployment was removed; Preview project-level `HIBIKI_RENDER_*` variables are absent. Previous Ready deployments `dpl_HtPm6YztbQ3AD9BbMjctjwH9s6Qs` and `dpl_F3fAJWEDwiNat2mgE1HbSc18V6G9` remain preserved. The web alias, Production and schema were not changed.
+- New high-priority [#33](https://github.com/fgolos/hibiki/issues/33) tracks systemic Japanese pronunciation and bilingual speech quality. It is distinct from [#7](https://github.com/fgolos/hibiki/issues/7)'s MAI silence investigation and [#20](https://github.com/fgolos/hibiki/issues/20)'s furigana feature. The teaching protocol now expressly prohibits Cyrillic transliteration; #33 records the recommended reusable contract, alternatives, benchmark and an unapproved minimal live comparison. No architecture implementation or new live TTS has occurred.
+
+## Historical checkpoint: Issue #21 adaptive recall implementation (2026-12-14)
+
+This records the pre-render implementation state and is superseded by the current status above.
 
 - The owner approved the deterministic timing policy in [#21](https://github.com/fgolos/hibiki/issues/21#issuecomment-7693040166). Implementation is committed and pushed on `fgolos/issue-21-adaptive-timing` in open [PR #32](https://github.com/fgolos/hibiki/pull/32), targeting `main`; it has not been deployed.
 - MCP create/revise schemas accept `learnerProficiency`, `adaptiveDifficulty` and a forward `expectedAnswerId` link. When adaptive timing is active, the SDK plan fingerprints the policy version/constants, cue/answer links, difficulty, proficiency and a conservative 10-second-per-cue duration reserve. An authored `pauseAfterMs`, including zero, takes precedence exactly and disables adaptation for that cue. REST plans fail explicitly.

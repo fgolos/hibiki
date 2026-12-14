@@ -1,6 +1,6 @@
 import { catalog } from './catalog.mjs';
 import { validateScript } from './script.mjs';
-import { renderSpeech,renderGrant,validateRenderPlan } from './speech.mjs';
+import { renderSpeech,renderGrant,requireRenderGrant,validateRenderPlan } from './speech.mjs';
 import { audioStorage } from './storage.mjs';
 import { createRenderApproval,verifyRenderApproval } from './long-render-plan.mjs';
 import { claimRenderJob,markRenderUnknown } from './long-render-jobs.mjs';
@@ -50,6 +50,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderSpeech,stora
         if(!latest||latest.revision!==revision)throw Error('Revision conflict: read the latest episode');
         if(latest.status!=='queued')return publicRow(latest);
         const plan=verifyRenderApproval(env,planFingerprint,id,revision,latest.script,transport);
+        requireRenderGrant(env,id,revision,plan.profile,authorizeRender);
         await claimRenderJob(sql,id,revision,latest.script,plan);
         try{await startLongRender(id,revision,plan.batches);}
         catch{
