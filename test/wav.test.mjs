@@ -15,7 +15,11 @@ test('response cue is a quiet 56 ms tone before the exact authored pause',()=>{
  assert.ok(data.subarray((firstClipSamples+cueSamples)*frameBytes,(firstClipSamples+cueSamples+pauseSamples)*frameBytes).every(b=>b===0));
  assert.ok(data.subarray((firstClipSamples+cueSamples+pauseSamples)*frameBytes).every(b=>b===1));
 });
-test('response cue requires a positive pause',()=>assert.throws(()=>combineWav([{bytes:wav(),responseCueBeforePause:true}]),/Invalid response cue/));
+test('response cue preserves an explicit zero pause',()=>{
+ const {bytes,durationMs}=combineWav([{bytes:wav(),pauseAfterMs:0,responseCueBeforePause:true},{bytes:wav()}]);
+ assert.equal(durationMs,256);
+ assert.ok(readWav(bytes).data.subarray((800+448)*2).every(b=>b===1));
+});
 test('response cue rejects non-boolean values',()=>assert.throws(()=>combineWav([{bytes:wav(),pauseAfterMs:300,responseCueBeforePause:null}]),/Invalid response cue/));
 test('reject invalid audio instead of publishing',()=>assert.throws(()=>combineWav([{bytes:Buffer.from('not audio')}]),/WAV/));
 test('first original lesson passes script validation',()=>assert.deepEqual(validateScript(script),[]));

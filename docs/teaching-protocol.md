@@ -16,7 +16,36 @@
 - Example: contrast a neutral announcement of travel plans with the same fact offered as context for an open suitcase. Explain what changed and what did not; acknowledge both forms can be grammatical.
 - Verify context-specific kanji readings; use a reading override only if necessary. Verify Russian lexical stress (e.g. е́ду vs еду́) and prefer natural unambiguous rephrasing if an engine misreads a word. Do not claim pitch accent or pronunciation validation from text alone.
 - State tasks clearly, give realistic answer pauses and model responses *after* the pause. Repetition has a learning purpose, not a mechanical quota.
-- Mark only learner-response pauses with `responseCueBeforePause: true`; leave ordinary transitions unmarked. Hibiki places the short cue before the authored response window.
+- Mark only learner-response pauses with `responseCueBeforePause: true`; leave ordinary transitions unmarked. Hibiki places the short cue before the response window.
+
+## Adaptive recall authoring
+
+- For an adaptive response window, set script-level `learnerProficiency` to `beginner`, `intermediate` or `advanced`. On the spoken cue, set `adaptiveDifficulty` to `easy`, `standard` or `hard` and `expectedAnswerId` to the ID of a different, later spoken answer utterance. Omit `pauseAfterMs` on that cue. Use `responseCueBeforePause: true` when the audible learner-response cue is wanted.
+- An explicitly authored `pauseAfterMs`, including `0`, takes precedence exactly: no adaptive pause is added. Ordinary fixed pauses and non-adaptive utterances need no adaptive metadata.
+- Select `speech-sdk` when preparing a render with adaptive cues; REST cannot calculate adaptive timing. Hibiki measures the already-synthesized answer between validated SDK bookmarks and inserts the response silence locally, without another TTS request. Bookmark boundaries are provider timing estimates, not exact phonetic alignment; the measured frame count and inserted silence are deterministic. The current policy values are initial heuristics, not listening-calibrated.
+- Example script fragment:
+
+```json
+{
+  "version": 1,
+  "title": "Recall practice",
+  "categories": [],
+  "learnerProficiency": "intermediate",
+  "utterances": [
+    {
+      "id": "cue",
+      "locale": "ru-RU",
+      "text": "Как сказать «завтра»?",
+      "adaptiveDifficulty": "standard",
+      "expectedAnswerId": "answer",
+      "responseCueBeforePause": true
+    },
+    { "id": "answer", "locale": "ja-JP", "text": "明日。" }
+  ]
+}
+```
+
+The implementation is under review in [#32](https://github.com/fgolos/hibiki/pull/32); do not assume it is deployed. Owner listening acceptance needs a separately approved exact Preview plan and render.
 
 ## Before audio generation
 1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.

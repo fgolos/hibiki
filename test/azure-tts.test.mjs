@@ -52,6 +52,18 @@ test('group compatible adjacent utterances, never cross explicit pauses, voice, 
  [['f'],'質問。',0],[['g'],'答え。',500]]);
  assert.equal(script.utterances[4].text,'行きます。');
 });
+test('zero-pause response cue stays at its utterance boundary in REST rendering',async()=>{
+ const fragments=planFragments({utterances:[
+  ru('cue','Вопрос.',{pauseAfterMs:0,responseCueBeforePause:true}),ru('answer','Ответ.')
+ ]});
+ assert.equal(fragments.length,2);
+ let calls=0;
+ const result=await renderAzureFragments(fragments,env,async()=>{calls++;return success(wav());},LIMITS,clock());
+ assert.equal(calls,2);
+ assert.equal(result.durationMs,2056);
+ const data=readWav(result.bytes).data;
+ assert.ok(data.subarray(24000*2,(24000+1344)*2).some(value=>value!==0));
+});
 test('preflight refuses mixed speech, unavailable voices/rates and oversized fragments before any provider request',async()=>{
  const invalid=[
   [ru('a','Сегодня ～んです.')],[ja('a','日本語 и русский')],[ru('a','Привет',{rate:.9})],

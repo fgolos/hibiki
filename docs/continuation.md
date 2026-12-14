@@ -2,19 +2,36 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Hibiki MCP in VS Code (2026-12-14)
+## Issue #21 adaptive recall implementation (2026-12-14)
+
+- The owner approved the deterministic timing policy in [#21](https://github.com/fgolos/hibiki/issues/21#issuecomment-7693040166). Implementation is committed and pushed on `fgolos/issue-21-adaptive-timing` in open [PR #32](https://github.com/fgolos/hibiki/pull/32), targeting `main`; it has not been deployed.
+- MCP create/revise schemas accept `learnerProficiency`, `adaptiveDifficulty` and a forward `expectedAnswerId` link. When adaptive timing is active, the SDK plan fingerprints the policy version/constants, cue/answer links, difficulty, proficiency and a conservative 10-second-per-cue duration reserve. An authored `pauseAfterMs`, including zero, takes precedence exactly and disables adaptation for that cue. REST plans fail explicitly.
+- After all planned SDK requests finish, finalization derives each answer's PCM frame span from validated bookmarks, calculates the approved integer policy, and inserts exact 24 kHz silence after the cue into stored PCM. It supports cue/answer spans across batches and makes no additional speech request. The final revision-bound audio timeline records each measured frame count and pause, the approved plan fingerprint, and an outcome fingerprint derived from that plan plus the measured outcomes; the pre-render approval fingerprint is not mutated after synthesis.
+- The offline `npm test` suite passes 144/144. Coverage includes formula examples and bounds, adaptive plan output, explicit-zero cue precedence in REST, MCP field preservation and errors, unchanged provider samples, cross-batch answer measurement, exact timeline shifts, outcome fingerprinting, and failure preserving the prior playable revision.
+- The isolated MCP/Nitro build passed locally with the Vercel preset, compiling 20 steps and one workflow. The Windows build traced `win32-x64` native dependencies and emitted a deprecated Nitro hook warning; it is not Linux runtime or deployment verification.
+- The numeric values remain starting heuristics, not empirically calibrated. No live acoustic boundary validation or owner listening/Preview acceptance has occurred; #21 remains open, and PR #32 uses `Refs #21` so merging does not close it. Next: review the PR, then obtain separate approval for an exact Preview plan/render and owner listening acceptance.
+
+## Issue #18 DEV acceptance (completed 2026-12-14)
+
+- [#18](https://github.com/fgolos/hibiki/issues/18) is closed as completed; this supersedes the older #18 checkpoints below. Active Recall revision 4 was created from revision 3 and rendered once with one SDK request and 44 expected bookmarks. The reported start-to-ready wall time was 30.157968 seconds; audio duration was 232,659 ms.
+- Revision 3 remained active during rendering; revision 4 became ready and active after finalization. Its validated timeline has 22 segments at 24 kHz and 5,583,825 frames. Raw SDK events are not exposed by `get_episode`; no independent raw-event recount or revision-4 listening/UI check was performed. See the [acceptance report](https://github.com/fgolos/hibiki/issues/18#issuecomment-7693040193).
+- The last recorded MCP Preview deployment is `dpl_F3fAJWEDwiNat2mgE1HbSc18V6G9`; `dpl_BmH8cWxWddTxnzAM3sHSekg7dVrv` remains the rollback target. The separately maintained original worktree contains additional uncommitted #18 handoff consolidation; it has not been overwritten.
+
+All checkpoints below are historical snapshots; their then-current acceptance, deployment, issue and next-step statements are superseded by the current status above.
+
+## Earlier Hibiki MCP in VS Code checkpoint (2026-12-14)
 
 - Workspace-root `.mcp.json` configures Hibiki with the `hibiki-copilot` public client ID and Neon as `NeonNative` with the same restricted URL previously in `.vscode/mcp.json`. Neither entry contains credentials.
 - The owner reported a successful `NeonNative` read-only query on project `steep-hat-81587037`, DEV branch `br-flat-hat-bgr0jn4f`, database `hibiki`: `current_database()` returned `hibiki` and `current_user` returned `hibiki_copilot_reader`. The old duplicate configuration was removed after this test. Project scope does not pin the branch; explicitly target DEV and `hibiki` for every database operation.
 - The original Copilot chat remained stuck starting Hibiki after the configuration changed. In a new Copilot chat, the host reported authentication required and then connected/ready; no new browser prompt appeared. The owner reported a successful read-only `list_categories` call. Saved authentication may have been reused; its scope and persistence were not independently verified.
-- No writes, renders, deployments or Production operations were tested. If a changed server stalls in an existing chat, try a new Copilot chat. The active web Preview remains https://hibiki-dev-fgolos.vercel.app/; the MCP alias is https://hibiki-mcp-fgolos.vercel.app/mcp.
+- At this checkpoint, writes, renders and deployments had not yet been tested; see the completed #18 acceptance above. If a changed server stalls in an existing chat, try a new Copilot chat. The last recorded web Preview is https://hibiki-dev-fgolos.vercel.app/; the MCP alias is https://hibiki-mcp-fgolos.vercel.app/mcp.
 
-## Issue #18 Preview OAuth bootstrap fix (2026-12-12)
+## Superseded Issue #18 Preview OAuth bootstrap checkpoint (2026-12-12)
 
 - The unauthenticated `/mcp` challenge now requests `library.read library.write` only in Vercel Preview, allowing a fresh Copilot authorization to include the consented edit scope. OAuth PKCE, consent, token validation and per-tool scope enforcement are unchanged; an existing read-only token still cannot write. Production remains fail-closed and returns the existing unconfigured response.
 - The focused MCP/OAuth regression tests and full offline suite pass (135/135). The code fix is committed locally; deployment and alias update are pending verification. No revision 4, render plan, TTS or Production operation has occurred.
 
-## Issue #18 protected DEV Preview deployed; runtime acceptance blocked (2026-12-12)
+## Superseded Issue #18 protected DEV Preview checkpoint (2026-12-12)
 
 - The verified migration/documentation commit `fdb7463d8256cdf3a44ab6250b67355675fe2705` was the source HEAD. The isolated MCP/Nitro stage was prepared from `scripts/prepare-mcp-build.mjs`; 20 staged source copies were hash-checked against the approved repository implementation, and Vercel's dry run included 22 files. Exactly one source deployment was made: protected Preview `dpl_BmH8cWxWddTxnzAM3sHSekg7dVrv` (`https://hibiki-b44ye2ebz-fgolos.vercel.app`). Vercel built it remotely on Linux (`linux-x64`), using Node.js 26 and the Nitro/Vercel preset. The build completed READY with 20 compiled steps and one registered Workflow. It emitted the flow and webhook Workflow routes; function metadata reports Node.js 26, 2 GB memory and a 300-second timeout. Non-blocking build warnings covered npm's `cache-dir` setting, unallowlisted install scripts and a deprecated Nitro hook.
 - The candidate has no aliases. Read-only inspection confirmed the existing web alias still targets `dpl_U7nH3pZowFrw4EK7iWJKU7GUZTVg` and the MCP alias still targets `dpl_7nZ9fX3Y5jyZE1EyLySCfo3LR7xE`; neither was retargeted. Vercel project SSO remains `all_except_custom_domains`, and a direct unauthenticated request to the candidate redirected to SSO (302).

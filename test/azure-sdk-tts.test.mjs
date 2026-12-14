@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { combineWav, readWav } from '../src/wav.mjs';
-import { assembleBookmarkedWav, combineAudioTimelines, ticksToFrames, validateBookmarkEvents } from '../src/audio-timeline.mjs';
+import { applyAdaptivePauses, assembleBookmarkedWav, combineAudioTimelines, ticksToFrames, validateBookmarkEvents } from '../src/audio-timeline.mjs';
 import { planSdkRequests, renderSdkRequests, SDK_LIMITS } from '../src/azure-sdk-tts.mjs';
 
 const env={AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'offline-test-key'};
@@ -122,6 +122,37 @@ test('bookmarked assembly inserts cue and pause at estimated frames without chan
   assert.ok(output.subarray((2500+1344)*2,(2500+insertedFrames)*2).every(value=>value===0));
   assert.equal(assembled.timeline.segments[0].cueEndFrame,2500+1344);
   assert.equal(assembled.timeline.segments[0].endFrame,2500+insertedFrames);
+});
+
+test('adaptive pause inserts silence after the cue and preserves provider PCM and answer offsets',()=>{
+  const s=script();
+  s.learnerProficiency='intermediate';
+  s.utterances[0]={...s.utterances[0],pauseAfterMs:undefined,adaptiveDifficulty:'standard'};
+  const request=planSdkRequests(s)[0];
+  const base=assembleBookmarkedWav(providerWav(),request.utterances,makeEvents(request),request.index);
+  const pauseFrames=2000*24;
+  const result=applyAdaptivePauses(base.bytes,base.timeline,new Map([['cue',2000]]));
+  const basePcm=readWav(base.bytes).data,updatedPcm=readWav(result.bytes).data;
+  const insertAt=base.timeline.segments[0].endFrame*2;
+  assert.deepEqual(updatedPcm.subarray(0,insertAt),basePcm.subarray(0,insertAt));
+  assert.deepEqual(updatedPcm.subarray(insertAt,insertAt+pauseFrames*2),Buffer.alloc(pauseFrames*2));
+  assert.deepEqual(updatedPcm.subarray(insertAt+pauseFrames*2),basePcm.subarray(insertAt));
+  assert.equal(result.timeline.segments[0].endFrame,base.timeline.segments[0].endFrame+pauseFrames);
+  assert.equal(result.timeline.segments[1].startFrame,base.timeline.segments[1].startFrame+pauseFrames);
+  const combined=combineAudioTimelines([result.timeline],s,result.timeline.totalFrames,result.bytes);
+  assert.equal(combined.answerSpans[0].frames,4000);
+});
+
+test('adaptive pause rejects authored timing and unknown utterances',()=>{
+  const request=planSdkRequests(script())[0];
+  const base=assembleBookmarkedWav(providerWav(),request.utterances,makeEvents(request),request.index);
+  assert.throws(()=>applyAdaptivePauses(base.bytes,base.timeline,new Map([['cue',2000]])),/conflicts with authored timing/);
+  const adaptive=script();
+  adaptive.learnerProficiency='intermediate';
+  adaptive.utterances[0]={...adaptive.utterances[0],pauseAfterMs:undefined,adaptiveDifficulty:'standard'};
+  const adaptiveRequest=planSdkRequests(adaptive)[0];
+  const adaptiveBase=assembleBookmarkedWav(providerWav(),adaptiveRequest.utterances,makeEvents(adaptiveRequest),adaptiveRequest.index);
+  assert.throws(()=>applyAdaptivePauses(adaptiveBase.bytes,adaptiveBase.timeline,new Map([['missing',2000]])),/unknown utterance/);
 });
 
 test('final timeline links an already-synthesized answer span across requests',()=>{
