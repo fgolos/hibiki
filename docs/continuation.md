@@ -4,10 +4,10 @@
 
 ## Current checkpoint: #19 offline implementation
 
-- Branch `fgolos/issue-19-interactive-transcript` contains the #40 DEV deployment checkpoint `6d2722c` and #19 implementation `5d23dd6`. The implementation is not deployed.
+- [PR #44](https://github.com/fgolos/hibiki/pull/44) is open for independent review. It contains the #40 DEV deployment checkpoint `6d2722c` and #19 implementation `5d23dd6`; the implementation is not deployed.
 - Transcript navigation uses the active revision's stored timeline and script. Grouped utterances retain individual controls; cue and pause frames highlight their preceding utterance, while gaps have no highlight. Following pauses on manual scroll and resumes by button; scrolling is instantaneous. Missing, invalid, stale or duration-mismatched timing disables navigation rather than estimating it. Bookmark-derived speech boundaries remain estimates, not phonetic ground truth.
 - Offline `npm test` passed 184/184. A local silent mock with synthetic timing and byte-range audio was tested in desktop Chrome at a mobile-sized viewport: keyboard activation sought and played, highlighting changed, wheel scrolling suspended following, and reduced motion was enabled. This is not iPhone or screen-reader acceptance.
-- Next: open the unmerged PR for independent review. Later owner checks: iPhone tap, keyboard/accessibility, manual scrolling and reduced motion; #40 first-player and revision-transition acceptance with mocks or a naturally occurring render. No live TTS, episode mutations, deployment, or Production changes were performed.
+- Next: independent PR review. Later owner checks: iPhone tap, keyboard/accessibility, manual scrolling and reduced motion; #40 first-player and revision-transition acceptance with mocks or a naturally occurring render. No live TTS, episode mutations, deployment, or Production changes were performed.
 - Protected DEV web Preview remains https://hibiki-dev-fgolos.vercel.app/; this local implementation is not deployed there. Issues: [#19](https://github.com/fgolos/hibiki/issues/19), [#40](https://github.com/fgolos/hibiki/issues/40).
 
 ## Previous checkpoint: #40 web DEV deployment
