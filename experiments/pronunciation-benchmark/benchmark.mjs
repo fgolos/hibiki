@@ -24,17 +24,17 @@ function isSplitSurrogate(text, offset) {
 function validateAnnotations(text, annotations, path, errors) {
   if (annotations === undefined) return;
   if (!Array.isArray(annotations)) {
-    errors.push(`${path}.readingAnnotations must be an array`);
+    errors.push(`${path}.ttsAnnotations must be an array`);
     return;
   }
   let previousEnd = 0;
   for (const [index, annotation] of annotations.entries()) {
-    const itemPath = `${path}.readingAnnotations[${index}]`;
+    const itemPath = `${path}.ttsAnnotations[${index}]`;
     if (!object(annotation)) {
       errors.push(`${itemPath} must be an object`);
       continue;
     }
-    const { start, end, surface, kana } = annotation;
+    const { start, end, surface, ttsAlias } = annotation;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) {
       errors.push(`${itemPath} range must be a nonempty in-bounds UTF-16 interval`);
       continue;
@@ -44,8 +44,8 @@ function validateAnnotations(text, annotations, path, errors) {
     previousEnd = end;
     if (typeof surface !== 'string' || !surface || !JAPANESE_TEXT.test(surface) || text.slice(start, end) !== surface)
       errors.push(`${itemPath}.surface does not match the anchored text span`);
-    if (typeof kana !== 'string' || kana !== kana.trim() || !JAPANESE_KANA.test(kana))
-      errors.push(`${itemPath}.kana must contain Japanese kana only`);
+    if (typeof ttsAlias !== 'string' || ttsAlias !== ttsAlias.trim() || !JAPANESE_KANA.test(ttsAlias))
+      errors.push(`${itemPath}.ttsAlias must contain Japanese kana only`);
   }
 }
 
@@ -59,17 +59,17 @@ function validateSegment(segment, path, errors) {
     errors.push(`${path}.text is required`);
     return;
   }
-  if (segment.locale === 'ru-RU' && (JAPANESE_TEXT.test(segment.text) || segment.reading !== undefined || segment.readingAnnotations !== undefined))
+  if (segment.locale === 'ru-RU' && (JAPANESE_TEXT.test(segment.text) || segment.reading !== undefined || segment.ttsAnnotations !== undefined))
     errors.push(`${path} Russian speech must not contain Japanese text or reading overrides`);
   if (segment.locale === 'ja-JP' && CYRILLIC.test(segment.text))
     errors.push(`${path} Japanese speech must not contain Cyrillic text`);
   if (segment.reading !== undefined && (segment.locale !== 'ja-JP' || typeof segment.reading !== 'string' || !segment.reading.trim() || CYRILLIC.test(segment.reading)))
     errors.push(`${path}.reading must be a nonempty Japanese reading`);
-  if (segment.reading !== undefined && segment.readingAnnotations !== undefined)
-    errors.push(`${path} cannot combine a whole-utterance reading override with span annotations`);
+  if (segment.reading !== undefined && segment.ttsAnnotations !== undefined)
+    errors.push(`${path} cannot combine a whole-utterance reading override with TTS annotations`);
   if (segment.rate !== undefined && (!Number.isFinite(segment.rate) || segment.rate < 0.5 || segment.rate > 1.5))
     errors.push(`${path}.rate is outside 0.5–1.5`);
-  validateAnnotations(segment.text, segment.readingAnnotations, path, errors);
+  validateAnnotations(segment.text, segment.ttsAnnotations, path, errors);
 }
 
 export function validateBenchmark(fixture) {
@@ -112,7 +112,7 @@ function expandAnnotations(text, annotations = []) {
   let cursor = 0;
   let output = '';
   for (const annotation of annotations) {
-    output += text.slice(cursor, annotation.start) + annotation.kana;
+    output += text.slice(cursor, annotation.start) + annotation.ttsAlias;
     cursor = annotation.end;
   }
   return output + text.slice(cursor);
@@ -123,7 +123,7 @@ function annotationMarkup(text, annotations = []) {
   let output = '';
   for (const annotation of annotations) {
     output += escapeXml(text.slice(cursor, annotation.start));
-    output += `<sub alias="${escapeXml(annotation.kana)}">${escapeXml(annotation.surface)}</sub>`;
+    output += `<sub alias="${escapeXml(annotation.ttsAlias)}">${escapeXml(annotation.surface)}</sub>`;
     cursor = annotation.end;
   }
   return output + escapeXml(text.slice(cursor));
@@ -135,8 +135,8 @@ function speechMarkup(segment, segmentIndex, segmentCount, sampleIndex) {
   const isLast = segmentIndex === segmentCount - 1;
   const prefix = isFirst ? `<bookmark mark="${bookmark(sampleIndex, 's')}"/>` : '';
   const suffix = isLast ? `<bookmark mark="${bookmark(sampleIndex, 'e')}"/>` : '';
-  const content = segment.readingAnnotations
-    ? annotationMarkup(segment.text, segment.readingAnnotations)
+  const content = segment.ttsAnnotations
+    ? annotationMarkup(segment.text, segment.ttsAnnotations)
     : escapeXml(utterance.text);
   const body = segment.locale === 'ja-JP'
     ? `<prosody rate="${Math.round((utterance.rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((utterance.rate - 1) * 100)}%">${content}</prosody>`
@@ -151,7 +151,7 @@ function normalizedSegments(sample) {
 
 function sampleSpeechText(sample) {
   return normalizedSegments(sample).map(segment => {
-    if (segment.readingAnnotations) return expandAnnotations(segment.text, segment.readingAnnotations);
+    if (segment.ttsAnnotations) return expandAnnotations(segment.text, segment.ttsAnnotations);
     return speechUtterance(segment, SPEECH_PROFILE).text;
   }).join('');
 }
@@ -176,8 +176,8 @@ export function compileBenchmark(fixture, { sampleIds } = {}) {
     voiceElements += segments.length;
     for (const segment of segments) {
       const utterance = speechUtterance(segment, SPEECH_PROFILE);
-      const spokenText = segment.readingAnnotations
-        ? expandAnnotations(segment.text, segment.readingAnnotations)
+      const spokenText = segment.ttsAnnotations
+        ? expandAnnotations(segment.text, segment.ttsAnnotations)
         : utterance.text;
       spokenUtf16Units += spokenText.length;
       estimatedProviderAudioMs += Math.ceil([...spokenText].length * SDK_LIMITS.estimatedMsPerCodePoint / utterance.rate);
@@ -216,6 +216,28 @@ export function benchmarkSpeechText(fixture) {
     id: sample.id,
     speechText: sampleSpeechText(sample)
   }));
+}
+
+export function createSdkRequest(fixture, { sampleIds } = {}) {
+  const plan = compileBenchmark(fixture, { sampleIds });
+  const spokenTexts = new Map(benchmarkSpeechText(fixture).map(sample => [sample.id, sample.speechText]));
+  const bookmarkMap = plan.samples.flatMap((sample, planIndex) => [
+    { id: bookmark(planIndex, 's'), sampleId: sample.id, edge: 'start' },
+    { id: bookmark(planIndex, 'e'), sampleId: sample.id, edge: 'end' }
+  ]);
+  return {
+    ...plan,
+    index: 0,
+    expectedBookmarks: bookmarkMap.map(marker => marker.id),
+    bookmarkMap,
+    utterances: plan.samples.map((sample, planIndex) => ({
+      id: sample.id,
+      planIndex,
+      text: spokenTexts.get(sample.id),
+      pauseAfterMs: 0,
+      responseCueBeforePause: false
+    }))
+  };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
