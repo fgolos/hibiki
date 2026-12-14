@@ -48,3 +48,40 @@ test('answer links require a different utterance in the same revision',()=>{
   s.utterances[0].expectedAnswerId=s.utterances[0].id;
   assert.ok(validateScript(s).some(e=>e.includes('expectedAnswerId must reference')));
 });
+
+test('pronunciation annotations validate exact UTF-16 spans, locale and exclusive values',()=>{
+  const s={version:1,title:'Pronunciation',categories:[],utterances:[
+    {id:'ja',locale:'ja-JP',text:'😀人気とは。',ttsAnnotations:[
+      {start:2,end:4,surface:'人気',ttsAlias:'ひとけ'},
+      {start:5,end:6,surface:'は',ttsAlias:'わ'}
+    ]},
+    {id:'ru',locale:'ru-RU',text:'Это замок.',ttsAnnotations:[
+      {start:4,end:9,surface:'замок',ipa:'ˈzamək'}
+    ]}
+  ]};
+  assert.deepEqual(validateScript(s),[]);
+  s.utterances[1].ttsAnnotations[0]={start:4,end:9,surface:'замок',ttsAlias:'за́мок'};
+  assert.deepEqual(validateScript(s),[]);
+  const invalid=[
+    a=>a.start=1,
+    a=>a.end=999,
+    a=>a.surface='人気違い',
+    a=>a.ttsAlias='ни́нки',
+    a=>a.ipa='ˈninki',
+    a=>a.extra='ignored',
+    a=>{delete a.ttsAlias;a.ipa='замок';},
+    a=>{delete a.ttsAlias;a.ipa='ˈ<bad>';},
+    a=>{delete a.ttsAlias;delete a.ipa;}
+  ];
+  for(const mutate of invalid){
+    const copy=structuredClone(s);mutate(copy.utterances[0].ttsAnnotations[0]);
+    assert.ok(validateScript(copy).some(e=>e.includes('ttsAnnotations')));
+  }
+  const overlap=structuredClone(s);
+  overlap.utterances[0].ttsAnnotations[1]={start:3,end:4,surface:'気',ttsAlias:'き'};
+  assert.ok(validateScript(overlap).some(e=>e.includes('overlaps')));
+  const conflicting=structuredClone(s);conflicting.utterances[0].reading='ひとけとは。';
+  assert.ok(validateScript(conflicting).some(e=>e.includes('cannot be combined')));
+  const wrongLocale=structuredClone(s);wrongLocale.utterances[1].ttsAnnotations[0].ttsAlias='かな';
+  assert.ok(validateScript(wrongLocale).some(e=>e.includes('ttsAlias')));
+});

@@ -27,7 +27,7 @@ function ticks(frame){return Math.round(frame*10000000/24000);}
 function makeEvents(request,frames=[100,2500,4000,8000]){
   return request.expectedBookmarks.map((id,index)=>({type:'bookmarkReached',id,ticks:ticks(frames[index])}));
 }
-function fakeSdk({mode='complete',frames,missingLast=false,closeNever=false}={}){
+function fakeSdk({mode='complete',frames,missingLast=false,closeNever=false,source=script()}={}){
   const state={submissions:[],instances:[]};
   class Synthesizer{
     constructor(){this.internalData={sendSsmlMessage:async(_connection,ssml)=>state.submissions.push(ssml)};state.instances.push(this);}
@@ -52,7 +52,7 @@ function fakeSdk({mode='complete',frames,missingLast=false,closeNever=false}={})
     }
     close(callback){this.closeCount=(this.closeCount??0)+1;if(!closeNever)setImmediate(callback);}
   }
-  const request=planSdkRequests(script())[0];
+  const request=planSdkRequests(source)[0];
   return {state,request,sdk:{
     SpeechConfig:{fromSubscription:()=>({})},
     SpeechSynthesisOutputFormat:{Riff24Khz16BitMonoPcm:'riff'},
@@ -60,6 +60,26 @@ function fakeSdk({mode='complete',frames,missingLast=false,closeNever=false}={})
     SpeechSynthesizer:Synthesizer
   }};
 }
+
+test('SDK quality checks use the spoken alias instead of a longer canonical surface',async()=>{
+  const source={version:1,title:'Short alias',categories:[],utterances:[
+    {id:'ja',locale:'ja-JP',text:'日'.repeat(80),ttsAnnotations:[
+      {start:0,end:80,surface:'日'.repeat(80),ttsAlias:'に'}
+    ]}
+  ]};
+  const {request,sdk}=fakeSdk({source});
+  const result=await renderSdkRequests([request],env,limits,{sdk});
+  assert.ok(result.durationMs>0);
+});
+test('SDK quality checks account for longer IPA pronunciation',async()=>{
+  const source={version:1,title:'Long IPA',categories:[],utterances:[
+    {id:'ja',locale:'ja-JP',text:'日',ttsAnnotations:[
+      {start:0,end:1,surface:'日',ipa:'a'.repeat(30)}
+    ]}
+  ]};
+  const {request,sdk}=fakeSdk({source});
+  await assert.rejects(renderSdkRequests([request],env,limits,{sdk}),e=>e.statusCode==='audio_too_short');
+});
 
 test('SDK request uses monolingual selected voices and unique start/end bookmarks',()=>{
   const request=planSdkRequests(script())[0];
@@ -81,6 +101,21 @@ test('SDK SSML matches experiment C voice nesting for escaped Russian and Japane
     '<voice name="ru-RU-SvetlanaNeural"><bookmark mark="b_0_s"/>Еду &amp; &lt;<bookmark mark="b_0_e"/></voice>'+
     '<voice name="ja-JP-KeitaNeural"><bookmark mark="b_1_s"/><prosody rate="-12%">あした</prosody><bookmark mark="b_1_e"/></voice>'+
     '</speak>');
+});
+test('SDK wraps pronunciation annotations inside unchanged utterance bookmarks',()=>{
+  const s={version:1,title:'Pronunciation',categories:[],learnerProficiency:'beginner',utterances:[
+    {id:'cue',locale:'ru-RU',text:'Это замок.',adaptiveDifficulty:'standard',expectedAnswerId:'answer',
+      ttsAnnotations:[{start:4,end:9,surface:'замок',ttsAlias:'за́мок'}]},
+    {id:'answer',locale:'ja-JP',text:'人気とは。',ttsAnnotations:[
+      {start:0,end:2,surface:'人気',ttsAlias:'ひとけ'},
+      {start:3,end:4,surface:'は',ttsAlias:'わ'}
+    ]}
+  ]};
+  const request=planSdkRequests(s)[0];
+  assert.deepEqual(request.expectedBookmarks,['b_0_s','b_0_e','b_1_s','b_1_e']);
+  assert.match(request.ssml,/Это <sub alias="за́мок">замок<\/sub>\./);
+  assert.match(request.ssml,/<sub alias="ひとけ">人気<\/sub>と<sub alias="わ">は<\/sub>/);
+  assert.equal(request.utterances[1].text,'人気とは。');
 });
 
 test('tick conversion rounds to the nearest 24 kHz frame',()=>{

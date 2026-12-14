@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, checkSpeechClip, escapeXml, speechUtterance } from './azure-tts.mjs';
+import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, checkSpeechClip, pronunciationMarkup, speechLength, speechQualityText, speechUtterance } from './azure-tts.mjs';
 import { assembleBookmarkedWav, SAMPLE_RATE } from './audio-timeline.mjs';
 import { combineWav } from './wav.mjs';
 import { validateScript } from './script.mjs';
@@ -26,7 +26,7 @@ const markerName=(utterance,edge)=>`b_${utterance.planIndex}_${edge}`;
 const root='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">';
 
 function speechMarkup(utterance,startBookmark,endBookmark){
-  const content=escapeXml(utterance.text);
+  const content=pronunciationMarkup(utterance.text,utterance.ttsAnnotations);
   const body=utterance.locale==='ja-JP'
     ?`<prosody rate="${Math.round((utterance.rate-1)*100)>=0?'+':''}${Math.round((utterance.rate-1)*100)}%">${content}</prosody>`
     :utterance.style?`<mstts:express-as style="${utterance.style}">${content}</mstts:express-as>`:content;
@@ -38,7 +38,8 @@ function requestSSML(utterances){
 }
 
 function estimatedDurationMs(utterance){
-  return Math.ceil([...utterance.text].length*SDK_LIMITS.estimatedMsPerCodePoint/utterance.rate);
+  const extra=(utterance.ttsAnnotations??[]).reduce((n,a)=>n+Math.max(0,[...(a.ttsAlias??a.ipa)].length-[...a.surface].length),0);
+  return Math.ceil(([...utterance.text].length+extra)*SDK_LIMITS.estimatedMsPerCodePoint/utterance.rate);
 }
 
 function requestLimits(utterances){
@@ -66,7 +67,7 @@ export function planSdkRequests(script,limits={}){
     pauseAfterMs:source.pauseAfterMs??0,
     responseCueBeforePause:source.responseCueBeforePause??false
   }));
-  if(utterances.reduce((n,u)=>n+u.text.length,0)>maxCharacters)throw Error('Render exceeds character limit');
+  if(utterances.reduce((n,u)=>n+speechLength(u),0)>maxCharacters)throw Error('Render exceeds character limit');
   const requests=[];
   let current=[];
   const flush=()=>{
@@ -292,7 +293,7 @@ export async function renderSdkRequests(requests,env=process.env,limits={},{
     const raw=await synthesize(request.ssml,{env,sdk,timeoutMs,partialEvidenceTimeoutMs,cleanupTimeoutMs,signal,
       onEvidence:onEvidence?evidence=>onEvidence(evidence,request):undefined});
     const qualityWarnings=[];
-    const spoken=request.utterances.map(u=>u.text).join(' ');
+    const spoken=request.utterances.map(speechQualityText).join(' ');
     const providerDurationMs=checkSpeechClip(raw.bytes,spoken,metrics=>qualityWarnings.push(metrics),SDK_LIMITS.maxProviderAudioMs);
     if(providerDurationMs>SDK_LIMITS.maxProviderAudioMs)
       throw Object.assign(Error('Azure provider audio exceeds 600-second limit'),{statusCode:'audio_too_long'});

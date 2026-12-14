@@ -84,6 +84,22 @@ test('write token sends original structured utterances and stable key',async()=>
   ]};
   try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
 });
+test('MCP preserves Japanese aliases and Russian IPA through create and revise',async()=>{
+  const {client,close}=await connected(READ+' '+WRITE,{create_episode:async args=>args,revise_episode:async args=>args});
+  const annotated={...script,utterances:[
+    {id:'a',locale:'ja-JP',text:'人気',ttsAnnotations:[{start:0,end:2,surface:'人気',ttsAlias:'ひとけ'}]},
+    {id:'b',locale:'ru-RU',text:'замок',ttsAnnotations:[{start:0,end:5,surface:'замок',ipa:'ˈzamək'}]}
+  ]};
+  try{
+    for(const [name,args] of [
+      ['create_episode',{script:annotated,idempotency_key:'test'}],
+      ['revise_episode',{script:annotated,id,expected_revision:1}]
+    ]){
+      const result=await client.callTool({name,arguments:args});
+      assert.deepEqual(JSON.parse(result.content[0].text),args);
+    }
+  }finally{await close();}
+});
 test('adaptive timing render requirement is reported explicitly',async()=>{
   const {client,close}=await connected(READ+' '+WRITE,{
     prepare_render:async()=>{throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');}

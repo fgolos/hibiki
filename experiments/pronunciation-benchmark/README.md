@@ -1,5 +1,7 @@
 # Japanese pronunciation benchmark
 
+Historical benchmark record: the owner completed the one-request listening evaluation. See [findings](../../docs/voice-research.md#issue-33-pronunciation-benchmark-and-owner-listening-2026-12-14). The following describes the benchmark at the time it was prepared, not the current renderer contract. No further isolated pronunciation benchmark is planned; the next listening test is a real DEV lesson using the normal rendering workflow.
+
 This experiment for Issue #33 prepares an offline benchmark and a separately authorized one-shot DEV runner. It compares original Japanese kanji (A), whole-utterance `reading` overrides (B), and exact-span TTS `<sub>` aliases (C), plus paired Russian/Japanese and Russian-narration insertion examples. It does not change the persisted episode schema, production renderer, utterance IDs, bookmarks, adaptive recall timing, or existing plan fingerprints.
 
 ## Reproduce the plan
@@ -45,7 +47,7 @@ On success, artifacts are written only under `%USERPROFILE%\AppData\Local\Hibiki
 - `manifest.json`: exact plan identity, expected readings, sample labels and frame/tick boundaries.
 - `index.html`: offline A/B/C comparison groups, original text, expected readings, individual players and listening-note fields. The page uses relative WAV paths for local opening and can download tab-separated listening notes as a local text file.
 
-The revised management-key path is offline-tested only; live authentication, key access and regional synthesis remain unverified. **No authorization has been created and no benchmark Azure request has been sent.** Opening the generated page under `file://` in a real Windows browser has not yet been verified. After producing the artifacts, keep them local; do not upload, persist them to an episode, deploy, or regenerate existing episodes.
+The historical preparation state above was superseded by the completed owner-approved DEV run and listening evaluation. The artifacts remain local; do not upload them, persist them to an episode, deploy, or regenerate existing episodes.
 
 ## Offline validation
 

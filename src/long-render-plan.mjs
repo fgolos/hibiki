@@ -1,5 +1,5 @@
 import { authConfig, hash, equal } from './mcp-auth.mjs';
-import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, fragmentSSML, planFragments } from './azure-tts.mjs';
+import { SPEECH_PROFILE, REQUEST_INTERVAL_MS, fragmentSSML, planFragments, speechLength } from './azure-tts.mjs';
 import { validateScript } from './script.mjs';
 import { SDK_LIMITS, SDK_TRANSPORT, planSdkRequests, summarizeSdkRequests } from './azure-sdk-tts.mjs';
 import { RESPONSE_CUE_DURATION_MS } from './wav.mjs';
@@ -31,8 +31,8 @@ export function longRenderPlan(script,transport='rest'){
     utterances:script.utterances.length,
     requests:requestCount,
     spokenUtf16Units:sdk
-      ?requests.flatMap(r=>r.utterances).reduce((n,u)=>n+u.text.length,0)
-      :fragments.reduce((n,f)=>n+f.text.length,0),
+      ?requests.flatMap(r=>r.utterances).reduce((n,u)=>n+speechLength(u),0)
+      :fragments.reduce((n,f)=>n+speechLength(f),0),
     ssmlUtf16Units:sdk
       ?requests.reduce((n,r)=>n+r.ssml.length,0)
       :fragments.reduce((n,f)=>n+fragmentSSML(f).length,0),
