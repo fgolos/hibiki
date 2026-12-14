@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
+import { execFile } from 'node:child_process';
 import { createSdkRequest } from './benchmark.mjs';
 import { SDK_LIMITS, renderSdkRequests } from '../../src/azure-sdk-tts.mjs';
 import { SAMPLE_RATE } from '../../src/audio-timeline.mjs';
@@ -13,7 +14,21 @@ import { readWav, pcmWav } from '../../src/wav.mjs';
 
 const DEV_RESOURCE_ID = '/subscriptions/cc75dc89-775a-4bc0-a439-a9412fd9ac9c/resourceGroups/WEU-VIL-Dev-4/providers/Microsoft.CognitiveServices/accounts/fg-speech-service-hypertts';
 const DEV_REGION = 'westeurope';
-const DEV_ENDPOINT = new URL('https://fg-speech-service-hypertts.cognitiveservices.azure.com/');
+const DEV_KEY_COMMAND = `
+$ErrorActionPreference = 'Stop'
+$WarningPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+$InformationPreference = 'SilentlyContinue'
+$contexts = @(Get-AzContext -ListAvailable | Where-Object {
+  $_.Subscription.Id -eq 'cc75dc89-775a-4bc0-a439-a9412fd9ac9c' -and
+  $_.Tenant.Id -eq '067e9632-ea4c-4ed9-9e6d-e294956e284b' -and
+  $_.Environment.Name -eq 'AzureCloud'
+})
+if ($contexts.Count -ne 1) { throw 'Expected one authenticated DEV Azure context' }
+$keys = Get-AzCognitiveServicesAccountKey -ResourceGroupName 'WEU-VIL-Dev-4' -Name 'fg-speech-service-hypertts' -DefaultProfile $contexts[0]
+if ([string]::IsNullOrWhiteSpace($keys.Key1)) { throw 'DEV Speech key unavailable' }
+[Console]::Out.Write($keys.Key1)
+`;
 const EXPECTED = Object.freeze({
   fingerprint: '55ac59544d68c4f15d79de8ca397641b69328e4f084f9325dc004e0c12634b26',
   ssmlSha256: '1c2143fcdc73b562998e088a9ee1b4162d2c5d681f1a0c2626fe7fbb5719817a',
@@ -58,25 +73,32 @@ export function benchmarkRequest(fixture = readBenchmarkFixture()) {
   return request;
 }
 
-function assertDevTarget(env, { requireKey = false } = {}) {
+function assertDevTarget(env) {
   if (env.VERCEL_ENV === 'production' || env.NODE_ENV === 'production')
     throw Error('Live pronunciation benchmark is disabled in Production');
   if (env.AZURE_SPEECH_RESOURCE_ID !== DEV_RESOURCE_ID || env.AZURE_SPEECH_REGION !== DEV_REGION)
     throw Error('Azure Speech target is not the fixed DEV resource and region');
-  if (requireKey && !env.AZURE_SPEECH_KEY?.trim())
-    throw Error('Azure Speech key is unavailable in the local process environment');
 }
 
-export function createResourceBoundSdk(sdk) {
-  if (!sdk?.SpeechConfig || typeof sdk.SpeechConfig.fromEndpoint !== 'function')
-    throw Error('Speech SDK does not support the pinned resource endpoint');
-  return {
-    ...sdk,
-    SpeechConfig: {
-      ...sdk.SpeechConfig,
-      fromSubscription: key => sdk.SpeechConfig.fromEndpoint(DEV_ENDPOINT, key)
+export async function getDevSpeechKey({ execute = execFile, systemRoot = process.env.SystemRoot } = {}) {
+  if (!systemRoot) throw Error('Windows system directory is unavailable');
+  const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const command = Buffer.from(DEV_KEY_COMMAND, 'utf16le').toString('base64');
+  const key = await new Promise((resolveKey, reject) => {
+    const fail = () => reject(Error('Unable to obtain the fixed DEV Speech resource key; check Azure PowerShell authentication and permissions'));
+    try {
+      execute(executable, ['-NoProfile', '-NonInteractive', '-EncodedCommand', command],
+        { timeout: 120000, maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
+          if (error) fail();
+          else resolveKey(stdout);
+        });
+    } catch {
+      fail();
     }
-  };
+  });
+  if (typeof key !== 'string' || !key || key.length > 1024 || /\s/.test(key))
+    throw Error('Azure management returned an invalid DEV Speech key');
+  return key;
 }
 
 async function assertNoReparsePoints(path) {
@@ -130,7 +152,7 @@ export function authorizationPrompt(request) {
 }
 
 export function runConfirmationPrompt(request) {
-  return `RUN ONE DEV SPEECH REQUEST ${request.benchmarkFingerprint} ${request.ssmlSha256} ${request.profile} ${DEV_RESOURCE_ID} ${DEV_ENDPOINT.href}`;
+  return `RUN ONE DEV SPEECH REQUEST ${request.benchmarkFingerprint} ${request.ssmlSha256} ${request.profile} ${DEV_RESOURCE_ID} ${DEV_REGION}`;
 }
 
 export async function authorizeOneShot({
@@ -401,19 +423,27 @@ export async function executeAuthorizedBenchmark({
   outputDirectory = defaultOutputDirectory(env),
   confirmation,
   sdk,
+  getKey = getDevSpeechKey,
   renderer = renderSdkRequests,
   now = () => Date.now()
 }) {
-  assertDevTarget(env, { requireKey: true });
+  assertDevTarget(env);
   const request = benchmarkRequest(fixture);
   const grant = await readExactGrant(authorizationPath, request, now);
   if (confirmation !== runConfirmationPrompt(request))
     throw Error('Exact run confirmation is required immediately before the DEV request');
-  const speechSdk = createResourceBoundSdk(sdk ?? await import('microsoft-cognitiveservices-speech-sdk'));
+  await assertPlanNotAttempted(authorizationPath, request.benchmarkFingerprint);
+  const speechSdk = sdk ?? await import('microsoft-cognitiveservices-speech-sdk');
   await assertNoReparsePoints(outputDirectory);
   await mkdir(dirname(outputDirectory), { recursive: true, mode: 0o700 });
   await mkdir(outputDirectory, { mode: 0o700 });
   await assertNoReparsePoints(outputDirectory);
+  const key = await getKey();
+  if (typeof key !== 'string' || !key || key.length > 1024 || /\s/.test(key))
+    throw Error('Azure management returned an invalid DEV Speech key');
+  const currentGrant = await readExactGrant(authorizationPath, request, now);
+  if (JSON.stringify(currentGrant) !== JSON.stringify(grant))
+    throw Error('One-shot authorization changed while obtaining the DEV Speech key');
   await consumeGrant(authorizationPath, grant, now);
   await writeFile(join(outputDirectory, 'attempt.json'), JSON.stringify({
     version: 1,
@@ -426,12 +456,17 @@ export async function executeAuthorizedBenchmark({
     bookmarkCount: request.expectedBookmarks.length
   }, null, 2), { flag: 'wx', mode: 0o600 });
 
-  const rendered = await renderer(
-    [request],
-    env,
-    { maxDurationMs: SDK_LIMITS.maxProviderAudioMs },
-    { sdk: speechSdk, waitAfterLast: false }
-  );
+  let rendered;
+  try {
+    rendered = await renderer(
+      [request],
+      { AZURE_SPEECH_KEY: key, AZURE_SPEECH_REGION: DEV_REGION },
+      { maxDurationMs: SDK_LIMITS.maxProviderAudioMs },
+      { sdk: speechSdk, waitAfterLast: false }
+    );
+  } catch {
+    throw Error('Speech SDK benchmark failed or returned invalid audio; attempt consumed, do not retry');
+  }
   const artifacts = await writeArtifacts(outputDirectory, fixture, request, rendered);
   return {
     outputDirectory,
@@ -450,6 +485,7 @@ async function runCli(args, {
   authorizationPath = defaultAuthorizationPath(env),
   outputDirectory,
   sdk,
+  getKey,
   now
 } = {}) {
   const command = args[0];
@@ -470,7 +506,7 @@ async function runCli(args, {
     output.write(`Profile: ${request.profile}; estimate: ${request.estimatedDurationSeconds.toFixed(3)} seconds.\n`);
     output.write(`Benchmark fingerprint: ${request.benchmarkFingerprint}\n`);
     output.write(`SSML SHA-256: ${request.ssmlSha256}\n`);
-    output.write(`Pinned resource endpoint: ${DEV_ENDPOINT.href}\n`);
+    output.write(`Pinned DEV resource: ${DEV_RESOURCE_ID}; SDK region: ${DEV_REGION}\n`);
     output.write('This local phrase is an accidental-execution guard, not authenticated owner consent. It sends no Azure request.\n');
     output.write(`${authorizationPrompt(request)}\n`);
     const confirmation = await ask();
@@ -485,12 +521,12 @@ async function runCli(args, {
     return;
   }
   if (command === 'run' && args.length === 1) {
-    assertDevTarget(env, { requireKey: true });
+    assertDevTarget(env);
     output.write('A separate, current owner approval in chat is required before proceeding. The local phrase cannot establish consent.\n');
     output.write(`${runConfirmationPrompt(request)}\n`);
     const confirmation = await ask();
     const result = await executeAuthorizedBenchmark({
-      env, fixture, authorizationPath, outputDirectory, confirmation, sdk, now
+      env, fixture, authorizationPath, outputDirectory, confirmation, sdk, getKey, now
     });
     output.write(`One request completed; ${result.sampleCount} validated samples, ${result.durationMs} ms.\n`);
     output.write(`Listening page: ${result.listeningPage}\n`);
