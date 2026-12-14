@@ -2,6 +2,17 @@
 
 Archived evidence from [draft PR #5](https://github.com/fgolos/hibiki/pull/5). This is a historical record, not current instructions. The consolidation supersedes all proposed experiments/grants and worktree notes below. See [continuation](continuation.md) for current state and next action. No additional paid synthesis is authorized by this file.
 
+## Issue #33 pronunciation benchmark and owner listening (2026-12-14)
+
+The approved DEV benchmark completed in one Azure request: 16 samples, 32 validated bookmarks, 68.25 seconds of audio, no warnings. Owner listening found:
+
+- Original Japanese: 3/4 correct; 人気 was pronounced にんき in both contexts instead of the contextual ひとけ in one.
+- Whole-utterance kana and span-level `sub` aliases: 4/4 correct each. 間に合います was correct in all three variants.
+- Separate Japanese vocabulary was correct. Isolated grammatical は without an alias was pronounced は, not わ.
+- Inline Japanese voice switching with aliases pronounced Japanese correctly, but Russian sentence-final intonation was unnatural and pauses around insertions were excessive. Prefer complete, separate Japanese and Russian utterances.
+
+Russian IPA primary stress is documented by [Microsoft](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-ssml-phonetic-sets); actual IPA and combining-acute alias effectiveness with Svetlana is unverified. Include several targeted Russian stress corrections alongside Japanese annotations in the next real lesson, then listen with the owner. No additional isolated benchmark is planned. [Issue findings](https://github.com/fgolos/hibiki/issues/33#issuecomment-7703982913).
+
 ## OpenAI troubleshooting (2026-12-08)
 
 Owner reports the two playable Azure narration samples were too dry/serious, with only a slight improvement from the second listened voice. Aim for engaged, natural, warm individual-tutor delivery rather than an announcer. Owner confirmed API key Permissions = All and a $15 monthly hard limit. Vercel metadata confirms Sensitive, Preview only. Earlier runtime logs contained no error details. A read-only model lookup from an isolated protected Preview using the existing key returned HTTP 404 (model_unavailable) for gpt-4o-mini-tts and 200 for gpt-realtime-2.1-mini. The old TTS models are officially deprecated, scheduled shutdown 2027-01-06 (https://developers.openai.com/api/docs/deprecations). No audio generation or paid inference was requested in this diagnostic. The 403 speech response body was not captured; model unavailability is verified, exact provider reason for the old 403 is not known.

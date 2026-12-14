@@ -25,6 +25,28 @@ test('approval binds the exact revision, script, profile and calculated limits',
   [{...env,VERCEL_ENV:'production'},p.planFingerprint,id,2,script]
  ])assert.throws(()=>verifyRenderApproval(e,t,i,r,s),/Rendering disabled/);
 });
+test('unannotated fingerprints stay stable and annotations bind both render transports',()=>{
+ assert.equal(createRenderApproval(env,id,2,script).planFingerprint,'ifz-LB8H0y_8QBcOQscrXtfPYKWojDvkImL9opZRleQ');
+ assert.equal(createRenderApproval(env,id,2,script,SDK_TRANSPORT).planFingerprint,'KvH7AC_fAVljQtoWs86e0IeJfKQ3HtABTPOMhVY3wpA');
+ const annotated={...script,utterances:[
+  {id:'a',locale:'ru-RU',text:'Это замок.',ttsAnnotations:[{start:4,end:9,surface:'замок',ipa:'ˈzamək'}]},
+  {id:'b',locale:'ja-JP',text:'人気。',ttsAnnotations:[{start:0,end:2,surface:'人気',ttsAlias:'ひとけ'}]}
+ ]};
+ for(const transport of ['rest',SDK_TRANSPORT]){
+  const approval=createRenderApproval(env,id,2,annotated,transport);
+  const changed=structuredClone(annotated);
+  changed.utterances[1].ttsAnnotations[0].ttsAlias='にんき';
+  assert.throws(()=>verifyRenderApproval(env,approval.planFingerprint,id,2,changed,transport),/plan changed/);
+  assert.notEqual(createRenderApproval(env,id,2,changed,transport).planFingerprint,approval.planFingerprint);
+ }
+});
+test('pronunciation values count conservatively toward plan character limits',()=>{
+ const annotated={version:1,title:'Length',categories:[],utterances:[
+  {id:'a',locale:'ja-JP',text:'日',ttsAnnotations:[{start:0,end:1,surface:'日',ttsAlias:'にちようび'}]}
+ ]};
+ for(const transport of ['rest',SDK_TRANSPORT])
+  assert.equal(longRenderPlan(annotated,transport).spokenUtf16Units,'にちようび'.length);
+});
 
 test('unsupported and over-limit plans fail before approval',()=>{
  assert.throws(()=>longRenderPlan({...script,utterances:[{id:'a',locale:'ru-RU',text:'日本語'}]}));

@@ -2,7 +2,14 @@
 
 **Last updated: 2026-12-14.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current checkpoint: Issue #33 DEV credential binding
+## Current checkpoint: Issue #33 multilingual pronunciation
+
+- The owner-approved DEV benchmark completed in one Azure request: 16 samples, 32 validated bookmarks, 68,250 ms audio, no warnings. The owner listened: original Japanese 3/4 correct (人気 read にんき in both contexts); whole-utterance kana and `sub` aliases each 4/4. 間に合います was correct in all variants; separate Japanese vocabulary was correct. Isolated は without an alias was pronounced は, not わ. Inline aliases pronounced Japanese correctly but caused unnatural Russian sentence-final intonation and excessive surrounding pauses. See [listening findings](https://github.com/fgolos/hibiki/issues/33#issuecomment-7703982913) and [research](voice-research.md#issue-33-pronunciation-benchmark-and-owner-listening-2026-12-14).
+- Implementation on `fgolos/issue-33-pronunciation-annotations` adds targeted TTS-only Japanese/Russian alias and IPA spans, independent of [#20](https://github.com/fgolos/hibiki/issues/20) furigana. Independent review identified quality-check mismatches for aliases and IPA; both render paths were corrected and the correction independently verified. Offline `npm test` passed 177/177. No deployment or episode changes. The existing main checkout's uncommitted benchmark handoff remains untouched.
+- Next: finish tests and independent review, obtain owner review and explicit commit approval, then open one PR. After review and merge, prepare a real learning episode with Japanese ambiguous readings/particles and several Russian stress corrections, including IPA and combining-acute aliases. Verify the prepared DEV plan and obtain one concise approval before its one paid attempt. Russian pronunciation corrections remain unverified by listening. No further isolated benchmark, Production access, or regeneration of existing episodes.
+- Protected web Preview: https://hibiki-dev-fgolos.vercel.app/.
+
+## Historical checkpoint: Issue #33 DEV credential binding
 
 - [PR #36](https://github.com/fgolos/hibiki/pull/36) merged to `main` as `47a52da9a3777ad22539e6c49872b97a60e051ee`; its merged local branch was deleted after verification. The earlier draft status below is historical.
 - Read-only Azure Portal Resource JSON for the exact DEV Speech resource, API `2024-10-01`, lists the West Europe regional endpoint and no `customSubDomainName`. The hostname assumed by PR #36 is not established by resource metadata. Microsoft recommends regional Speech SDK endpoints outside private-endpoint scenarios.

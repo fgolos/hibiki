@@ -52,6 +52,48 @@ test('group compatible adjacent utterances, never cross explicit pauses, voice, 
  [['f'],'質問。',0],[['g'],'答え。',500]]);
  assert.equal(script.utterances[4].text,'行きます。');
 });
+test('REST groups annotated utterances without losing offsets or escaping canonical surfaces',()=>{
+ const utterances=[
+  ja('a','前。'),
+  ja('b','人気 & は。',{ttsAnnotations:[
+   {start:0,end:2,surface:'人気',ttsAlias:'ひとけ'},
+   {start:3,end:6,surface:'& は',ttsAlias:'わ'}
+  ]}),
+  ja('c','後。',{ttsAnnotations:[{start:0,end:1,surface:'後',ipa:'ato'}]})
+ ];
+ const [fragment]=planFragments({utterances});
+ assert.deepEqual(fragment.utteranceIds,['a','b','c']);
+ assert.equal(fragment.text,'前。 人気 & は。 後。');
+ const ssml=utteranceSSML(ru('r','Это замок.',{ttsAnnotations:[
+  {start:4,end:9,surface:'замок',ipa:'ˈzamək'}
+ ]}));
+ assert.match(ssml,/<phoneme alphabet="ipa" ph="ˈzamək">замок<\/phoneme>/);
+ const grouped=utteranceSSML({...ja('x',fragment.text),ttsAnnotations:fragment.ttsAnnotations});
+ assert.match(grouped,/<sub alias="ひとけ">人気<\/sub> <sub alias="わ">&amp; は<\/sub>/);
+ assert.match(grouped,/<phoneme alphabet="ipa" ph="ato">後<\/phoneme>/);
+ assert.equal(utterances[1].ttsAnnotations[0].start,0);
+ assert.throws(()=>planFragments({utterances:[ja('x','人気',{ttsAnnotations:[{start:0,end:1,surface:'人気',ttsAlias:'にんき'}]})]}),/Invalid pronunciation annotations/);
+});
+test('REST fragment grouping accounts for expanded annotation values',()=>{
+ const annotated=ja('a','日'.repeat(300),{ttsAnnotations:[
+  {start:0,end:1,surface:'日',ttsAlias:'に'.repeat(200)}
+ ]});
+ const fragments=planFragments({utterances:[annotated,ja('b','日'.repeat(200))]});
+ assert.equal(fragments.length,2);
+});
+test('REST quality checks use the spoken alias instead of a longer canonical surface',async()=>{
+ const fragment=planFragments({utterances:[ja('a','日'.repeat(80),{ttsAnnotations:[
+  {start:0,end:80,surface:'日'.repeat(80),ttsAlias:'に'}
+ ]})]})[0];
+ const result=await renderAzureFragment(fragment,env,async()=>success(wav(400)));
+ assert.equal(result.durationMs,400);
+});
+test('REST quality checks account for longer IPA pronunciation',async()=>{
+ const fragment=planFragments({utterances:[ja('a','日',{ttsAnnotations:[
+  {start:0,end:1,surface:'日',ipa:'a'.repeat(20)}
+ ]})]})[0];
+ await assert.rejects(renderAzureFragment(fragment,env,async()=>success(wav(100))),e=>e.statusCode==='audio_too_short');
+});
 test('zero-pause response cue stays at its utterance boundary in REST rendering',async()=>{
  const fragments=planFragments({utterances:[
   ru('cue','Вопрос.',{pauseAfterMs:0,responseCueBeforePause:true}),ru('answer','Ответ.')
