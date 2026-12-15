@@ -6,6 +6,7 @@ import {makeServer,makeHandler,boundedMcpBody} from '../api/mcp.mjs';
 import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChallenge,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
 import {renderAzure} from '../src/azure-tts.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
+import {validateScript} from '../src/script.mjs';
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const config=authConfig(env);
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
@@ -85,20 +86,51 @@ test('write token sends original structured utterances and stable key',async()=>
   ]};
   try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
 });
-test('MCP preserves Japanese aliases and Russian IPA through create and revise',async()=>{
-  const {client,close}=await connected(READ+' '+WRITE,{create_episode:async args=>args,revise_episode:async args=>args});
+test('MCP discovers readingAnnotations and preserves display and speech annotations through create and revise storage',async()=>{
+  const calls=[];
+  const sql=async(strings,...values)=>{
+    calls.push({query:strings.join(' '),values});
+    return [{id,revision:calls.length,status:'queued'}];
+  };
+  const {client,close}=await connected(READ+' '+WRITE,libraryOps(sql,{origin:'https://example.test'}));
   const annotated={...script,utterances:[
-    {id:'a',locale:'ja-JP',text:'人気',ttsAnnotations:[{start:0,end:2,surface:'人気',ttsAlias:'ひとけ'}]},
-    {id:'b',locale:'ru-RU',text:'замок',ttsAnnotations:[{start:0,end:5,surface:'замок',ipa:'ˈzamək'}]}
+    {id:'a',locale:'ja-JP',text:'日本語。',reading:'にほんご。',
+      readingAnnotations:[{start:0,end:3,surface:'日本語',kana:'にほんご'}]},
+    {id:'b',locale:'ja-JP',text:'人気',readingAnnotations:[{start:0,end:2,surface:'人気',kana:'ひとけ'}],
+      ttsAnnotations:[{start:0,end:2,surface:'人気',ttsAlias:'ひとけ'}]}
   ]};
   try{
+    assert.deepEqual(validateScript(annotated),[]);
+    const {tools}=await client.listTools();
+    for(const name of ['create_episode','revise_episode']){
+      const tool=tools.find(item=>item.name===name);
+      assert.ok(tool);
+      assert.match(tool.description,/readingAnnotations.*display furigana/);
+      assert.ok(tool.inputSchema.properties.script.properties.utterances.items.properties.readingAnnotations);
+    }
     for(const [name,args] of [
       ['create_episode',{script:annotated,idempotency_key:'test'}],
       ['revise_episode',{script:annotated,id,expected_revision:1}]
     ]){
       const result=await client.callTool({name,arguments:args});
-      assert.deepEqual(JSON.parse(result.content[0].text),args);
+      assert.equal(result.isError,undefined);
     }
+    assert.equal(calls.length,2);
+    for(const call of calls){
+      const stored=call.values.find(value=>value===JSON.stringify(annotated));
+      assert.equal(stored,JSON.stringify(annotated));
+      assert.deepEqual(JSON.parse(stored),annotated);
+    }
+    const invalid=structuredClone(annotated);
+    invalid.utterances[0].readingAnnotations[0].kana='not-kana';
+    for(const [name,args] of [
+      ['create_episode',{script:invalid,idempotency_key:'invalid-test'}],
+      ['revise_episode',{script:invalid,id,expected_revision:2}]
+    ]){
+      const result=await client.callTool({name,arguments:args});
+      assert.equal(result.isError,true);
+    }
+    assert.equal(calls.length,2);
   }finally{await close();}
 });
 test('adaptive timing render requirement is reported explicitly',async()=>{
