@@ -198,9 +198,9 @@ export function transcriptAtTime(timeline,seconds) {
   return timeline.segments.find(segment=>frame>=segment.startFrame&&frame<segment.endFrame)?.utteranceId??null;
 }
 
-export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{}}) {
+export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{},onPendingActivate}) {
   let following=true,activeId=null,valid=true,ready=false;
-  for(const button of buttons.values())button.disabled=true;
+  for(const button of buttons.values())button.disabled=typeof onPendingActivate!=='function';
   const listeners=[];
   const listen=(target,type,handler)=>{
     target.addEventListener(type,handler);
@@ -238,6 +238,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
     onFailure('timing-unavailable');
   };
   const checkDuration=()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(!Number.isFinite(audio.duration))return;
     if(Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
       disableTiming();
@@ -264,6 +265,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   listen(audio,'seeking',highlight);
   listen(audio,'play',()=>{highlight();followCurrent()});
   listen(audio,'loadedmetadata',()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(Number.isFinite(audio.duration))checkDuration();
     else disableTiming();
   });
@@ -276,7 +278,8 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   for(const segment of timeline.segments){
     const button=buttons.get(segment.utteranceId);
     listen(button,'click',()=>{
-      if(!valid||!ready)return;
+      if(!valid)return;
+      if(!ready){onPendingActivate?.(segment.startFrame/timeline.sampleRate);return}
       try{
         audio.currentTime=segment.startFrame/timeline.sampleRate;
         highlight();
@@ -292,7 +295,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   return {clear(){for(const remove of listeners)remove()}};
 }
 
-export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,artworkUrl='/hibiki-artwork.svg'}={}) {
+export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,onPlayRequest=()=>false,onPauseRequest=()=>{},artworkUrl='/hibiki-artwork.svg'}={}) {
   const mediaSession=navigator?.mediaSession;
   const episodeId=episode?.id;
   const episodeRevision=episode?.active_revision;
@@ -337,9 +340,10 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   const seekTo=position=>{
     if(!active||!Number.isFinite(position))return;
     const duration=recovery?.duration??audio.duration;
-    const target=Number.isFinite(duration)&&duration>0?Math.min(Math.max(position,0),duration):Math.max(position,0);
+    if(!Number.isFinite(duration)||duration<=0)return;
+    const target=Math.min(Math.max(position,0),duration);
     if(recovery)recovery.position=target;
-    try{audio.currentTime=target}catch{}
+    try{audio.currentTime=target}catch{notifyFailure('seek-failed');return}
     if(!recovery)lastPosition=target;
     setPlaybackPosition();
   };
@@ -351,11 +355,14 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     Object.assign(actionHandlers,{
       play:()=>{
         if(!active)return;
+        if(onPlayRequest())return;
         if(recovery){recovery.shouldPlay=true;return}
-        audio.play?.()?.catch?.(()=>{})
+        try{audio.play?.()?.catch?.(()=>notifyFailure('playback-failed'))}
+        catch{notifyFailure('playback-failed')}
       },
       pause:()=>{
         if(!active)return;
+        onPauseRequest();
         if(recovery)recovery.shouldPlay=false;
         audio.pause?.();
       },
@@ -401,6 +408,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     if(recovery&&Number.isFinite(audio.duration))recovery.duration=audio.duration;
     setPlaybackPosition();
   };
+  const onRateChange=()=>setPlaybackPosition();
   const notifyFailure=reason=>{if(active&&typeof onFailure==='function')onFailure(reason)};
   const onError=async()=>{
     if(!active||renewing)return;
@@ -491,9 +499,13 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   audio.addEventListener('seeking',onSeeking);
   audio.addEventListener('timeupdate',onTimeUpdate);
   audio.addEventListener('loadedmetadata',onLoaded);
+  audio.addEventListener('ratechange',onRateChange);
   audio.addEventListener('error',onError);
   return {
-    clear(){
+    seekBy:seek,
+    seekTo,
+    getPosition(){return recovery?.position??audio.currentTime},
+    clear({pause=true}={}){
       if(!active)return;
       active=false;
       for(const action of Object.keys(actionHandlers)){
@@ -504,14 +516,169 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       try{mediaSession?.setPositionState?.()}catch{}
       for(const [event,handler] of [
         ['play',onPlay],['pause',onPause],['seeking',onSeeking],
-        ['timeupdate',onTimeUpdate],['loadedmetadata',onLoaded],['error',onError]
+        ['timeupdate',onTimeUpdate],['loadedmetadata',onLoaded],['ratechange',onRateChange],['error',onError]
       ])audio.removeEventListener(event,handler);
       if(restoreListener)audio.removeEventListener('loadedmetadata',restoreListener);
       restoreListener=null;
       recovery=null;
-      audio.pause?.();
+      if(pause)audio.pause?.();
       audio.removeAttribute?.('src');
       audio.load?.();
     }
+  };
+}
+
+const positionStorageKey='hibiki.playbackPositions';
+const speedStorageKey='hibiki.playbackSpeed';
+export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
+
+export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{}}) {
+  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false;
+  const withStorage=(operation,fallback)=>{
+    try{return operation(storage())}
+    catch{onFailure('storage-unavailable');return fallback}
+  };
+  const positions=()=>withStorage(store=>{
+    const raw=store.getItem(positionStorageKey);
+    if(raw===null)return {};
+    const value=JSON.parse(raw);
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid positions');
+    return value;
+  },null);
+  const key=episode=>JSON.stringify([episode.id,episode.active_revision]);
+  const savedPosition=episode=>{
+    const value=positions()?.[key(episode)];
+    if(value===undefined)return 0;
+    if(Number.isFinite(value)&&value>=0)return value;
+    onFailure('storage-unavailable');return 0;
+  };
+  const writePosition=(episode,position)=>{
+    const values=positions();
+    if(!values)return;
+    if(position===null)delete values[key(episode)];
+    else values[key(episode)]=position;
+    withStorage(store=>store.setItem(positionStorageKey,JSON.stringify(values)),undefined);
+  };
+  const save=()=>{
+    if(!active||pendingPosition!==null||completed)return;
+    if(audio.ended){writePosition(active,null);return}
+    const position=media?.getPosition()??audio.currentTime;
+    if(Number.isFinite(position)&&position>=0)writePosition(active,position);
+  };
+  const readSpeed=()=>withStorage(store=>{
+    const raw=store.getItem(speedStorageKey);
+    if(raw===null)return 1;
+    const value=Number(raw);
+    if(!playbackSpeeds.includes(value))throw new Error('Invalid playback speed');
+    return value;
+  },1);
+  let speed=readSpeed();
+  audio.playbackRate=speed;
+  const setSpeed=value=>{
+    const next=Number(value);
+    if(!playbackSpeeds.includes(next)){onFailure('invalid-speed');return}
+    speed=next;
+    audio.playbackRate=next;
+    withStorage(store=>store.setItem(speedStorageKey,String(next)),undefined);
+  };
+  const bounded=position=>Number.isFinite(audio.duration)&&audio.duration>0
+    ?Math.min(Math.max(position,0),audio.duration):Math.max(position,0);
+  const mediaFailure=reason=>{
+    if(['renewal-failed','revision-changed','playback-failed'].includes(reason))failed=true;
+    onFailure(reason);
+    if(active)onChange(active);
+  };
+  const play=()=>{
+    const playing=active;
+    try{audio.play()?.catch?.(()=>{if(active===playing)mediaFailure('playback-failed')})}
+    catch{mediaFailure('playback-failed')}
+  };
+  const onLoaded=()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
+    if(!active||pendingPosition===null||!Number.isFinite(audio.duration)||audio.duration<=0)return;
+    if(pendingTranscript&&Math.abs(audio.duration*pendingTranscript.sampleRate-pendingTranscript.totalFrames)>2){
+      pendingPosition=null;
+      pendingTranscript=null;
+      onFailure('timing-unavailable');
+      return;
+    }
+    const position=bounded(pendingPosition);
+    pendingPosition=null;
+    try{audio.currentTime=position}catch{pendingTranscript=null;onFailure('seek-failed');return}
+    if(pendingTranscript){pendingTranscript=null;play()}
+  };
+  const onSeeking=()=>{
+    if(pendingTranscript===null&&pendingPosition!==null&&
+      (audio.readyState===undefined||audio.readyState>=1)&&Number.isFinite(audio.currentTime)&&
+      Math.abs(audio.currentTime-pendingPosition)>0.01)pendingPosition=null;
+    if(completed&&audio.currentTime<audio.duration)completed=false;
+  };
+  const onEnded=()=>{if(active){completed=true;pendingPosition=null;writePosition(active,null)}};
+  const cancelPendingTranscript=()=>{
+    if(!pendingTranscript)return;
+    pendingTranscript=null;
+    pendingPosition=active?savedPosition(active):null;
+  };
+  const onPause=()=>{
+    cancelPendingTranscript();
+    save();
+  };
+  audio.addEventListener('loadedmetadata',onLoaded);
+  audio.addEventListener('seeking',onSeeking);
+  audio.addEventListener('timeupdate',save);
+  audio.addEventListener('pause',onPause);
+  audio.addEventListener('seeked',save);
+  audio.addEventListener('ended',onEnded);
+  const activate=(episode,{position,shouldPlay=true,timeline=null}={})=>{
+    if(typeof episode?.id!=='string'||!episode.id||!Number.isSafeInteger(episode.active_revision)||
+      episode.active_revision<1||!episode.audioUrl){onFailure('audio-unavailable');return}
+    if(position!==undefined&&(!Number.isFinite(position)||position<0)){onFailure('seek-failed');return}
+    if(!failed&&active?.id===episode.id&&active.active_revision===episode.active_revision){
+      if(timeline&&(!Number.isFinite(audio.duration)||audio.duration<=0||(audio.readyState!==undefined&&audio.readyState<1))){
+        pendingPosition=position;
+        pendingTranscript=shouldPlay?timeline:null;
+        return;
+      }
+      if(timeline&&Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
+        onFailure('timing-unavailable');return;
+      }
+      if(position!==undefined)media.seekTo(position);
+      if(shouldPlay)play();
+      return;
+    }
+    save();
+    active=null;
+    // Resetting the media element stops the old source without queuing an internal pause.
+    media?.clear({pause:false});
+    active=episode;
+    completed=false;failed=false;
+    pendingPosition=position??savedPosition(episode);
+    pendingTranscript=timeline&&shouldPlay?timeline:null;
+    media=configureMediaSession({navigator,MediaMetadata,audio,episode,
+      readDetail:()=>readDetail(episode.id),onFailure:mediaFailure,
+      onPlayRequest:()=>pendingTranscript!==null,onPauseRequest:cancelPendingTranscript});
+    audio.src=episode.audioUrl;
+    audio.playbackRate=speed;
+    if(!pendingTranscript)try{audio.currentTime=pendingPosition}catch{}
+    onChange(active);
+    if(shouldPlay&&!pendingTranscript)play();
+  };
+  const clear=({forgetPositions=false}={})=>{
+    if(!forgetPositions)save();
+    active=null;
+    failed=false;
+    pendingPosition=null;
+    pendingTranscript=null;
+    media?.clear();
+    media=null;
+    if(forgetPositions)withStorage(store=>store.removeItem(positionStorageKey),undefined);
+    onChange(null);
+  };
+  return {
+    activate,clear,setSpeed,save,cancelPendingTranscript,
+    get active(){return active},
+    get failed(){return failed},
+    get speed(){return speed},
+    seekBy(offset){media?.seekBy(offset)}
   };
 }
