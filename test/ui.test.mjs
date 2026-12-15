@@ -824,6 +824,7 @@ test('Media Session uses episode identity, seek actions and clears on leave',()=
  });
  assert.equal(mediaSession.metadata.title,'Episode A');
  assert.equal(mediaSession.metadata.artist,'Hibiki');
+ assert.deepEqual(mediaSession.metadata.artwork,[{src:'/hibiki-artwork.svg',sizes:'512x512',type:'image/svg+xml'}]);
  assert.equal(typeof handlers.play,'function');
  assert.equal(typeof handlers.seekbackward,'function');
  assert.equal(typeof handlers.seekforward,'function');
