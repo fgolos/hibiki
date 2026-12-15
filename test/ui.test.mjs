@@ -382,6 +382,8 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   const id=new URL(path,'http://localhost').searchParams.get('id');
   if(mode==='deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>episodes[id]})});
   if(mode==='deferred-auth')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:401})});
+  if(mode==='deferred-forbidden')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:403})});
+  if(mode==='deferred-body')return {ok:true,json:()=>new Promise(resolve=>{releasePending=()=>resolve(episodes[id])})};
   return {ok:true,json:async()=>id?episodes[id]:{episodes:Object.values(episodes)}};
  };
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
@@ -398,7 +400,7 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
  const card=()=>host.children.find(child=>child.tag==='article');
  const listen=()=>card().children.find(child=>child.textContent==='Слушать этот урок').onclick();
  return {host,playerHost,window,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
-  navigate,card,listen,setMode:value=>{mode=value},releasePending:()=>releasePending()};
+  navigate,card,listen,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
 
 test('one player survives navigation and switches only on play or transcript activation',async()=>{
@@ -539,6 +541,86 @@ test('a late authentication failure cannot sign out a reauthenticated session',a
  assert.equal(page.audio.paused,false);
  assert.ok(shared.values.has('hibiki.playbackPositions'));
  assert.equal(shared.signals,1);
+});
+
+for(const mode of ['deferred-auth','deferred-forbidden'])test(`a late ${mode} cannot override a newer authenticated response`,async()=>{
+ const shared={values:new Map(),windows:[],signals:0},page=await globalPlayerPage(shared);
+ page.listen();page.audio.emit('loadedmetadata');page.audio.currentTime=2;page.audio.emit('timeupdate');
+ page.setMode(mode);await page.navigate('#b');
+ page.setMode('ok');await page.navigate('#a');
+ page.releasePending();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.audio.src,'/a');
+ assert.equal(page.audio.paused,false);
+ assert.ok(shared.values.has('hibiki.playbackPositions'));
+ assert.equal(shared.signals,0);
+});
+
+test('authenticated response headers defeat an older 401 while the response body is pending',async()=>{
+ const shared={values:new Map(),windows:[],signals:0},page=await globalPlayerPage(shared);
+ page.listen();page.audio.emit('loadedmetadata');
+ page.setMode('deferred-auth');await page.navigate('#b');
+ const release401=page.takePending();
+ page.setMode('deferred-body');await page.navigate('#a');
+ const releaseBody=page.takePending();
+ release401();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.audio.src,'/a');
+ assert.equal(shared.signals,0);
+ releaseBody();await new Promise(resolve=>setImmediate(resolve));
+ assert.ok(page.card());
+});
+
+for(const ordering of ['synchronous','queued'])test(`${ordering} source reset events cannot overwrite saved positions during switching`,()=>{
+ const values=new Map([['hibiki.playbackPositions',JSON.stringify({[JSON.stringify(['b',1])]:17})]]);
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ audio.pause=function(){this.paused=true;if(ordering==='synchronous')this.emit('pause')};
+ audio.load=function(){this.currentTime=0;this.duration=NaN;this.readyState=0;if(ordering==='synchronous'){this.emit('seeking');this.emit('timeupdate')}};
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ const a={id:'a',active_revision:1,audioUrl:'/a'},b={id:'b',active_revision:1,audioUrl:'/b'};
+ player.activate(a);audio.duration=100;audio.emit('loadedmetadata');
+ audio.currentTime=42;audio.emit('timeupdate');
+ player.activate(b,{shouldPlay:false});
+ audio.currentTime=0;audio.emit('pause');audio.emit('seeking');audio.emit('timeupdate');
+ let saved=JSON.parse(values.get('hibiki.playbackPositions'));
+ assert.equal(saved[JSON.stringify(['a',1])],42);
+ assert.equal(saved[JSON.stringify(['b',1])],17);
+ audio.duration=100;audio.readyState=1;audio.emit('loadedmetadata');audio.emit('timeupdate');
+ assert.equal(audio.currentTime,17);
+ saved=JSON.parse(values.get('hibiki.playbackPositions'));
+ assert.equal(saved[JSON.stringify(['b',1])],17);
+});
+
+test('same-episode transcript activation waits for valid metadata',()=>{
+ const values=new Map(),failures=[];
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();audio.duration=NaN;
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null,onFailure:reason=>failures.push(reason)});
+ const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ player.activate(episode,{shouldPlay:false});
+ player.activate(episode,{position:1.6,timeline});
+ assert.equal(audio.playCalls,0);
+ assert.deepEqual(failures,[]);
+ audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,1.6);
+ assert.equal(audio.playCalls,1);
+});
+
+test('pre-metadata transcript intent is cancelled by pause or navigation',async()=>{
+ for(const cancel of ['pause','navigation','mismatch']){
+  const page=await globalPlayerPage(),audio=page.audio;
+  audio.duration=NaN;audio.readyState=0;
+  page.listen();
+  const transcript=page.card().children.find(child=>child.className==='transcript');
+  assert.equal(transcript.children[1].children[1].disabled,false);
+  transcript.children[1].children[1].emit('click');
+  const plays=audio.playCalls;
+  assert.equal(plays,1);
+  if(cancel==='pause'){audio.pause()}
+  if(cancel==='navigation')await page.navigate('');
+  audio.duration=cancel==='mismatch'?6:5;audio.readyState=1;audio.emit('loadedmetadata');
+  assert.equal(audio.playCalls,plays);
+  if(cancel==='mismatch')assert.notEqual(audio.currentTime,1.6);
+ }
 });
 
 test('global player retains one audio element and isolates saved positions by revision',()=>{

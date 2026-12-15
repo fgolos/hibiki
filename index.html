@@ -27,6 +27,7 @@ let currentView=null;
 let storageFailed=false;
 let authLost=false;
 let authEpoch=0;
+let requestSequence=0,latestAuthenticatedRequest=0;
 const signOutSignalKey='hibiki.signOutSignal';
 let pageLoad=0;
 let progressEpisode='';
@@ -79,6 +80,7 @@ function bindCurrentTranscript(){
  if(!view.timeline)return;
  if(samePlayer(view.data)){
   activeTranscript=configureTranscriptNavigation({audio,timeline:view.timeline,buttons:view.buttons,window,resume:view.resume,
+   onPendingActivate:position=>globalPlayer.activate(view.data,{position,timeline:view.timeline}),
    onReady:()=>{view.timingNotice.hidden=true},
    onFailure:reason=>{view.timingNotice.textContent=reason==='timing-unavailable'?'Навигация по тексту недоступна: аудио не соответствует таймлайну.':'Не удалось начать воспроизведение. Проверьте аудио и попробуйте ещё раз.';view.timingNotice.hidden=false;view.timingNotice.setAttribute('role','alert')}});
  }else{
@@ -129,18 +131,22 @@ function loseAuthentication(broadcast){
  if(broadcast){try{window.localStorage.setItem(signOutSignalKey,Date.now()+'-'+Math.random())}catch{storageFailed=true}}
  err('Вход завершён. Войдите снова, чтобы открыть библиотеку.'+(storageFailed?' Не удалось удалить сохранённые позиции или уведомить другие вкладки.':''));
 }
-async function read(id){const epoch=authEpoch;const r=await fetch('/api/library'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});
+async function read(id){let epoch=authEpoch;const request=++requestSequence;const r=await fetch('/api/library'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 let redirectedToSignIn=false;
 if(r.redirected&&r.url){const url=new URL(r.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
 if(r.status===401||r.status===403||redirectedToSignIn){
+ if(request<latestAuthenticatedRequest)throw Error('Запрос устарел');
  loseAuthentication(true);
  throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+}
+if(r.ok){
+ latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
+ if(authLost){authLost=false;epoch=++authEpoch}
 }
 let data=null;try{data=await r.json()}catch{throw Error('Не удалось прочитать ответ библиотеки')}
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 if(!r.ok)throw Error(data?.error||'Не удалось загрузить библиотеку');
-if(authLost){authLost=false;authEpoch++}
 return data}
 function status(e){return ({ready:'Готов к прослушиванию',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания'})[e.status]||'Ожидает'}
 function metadata(e,p){const parts=[formatGeneratedAt(e.generated_at),formatDuration(e.duration_ms)].filter(Boolean);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(e.status!=='ready'){const statusLine=el('div',status(e)+(e.active_revision?' · предыдущая версия доступна':''),'status');p.append(statusLine);return statusLine}return null}
@@ -169,7 +175,7 @@ function startProgressPolling(id,initial,statusLine,data){progressEpisode=id;pro
  onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Проверка версии завершена · обновить при необходимости'},
  shouldStop:(latest,snapshot)=>snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'||(latest.status==='ready'&&snapshot==null)
 });}
-async function refresh(){const currentLoad=++pageLoad;host.replaceChildren(el('p','Загрузка…'));try {
+async function refresh(){const currentLoad=++pageLoad;globalPlayer.cancelPendingTranscript();host.replaceChildren(el('p','Загрузка…'));try {
 stopProgressPolling();
 activeTranscript?.clear();activeTranscript=null;currentView=null;
 const id=location.hash.substring(1);const data=await read(id);

@@ -198,9 +198,9 @@ export function transcriptAtTime(timeline,seconds) {
   return timeline.segments.find(segment=>frame>=segment.startFrame&&frame<segment.endFrame)?.utteranceId??null;
 }
 
-export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{}}) {
+export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{},onPendingActivate}) {
   let following=true,activeId=null,valid=true,ready=false;
-  for(const button of buttons.values())button.disabled=true;
+  for(const button of buttons.values())button.disabled=typeof onPendingActivate!=='function';
   const listeners=[];
   const listen=(target,type,handler)=>{
     target.addEventListener(type,handler);
@@ -238,6 +238,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
     onFailure('timing-unavailable');
   };
   const checkDuration=()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(!Number.isFinite(audio.duration))return;
     if(Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
       disableTiming();
@@ -264,6 +265,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   listen(audio,'seeking',highlight);
   listen(audio,'play',()=>{highlight();followCurrent()});
   listen(audio,'loadedmetadata',()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(Number.isFinite(audio.duration))checkDuration();
     else disableTiming();
   });
@@ -276,7 +278,8 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   for(const segment of timeline.segments){
     const button=buttons.get(segment.utteranceId);
     listen(button,'click',()=>{
-      if(!valid||!ready)return;
+      if(!valid)return;
+      if(!ready){onPendingActivate?.(segment.startFrame/timeline.sampleRate);return}
       try{
         audio.currentTime=segment.startFrame/timeline.sampleRate;
         highlight();
@@ -530,7 +533,7 @@ const speedStorageKey='hibiki.playbackSpeed';
 export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
 
 export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{}}) {
-  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false;
+  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false,ignorePause=false;
   const withStorage=(operation,fallback)=>{
     try{return operation(storage())}
     catch{onFailure('storage-unavailable');return fallback}
@@ -591,6 +594,8 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     catch{mediaFailure('playback-failed')}
   };
   const onLoaded=()=>{
+    if(audio.readyState!==undefined&&audio.readyState<1)return;
+    ignorePause=false;
     if(!active||pendingPosition===null||!Number.isFinite(audio.duration)||audio.duration<=0)return;
     if(pendingTranscript&&Math.abs(audio.duration*pendingTranscript.sampleRate-pendingTranscript.totalFrames)>2){
       pendingPosition=null;
@@ -604,12 +609,22 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     if(pendingTranscript){pendingTranscript=null;play()}
   };
   const onSeeking=()=>{
-    if(pendingTranscript===null&&pendingPosition!==null&&Number.isFinite(audio.currentTime)&&
+    if(pendingTranscript===null&&pendingPosition!==null&&
+      (audio.readyState===undefined||audio.readyState>=1)&&Number.isFinite(audio.currentTime)&&
       Math.abs(audio.currentTime-pendingPosition)>0.01)pendingPosition=null;
     if(completed&&audio.currentTime<audio.duration)completed=false;
   };
   const onEnded=()=>{if(active){completed=true;pendingPosition=null;writePosition(active,null)}};
-  const onPause=()=>{pendingTranscript=null;save()};
+  const cancelPendingTranscript=()=>{
+    if(!pendingTranscript)return;
+    pendingTranscript=null;
+    pendingPosition=active?savedPosition(active):null;
+  };
+  const onPause=()=>{
+    if(ignorePause)ignorePause=false;
+    else cancelPendingTranscript();
+    save();
+  };
   audio.addEventListener('loadedmetadata',onLoaded);
   audio.addEventListener('seeking',onSeeking);
   audio.addEventListener('timeupdate',save);
@@ -621,7 +636,13 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
       episode.active_revision<1||!episode.audioUrl){onFailure('audio-unavailable');return}
     if(position!==undefined&&(!Number.isFinite(position)||position<0)){onFailure('seek-failed');return}
     if(!failed&&active?.id===episode.id&&active.active_revision===episode.active_revision){
-      if(timeline&&(!Number.isFinite(audio.duration)||Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2)){
+      if(timeline&&(!Number.isFinite(audio.duration)||audio.duration<=0||(audio.readyState!==undefined&&audio.readyState<1))){
+        if(!audio.paused){ignorePause=true;audio.pause()}
+        pendingPosition=position;
+        pendingTranscript=shouldPlay?timeline:null;
+        return;
+      }
+      if(timeline&&Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
         onFailure('timing-unavailable');return;
       }
       if(position!==undefined)media.seekTo(position);
@@ -629,6 +650,8 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
       return;
     }
     save();
+    if(media&&!audio.paused)ignorePause=true;
+    active=null;
     media?.clear();
     active=episode;
     completed=false;failed=false;
@@ -636,7 +659,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     pendingTranscript=timeline&&shouldPlay?timeline:null;
     media=configureMediaSession({navigator,MediaMetadata,audio,episode,
       readDetail:()=>readDetail(episode.id),onFailure:mediaFailure,
-      onPlayRequest:()=>pendingTranscript!==null,onPauseRequest:()=>{pendingTranscript=null}});
+      onPlayRequest:()=>pendingTranscript!==null,onPauseRequest:cancelPendingTranscript});
     audio.src=episode.audioUrl;
     audio.playbackRate=speed;
     if(!pendingTranscript)try{audio.currentTime=pendingPosition}catch{}
@@ -649,13 +672,14 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     failed=false;
     pendingPosition=null;
     pendingTranscript=null;
+    ignorePause=false;
     media?.clear();
     media=null;
     if(forgetPositions)withStorage(store=>store.removeItem(positionStorageKey),undefined);
     onChange(null);
   };
   return {
-    activate,clear,setSpeed,save,
+    activate,clear,setSpeed,save,cancelPendingTranscript,
     get active(){return active},
     get failed(){return failed},
     get speed(){return speed},
