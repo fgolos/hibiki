@@ -2,6 +2,12 @@
 
 **Last updated: 2026-12-15.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Latest owner testing and issue closure (2026-12-15)
+
+- The owner reports all checks in the proposed iPhone smoke-test checklist passed. [#2](https://github.com/fgolos/hibiki/issues/2) is closed at the owner's request; no open issues remained when checked. VoiceOver, private-audio URL expiry and authorization-expiry/privacy-cleanup checks remain deferred, not passed.
+- [#7](https://github.com/fgolos/hibiki/issues/7), [#10](https://github.com/fgolos/hibiki/issues/10) and [#23](https://github.com/fgolos/hibiki/issues/23) are closed. Closing #7 did not establish the cause of the historical provider silence; closing #10 did not authorize Production promotion.
+- PRs [#49](https://github.com/fgolos/hibiki/pull/49) and [#50](https://github.com/fgolos/hibiki/pull/50) are merged. The combined offline test suite passed 202/202. The first-render-specific check for #40 remains unconfirmed by the reported checklist; test it during a genuine first render.
+
 ## Current checkpoint: preview safety and MCP furigana (2026-12-15)
 
 - PR [#49](https://github.com/fgolos/hibiki/pull/49) removes the unsafe local Preview proxy and keeps `npm run dev` loopback-only. The owner iPhone UAT passed Safari playback, navigation, episode switching, seeking, speed, saved positions, transcript highlighting and lock-screen artwork. Desktop UAT and private-audio-URL expiry checks remain limited.
