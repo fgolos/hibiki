@@ -533,7 +533,7 @@ const speedStorageKey='hibiki.playbackSpeed';
 export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
 
 export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{}}) {
-  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false,ignorePause=false;
+  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false,ignorePause=false,pauseSuppression=0;
   const withStorage=(operation,fallback)=>{
     try{return operation(storage())}
     catch{onFailure('storage-unavailable');return fallback}
@@ -596,6 +596,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const onLoaded=()=>{
     if(audio.readyState!==undefined&&audio.readyState<1)return;
     ignorePause=false;
+    pauseSuppression++;
     if(!active||pendingPosition===null||!Number.isFinite(audio.duration)||audio.duration<=0)return;
     if(pendingTranscript&&Math.abs(audio.duration*pendingTranscript.sampleRate-pendingTranscript.totalFrames)>2){
       pendingPosition=null;
@@ -621,9 +622,14 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     pendingPosition=active?savedPosition(active):null;
   };
   const onPause=()=>{
-    if(ignorePause)ignorePause=false;
+    if(ignorePause){ignorePause=false;pauseSuppression++}
     else cancelPendingTranscript();
     save();
+  };
+  const suppressInternalPause=()=>{
+    ignorePause=true;
+    const suppression=++pauseSuppression;
+    setTimeout(()=>{if(suppression===pauseSuppression)ignorePause=false},0);
   };
   audio.addEventListener('loadedmetadata',onLoaded);
   audio.addEventListener('seeking',onSeeking);
@@ -637,7 +643,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     if(position!==undefined&&(!Number.isFinite(position)||position<0)){onFailure('seek-failed');return}
     if(!failed&&active?.id===episode.id&&active.active_revision===episode.active_revision){
       if(timeline&&(!Number.isFinite(audio.duration)||audio.duration<=0||(audio.readyState!==undefined&&audio.readyState<1))){
-        if(!audio.paused){ignorePause=true;audio.pause()}
+        if(!audio.paused){suppressInternalPause();audio.pause()}
         pendingPosition=position;
         pendingTranscript=shouldPlay?timeline:null;
         return;
@@ -650,7 +656,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
       return;
     }
     save();
-    if(media&&!audio.paused)ignorePause=true;
+    if(media&&!audio.paused)suppressInternalPause();
     active=null;
     media?.clear();
     active=episode;
@@ -673,6 +679,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     pendingPosition=null;
     pendingTranscript=null;
     ignorePause=false;
+    pauseSuppression++;
     media?.clear();
     media=null;
     if(forgetPositions)withStorage(store=>store.removeItem(positionStorageKey),undefined);

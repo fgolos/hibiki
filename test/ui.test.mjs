@@ -605,8 +605,8 @@ test('same-episode transcript activation waits for valid metadata',()=>{
  assert.equal(audio.playCalls,1);
 });
 
-test('pre-metadata transcript intent is cancelled by pause or navigation',async()=>{
- for(const cancel of ['pause','navigation','mismatch']){
+test('pre-metadata transcript intent is cancelled by pause, navigation or source switch',async()=>{
+ for(const cancel of ['pause','navigation','source-switch','mismatch']){
   const page=await globalPlayerPage(),audio=page.audio;
   audio.duration=NaN;audio.readyState=0;
   page.listen();
@@ -617,10 +617,28 @@ test('pre-metadata transcript intent is cancelled by pause or navigation',async(
   assert.equal(plays,1);
   if(cancel==='pause'){audio.pause()}
   if(cancel==='navigation')await page.navigate('');
+  if(cancel==='source-switch'){await page.navigate('#b');page.listen();assert.equal(audio.src,'/b')}
   audio.duration=cancel==='mismatch'?6:5;audio.readyState=1;audio.emit('loadedmetadata');
-  assert.equal(audio.playCalls,plays);
+  assert.equal(audio.playCalls,plays+(cancel==='source-switch'?1:0));
+  if(cancel==='source-switch')assert.equal(audio.currentTime,0);
   if(cancel==='mismatch')assert.notEqual(audio.currentTime,1.6);
  }
+});
+
+test('a missing internal pause event cannot suppress a later explicit pause',async()=>{
+ const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ audio.pause=function(){this.pauseCalls++;this.paused=true};
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ player.activate(episode);audio.emit('loadedmetadata');
+ audio.readyState=0;audio.duration=NaN;
+ player.activate(episode,{position:1.6,timeline});
+ assert.equal(audio.paused,true);
+ await new Promise(resolve=>setTimeout(resolve,5));
+ audio.emit('pause');
+ audio.readyState=1;audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,1);
 });
 
 test('global player retains one audio element and isolates saved positions by revision',()=>{
