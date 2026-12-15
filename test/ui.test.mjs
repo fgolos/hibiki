@@ -2,36 +2,40 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from '../ui.mjs';
+import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from '../ui.mjs';
 import {transcriptAtTime} from '../ui.mjs';
 for(const immediate of [true,false]) test(`audio errors appear next to the player (${immediate?'immediate':'asynchronous'} failure)`, async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const script=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-     'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+     'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
   setAttribute(){}
   addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
   emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
   set src(value){if(immediate)this.emit('error')}
+  play(){return Promise.resolve()}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
+ let calls=0;
  runInNewContext(script,{
-  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
-  fetch:async()=>({ok:true,json:async()=>({title:'Episode',categories:[],audioUrl:'/api/audio?id=episode',script:{utterances:[]}})}),
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+  fetch:async()=>{if(calls++)throw Error('offline');return {ok:true,json:async()=>({id:'episode',active_revision:1,title:'Episode',categories:[],audioUrl:'/audio',script:{utterances:[]}})}},
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
- const playerIndex=card.children.findIndex(child=>child.tag==='audio');
- if(!immediate){card.children[playerIndex].emit('error');await new Promise(resolve=>setImmediate(resolve))}
- const notice=card.children[playerIndex+1];
- assert.ok(notice.textContent?.includes('Не удалось загрузить аудио'));
- assert.notEqual(notice.hidden,true);
+ card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ const player=playerHost.children.find(child=>child.tag==='audio');
+ if(!immediate)player.emit('error');
+ await new Promise(resolve=>setImmediate(resolve));
+ const notice=playerHost.children.find(child=>child.tag==='p');
+ assert.match(notice.textContent,/Не удалось воспроизвести аудио/);
 });
 test('ready audio duration rounds to seconds, including numeric strings',()=>{
   assert.equal(formatDuration('343815'),'5:44');
@@ -262,7 +266,7 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
   pause(){this.paused=true}
   load(){}
  }
- const host=new Element('section'),window=new Element('window'),timers=[];
+ const host=new Element('section'),playerHost=new Element('section'),window=new Element('window'),timers=[];
  window.navigator={};window.innerHeight=500;window.document={documentElement:{},body:{}};
  const initial=timedEpisode();initial.title='Episode';initial.status='running';initial.categories=[];
  initial.active_script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
@@ -274,16 +278,16 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  let calls=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:()=>host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
+  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>++calls===1?initial:latest}),
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1], player=card.children.find(child=>child.tag==='audio');
+ const card=host.children[1], player=playerHost.children.find(child=>child.tag==='audio');
  const transcript=card.children.find(child=>child.className==='transcript');
  const resume=card.children.find(child=>child.textContent==='Следить за воспроизведением');
  assert.ok(resume,'resume control is next to the player, not after the transcript');
@@ -295,6 +299,7 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  assert.equal(grouped.children[0].children[0].tag,'ruby');
  assert.deepEqual(grouped.children[0].children[0].children.map(child=>child.textContent),['日本語','にほんご']);
  grouped.children[1].emit('click');
+ player.emit('loadedmetadata');
  assert.equal(player.currentTime,1.6);
  assert.equal(player.paused,false);
  window.emit('wheel');
@@ -308,9 +313,11 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.equal(refresh.hidden,false);
  await refresh.onclick();
- const newCard=host.children[1],newPlayer=newCard.children.find(child=>child.tag==='audio');
- assert.equal(newPlayer.src,'/new-audio');
- assert.equal(newPlayer.paused,true);
+ const newCard=host.children[1];
+ assert.equal(player.src,'/audio');
+ assert.equal(player.paused,false);
+ newCard.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ assert.equal(player.src,'/new-audio');
 });
 
 class FakeAudio {
@@ -326,6 +333,337 @@ class FakeAudio {
  pause(){this.pauseCalls++;this.paused=true}
  play(){this.playCalls++;this.paused=false;return Promise.resolve()}
 }
+
+async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
+ class Element {
+  constructor(tag){
+   this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};
+   this.hidden=false;this.paused=true;this.ended=false;this.currentTime=0;this.duration=5;this.playCalls=0;
+  }
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=String(value)}
+  getAttribute(name){return this.attributes[name]??null}
+  removeAttribute(name){delete this.attributes[name];if(name==='src')this._src=''}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+  emit(event,details={}){for(const handler of [...(this.listeners[event]||[])])handler({target:this,...details})}
+  set src(value){this._src=value;this.currentTime=0;this.paused=true}
+  get src(){return this._src??''}
+  play(){this.paused=false;this.playCalls++;this.emit('play');return Promise.resolve()}
+  pause(){this.paused=true;this.emit('pause')}
+  load(){}
+  getBoundingClientRect(){return {top:0,bottom:10}}
+  scrollIntoView(){}
+ }
+ const host=new Element('section'),playerHost=new Element('section'),window=new Element('window');
+ const values=shared.values,location={hash:'#a'};
+ const mediaSession={metadata:null,setActionHandler(){},setPositionState(){}};
+ window.navigator={mediaSession};window.MediaMetadata=class {constructor(value){Object.assign(this,value)}};
+ window.innerHeight=500;window.document={documentElement:{},body:{}};
+ const broadcast=(key,newValue)=>{
+  for(const other of shared.windows)if(other!==window)other.emit('storage',{key,newValue});
+ };
+ window.localStorage={
+  getItem:key=>values.get(key)??null,
+  setItem:(key,value)=>{const text=String(value),old=values.get(key);values.set(key,text);if(key==='hibiki.signOutSignal')shared.signals++;if(old!==text)broadcast(key,text)},
+  removeItem:key=>{const existed=values.delete(key);if(existed)broadcast(key,null)}
+ };
+ shared.windows.push(window);
+ const episodes={};
+ for(const id of ['a','b']){
+  episodes[id]=timedEpisode();
+  Object.assign(episodes[id],{id,title:'Episode '+id.toUpperCase(),status:'ready',categories:[],audioUrl:'/'+id});
+ }
+ let mode='ok',releasePending;
+ const fetch=async path=>{
+  if(mode==='network')throw Error('offline');
+  if(mode==='auth')return {ok:false,status:401};
+  const id=new URL(path,'http://localhost').searchParams.get('id');
+  if(mode==='deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>episodes[id]})});
+  if(mode==='deferred-auth')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:401})});
+  return {ok:true,json:async()=>id?episodes[id]:{episodes:Object.values(episodes)}};
+ };
+ const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
+ runInNewContext(html,{
+  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
+  window,location,fetch,URL,setTimeout:()=>1,clearTimeout(){},
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ const navigate=async hash=>{location.hash=hash;window.emit('hashchange');await new Promise(resolve=>setImmediate(resolve))};
+ const card=()=>host.children.find(child=>child.tag==='article');
+ const listen=()=>card().children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ return {host,playerHost,window,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
+  navigate,card,listen,setMode:value=>{mode=value},releasePending:()=>releasePending()};
+}
+
+test('one player survives navigation and switches only on play or transcript activation',async()=>{
+ const page=await globalPlayerPage(),{audio,playerHost}=page;
+ page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
+ await page.navigate('');
+ assert.equal(audio.paused,false);
+ assert.equal(audio.src,'/a');
+ await page.navigate('#b');
+ assert.equal(audio.src,'/a');
+ assert.equal(playerHost.children[0].textContent,'Episode A');
+ assert.equal(audio.paused,false);
+ page.listen();audio.emit('loadedmetadata');
+ assert.equal(audio.src,'/b');
+ assert.equal(playerHost.children[0].textContent,'Episode B');
+ audio.currentTime=4;audio.emit('timeupdate');
+ await page.navigate('#a');
+ assert.equal(audio.src,'/b');
+ page.listen();audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,2);
+ await page.navigate('#b');
+ const transcript=page.card().children.find(child=>child.className==='transcript');
+ const plays=audio.playCalls;
+ transcript.children[1].children[1].emit('click');
+ assert.equal(audio.src,'/b');
+ assert.equal(audio.playCalls,plays);
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,1.6);
+ assert.equal(audio.playCalls,plays+1);
+ await page.navigate('#a');await page.navigate('#b');
+ assert.equal(playerHost.children.filter(child=>child.tag==='audio').length,1);
+ assert.equal(playerHost.children.find(child=>child.tag==='audio'),audio);
+ assert.equal(page.card().children.some(child=>child.textContent==='Слушать этот урок'&&!child.hidden),false);
+});
+
+test('invalid playable identity is reported even before a global player is active',async()=>{
+ const page=await globalPlayerPage();
+ page.episodes.b.active_revision=null;
+ await page.navigate('#b');
+ page.listen();
+ const notice=page.card().children.find(child=>child.getAttribute?.('role')==='alert');
+ assert.equal(notice.hidden,false);
+ assert.match(notice.textContent,/Не удалось воспроизвести аудио/);
+ assert.equal(page.audio.src,'');
+ assert.equal(page.audio.playCalls,0);
+});
+
+test('only confirmed authentication loss stops playback and deletes saved positions',async()=>{
+ const page=await globalPlayerPage(),{audio,values,mediaSession,playerHost}=page;
+ page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
+ const controls=playerHost.children.find(child=>child.className==='player-controls');
+ const speed=controls.children[2].children[0];speed.value='1.5';speed.onchange();
+ values.set('hibiki.furiganaVisible','false');
+ page.setMode('network');await page.navigate('');
+ assert.equal(audio.src,'/a');
+ assert.equal(audio.paused,false);
+ assert.ok(values.has('hibiki.playbackPositions'));
+ page.setMode('auth');await page.navigate('#b');
+ assert.equal(audio.src,'');
+ assert.equal(audio.paused,true);
+ assert.equal(playerHost.hidden,true);
+ assert.equal(mediaSession.metadata,null);
+ assert.equal(values.has('hibiki.playbackPositions'),false);
+ assert.equal(values.get('hibiki.playbackSpeed'),'1.5');
+ assert.equal(values.get('hibiki.furiganaVisible'),'false');
+ assert.match(page.host.children[0].textContent,/Вход завершён/);
+});
+
+test('a late detail response cannot restore episode data after authentication loss',async()=>{
+ const page=await globalPlayerPage();
+ page.listen();page.audio.emit('loadedmetadata');
+ page.setMode('deferred');await page.navigate('#b');
+ page.setMode('auth');await page.navigate('#a');
+ page.releasePending();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(page.host.children[0].textContent,/Вход завершён/);
+ assert.equal(page.playerHost.hidden,true);
+ assert.equal(page.audio.src,'');
+});
+
+test('sign-out reports when local cleanup or cross-tab notification is blocked',async()=>{
+ for(const blocked of ['removeItem','signal']){
+  const page=await globalPlayerPage();
+  page.listen();page.audio.emit('loadedmetadata');
+  if(blocked==='removeItem')page.window.localStorage.removeItem=()=>{throw Error('blocked')};
+  else{
+   const setItem=page.window.localStorage.setItem;
+   page.window.localStorage.setItem=(key,value)=>{if(key==='hibiki.signOutSignal')throw Error('blocked');setItem(key,value)};
+  }
+  page.setMode('auth');await page.navigate('');
+  assert.equal(page.audio.src,'');
+  assert.match(page.host.children[0].textContent,/Не удалось удалить сохранённые позиции или уведомить другие вкладки/);
+ }
+});
+
+test('confirmed sign-out clears other tabs once, rejects stale responses, and permits reauthentication',async()=>{
+ const shared={values:new Map(),windows:[],signals:0};
+ const first=await globalPlayerPage(shared),second=await globalPlayerPage(shared);
+ first.listen();first.audio.emit('loadedmetadata');first.audio.currentTime=2;first.audio.emit('timeupdate');
+ await second.navigate('#b');second.listen();second.audio.emit('loadedmetadata');second.audio.currentTime=3;second.audio.emit('timeupdate');
+ const speed=first.playerHost.children.find(child=>child.className==='player-controls').children[2].children[0];
+ speed.value='1.5';speed.onchange();shared.values.set('hibiki.furiganaVisible','false');
+ first.setMode('network');await first.navigate('');
+ assert.equal(shared.signals,0);
+ assert.equal(second.audio.paused,false);
+ assert.ok(shared.values.has('hibiki.playbackPositions'));
+ second.setMode('deferred');await second.navigate('#a');
+ first.setMode('auth');await first.navigate('#a');
+ assert.equal(shared.signals,1);
+ for(const page of [first,second]){
+  assert.equal(page.audio.src,'');
+  assert.equal(page.audio.paused,true);
+  assert.equal(page.playerHost.hidden,true);
+  assert.equal(page.mediaSession.metadata,null);
+ }
+ second.releasePending();await new Promise(resolve=>setImmediate(resolve));
+ second.audio.emit('timeupdate');
+ assert.equal(shared.values.has('hibiki.playbackPositions'),false);
+ assert.equal(shared.values.get('hibiki.playbackSpeed'),'1.5');
+ assert.equal(shared.values.get('hibiki.furiganaVisible'),'false');
+ assert.match(second.host.children[0].textContent,/Вход завершён/);
+ second.setMode('ok');await second.navigate('#b');
+ second.listen();second.audio.emit('loadedmetadata');second.audio.currentTime=1;second.audio.emit('timeupdate');
+ assert.equal(second.audio.src,'/b');
+ assert.equal(second.audio.paused,false);
+ assert.ok(shared.values.has('hibiki.playbackPositions'));
+ assert.equal(shared.signals,1);
+});
+
+test('a late authentication failure cannot sign out a reauthenticated session',async()=>{
+ const shared={values:new Map(),windows:[],signals:0},page=await globalPlayerPage(shared);
+ page.setMode('auth');await page.navigate('');
+ assert.equal(shared.signals,1);
+ page.setMode('deferred-auth');await page.navigate('#a');
+ page.setMode('ok');await page.navigate('#b');
+ page.listen();page.audio.emit('loadedmetadata');page.audio.currentTime=2;page.audio.emit('timeupdate');
+ page.releasePending();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.audio.src,'/b');
+ assert.equal(page.audio.paused,false);
+ assert.ok(shared.values.has('hibiki.playbackPositions'));
+ assert.equal(shared.signals,1);
+});
+
+test('global player retains one audio element and isolates saved positions by revision',()=>{
+ const values=new Map();
+ const storage=()=>({
+  getItem:key=>values.get(key)??null,
+  setItem:(key,value)=>values.set(key,value),
+  removeItem:key=>values.delete(key)
+ });
+ const audio=new FakeAudio();
+ const changes=[];
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null,onChange:e=>changes.push(e?.id??null)});
+ const a={id:'a',active_revision:1,title:'A',audioUrl:'/a'};
+ const b={id:'b',active_revision:1,title:'B',audioUrl:'/b'};
+ player.activate(a);
+ audio.emit('loadedmetadata');
+ audio.currentTime=42;audio.emit('timeupdate');
+ player.activate(b);
+ audio.emit('loadedmetadata');
+ assert.equal(audio.src,'/b');
+ assert.equal(audio.currentTime,0);
+ audio.currentTime=17;audio.emit('pause');
+ player.activate(a,{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.src,'/a');
+ assert.equal(audio.currentTime,42);
+ assert.equal(audio.paused,true);
+ const playCalls=audio.playCalls;
+ player.activate({...a,active_revision:2,audioUrl:'/a2'},{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,0);
+ assert.equal(audio.playCalls,playCalls);
+ assert.deepEqual(changes,['a','b','a','a']);
+ audio.currentTime=31;audio.emit('timeupdate');
+ audio.ended=true;audio.emit('ended');
+ audio.ended=false;
+ player.activate(b,{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,17);
+ player.activate({...a,active_revision:2,audioUrl:'/a2'},{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,0);
+});
+
+test('global player clamps skip controls, applies speed and clears only positions on sign-out',()=>{
+ const values=new Map();
+ const storage=()=>({
+  getItem:key=>values.get(key)??null,
+  setItem:(key,value)=>values.set(key,value),
+  removeItem:key=>values.delete(key)
+ });
+ const audio=new FakeAudio(),updates=[];
+ const mediaSession={setActionHandler(){},setPositionState:state=>updates.push(state)};
+ const player=configureGlobalPlayer({audio,navigator:{mediaSession},storage,readDetail:async()=>null});
+ player.setSpeed(1.5);
+ player.activate({id:'a',active_revision:1,audioUrl:'/a'},{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.playbackRate,1.5);
+ audio.emit('ratechange');
+ assert.equal(updates.at(-1).playbackRate,1.5);
+ player.seekBy(-15);
+ assert.equal(audio.currentTime,0);
+ audio.currentTime=95;player.seekBy(15);
+ assert.equal(audio.currentTime,100);
+ audio.currentTime=20;audio.emit('timeupdate');
+ player.clear({forgetPositions:true});
+ assert.equal(values.has('hibiki.playbackPositions'),false);
+ assert.equal(values.get('hibiki.playbackSpeed'),'1.5');
+ assert.equal(audio.src,'');
+ const next=configureGlobalPlayer({audio:new FakeAudio(),navigator:{},storage,readDetail:async()=>null});
+ assert.equal(next.speed,1.5);
+});
+
+test('transcript activation validates duration and never starts after an intervening pause',()=>{
+ const values=new Map(),failures=[];
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio(),handlers={};
+ const mediaSession={setActionHandler:(action,handler)=>{handlers[action]=handler},setPositionState(){}};
+ const player=configureGlobalPlayer({audio,navigator:{mediaSession},storage,readDetail:async()=>null,onFailure:reason=>failures.push(reason)});
+ const timeline=timedEpisode().audio_timeline;
+ player.activate({id:'a',active_revision:1,audioUrl:'/a'},{position:1.6,timeline});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,0);
+ assert.deepEqual(failures,['timing-unavailable']);
+ audio.duration=5;
+ player.activate({id:'b',active_revision:1,audioUrl:'/b'},{position:1.6,timeline});
+ handlers.play();
+ assert.equal(audio.playCalls,0);
+ handlers.pause();
+ audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,0);
+});
+
+test('saving during audio URL renewal retains the recovery position',async()=>{
+ const values=new Map();
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ const player=configureGlobalPlayer({audio,navigator:{},storage,
+  readDetail:async()=>({id:'a',active_revision:1,audioUrl:'/renewed'})});
+ player.activate({id:'a',active_revision:1,audioUrl:'/a'});
+ audio.emit('loadedmetadata');audio.currentTime=42;audio.emit('timeupdate');
+ await audio.listeners.error[0].handler();
+ audio.currentTime=0;audio.emit('timeupdate');
+ const positions=JSON.parse(values.get('hibiki.playbackPositions'));
+ assert.equal(positions[JSON.stringify(['a',1])],42);
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,42);
+});
+
+test('explicit play can retry a failed source with a refreshed URL',async()=>{
+ const values=new Map();
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>{throw Error('offline')}});
+ const episode={id:'a',active_revision:1,audioUrl:'/expired'};
+ player.activate(episode);audio.emit('loadedmetadata');
+ audio.currentTime=42;audio.emit('timeupdate');
+ await audio.listeners.error[0].handler();
+ assert.equal(player.failed,true);
+ player.activate({...episode,audioUrl:'/fresh'});
+ audio.emit('loadedmetadata');
+ assert.equal(player.failed,false);
+ assert.equal(audio.src,'/fresh');
+ assert.equal(audio.currentTime,42);
+});
 
 test('Media Session uses episode identity, seek actions and clears on leave',()=>{
  const handlers={}, metadataValues=[];
@@ -535,6 +873,7 @@ test('a slower episode response cannot replace newer Media Session artwork metad
   replaceChildren(...children){this.children=children}
   setAttribute(){}
   addEventListener(event,handler){this.listeners[event]=handler}
+  play(){return Promise.resolve()}
  }
  const host=new Element('section');
  let hashchange;
@@ -545,16 +884,17 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(_name,handler){hashchange=handler}},
-    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    location,fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
  location.hash='#episode-b';
  hashchange();
  await new Promise(resolve=>setImmediate(resolve));
+ host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
  assert.equal(mediaSession.metadata.title,'Episode B');
  resolveFirst();
  await new Promise(resolve=>setImmediate(resolve));
@@ -575,8 +915,8 @@ test('running detail without a job starts UI polling without replacing active au
  const location={hash:'#episode-a'};
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler},setTimeout(){},clearTimeout(){}},
     setTimeout(){},clearTimeout(){},location,
@@ -584,7 +924,7 @@ test('running detail without a job starts UI polling without replacing active au
       id:'episode-a',revision:2,status:'running',active_revision:1,title:'Episode A',
       categories:[],audioUrl:'/audio-v1',script:{utterances:[]}
     })}),
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
@@ -597,7 +937,7 @@ test('running detail without a job starts UI polling without replacing active au
  await new Promise(resolve=>setImmediate(resolve));
 });
 
-test('initial render automatically mounts the first playable revision',async()=>{
+test('initial render exposes the first playable revision without autoplay',async()=>{
  const players=[];
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.playCalls=0}
@@ -611,7 +951,7 @@ test('initial render automatically mounts the first playable revision',async()=>
   get src(){return this._src||''}
   play(){this.playCalls++;this.paused=false;return Promise.resolve()}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  const timers=new Map();
  let nextTimer=0;
  let calls=0;
@@ -631,14 +971,14 @@ test('initial render automatically mounts the first playable revision',async()=>
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
-    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
+    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(){}},
     location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(host.children[1].children.some(child=>child.tag==='audio'),false);
@@ -647,17 +987,19 @@ test('initial render automatically mounts the first playable revision',async()=>
  await poll();
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children[1];
- const player=card.children.find(child=>child.tag==='audio');
- assert.ok(player);
- assert.equal(player.src,'/audio-v2');
+ const player=playerHost.children.find(child=>child.tag==='audio');
+ assert.equal(player.src,'');
  assert.equal(player.playCalls,0);
  assert.equal(player.paused,true);
  assert.equal(card.children[0].textContent,'Episode rev2');
- assert.equal(mediaSession.metadata.title,'Episode rev2');
+ assert.equal(mediaSession.metadata,null);
  assert.match(card.children.find(child=>child.className==='meta').textContent,/0:06/);
  assert.match(card.children.find(child=>child.className==='transcript').children[1].children[0].textContent,/準備完了/);
  assert.equal(card.children.some(child=>child.tag==='button'&&child.textContent==='Обновить статус'),false);
  assert.equal(calls,3);
+ card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ assert.equal(player.src,'/audio-v2');
+ assert.equal(mediaSession.metadata.title,'Episode rev2');
 });
 
 test('ready without an audio URL stays manually refreshable until audio is available',async()=>{
@@ -673,7 +1015,7 @@ test('ready without an audio URL stays manually refreshable until audio is avail
   set src(value){this._src=value;if(this.tag==='audio')players.push(this)}
   get src(){return this._src||''}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  const timers=new Map();
  let nextTimer=0;
  let calls=0;
@@ -691,13 +1033,13 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
-    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
+    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
-    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const poll=[...timers.values()][0];
@@ -711,8 +1053,8 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  await refreshStatus.onclick();
  await new Promise(resolve=>setImmediate(resolve));
  card=host.children[1];
- assert.equal(players[0].src,'/audio-v2');
- assert.ok(card.children.some(child=>child.tag==='audio'));
+ assert.equal(players.length,0);
+ assert.ok(card.children.some(child=>child.textContent==='Слушать этот урок'));
 });
 
 test('revision changes show an explicit refresh action instead of replacing episode audio',async()=>{
@@ -728,8 +1070,9 @@ test('revision changes show an explicit refresh action instead of replacing epis
   emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
   set src(value){this._src=value;if(this.tag==='audio')audioElement=this}
   get src(){return this._src||''}
+  play(){return Promise.resolve()}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  let calls=0;
  const fetch=async()=>({ok:true,json:async()=>({
   id:'episode-a',title:'Episode A',active_revision:++calls===1?1:2,
@@ -737,18 +1080,19 @@ test('revision changes show an explicit refresh action instead of replacing epis
  })});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
-    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
+    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},
     location:{hash:'#episode-a'},
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
+ host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
  audioElement.emit('error');
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children[1];
- const notice=card.children.find(child=>child.tag==='p'&&child.getAttribute?.('role')==='alert');
+ const notice=playerHost.children.find(child=>child.tag==='p');
  const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.match(notice.textContent,/новая версия/i);
  assert.equal(refresh.hidden,false);
@@ -773,7 +1117,7 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
   pause(){this.paused=true}
   play(){this.paused=false;this.playCalls++;return Promise.resolve()}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  const timers=new Map();
  let nextTimer=0;
  const location={hash:'#episode-a'};
@@ -792,19 +1136,22 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  fetch.calls=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
   window:{navigator:{},addEventListener(){}},location,fetch,
   setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
   clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1], oldPlayer=players[0];
+ const card=host.children[1];
+ card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ const oldPlayer=players[0];
  assert.equal(oldPlayer.src,'/audio-v2');
  oldPlayer.currentTime=42;
+ oldPlayer.emit('seeking');
  oldPlayer.paused=false;
  const initialTranscript=card.children.find(child=>child.className==='transcript');
  assert.match(initialTranscript.children[1].children[0].textContent,/古い版/);
@@ -823,11 +1170,11 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  assert.equal(card.children.find(child=>child.className==='transcript'),initialTranscript);
  if(!readyAudioAvailable)return;
  await refresh.onclick();
- const newPlayer=players[1];
- assert.equal(newPlayer.src,'/audio-v3');
- assert.equal(newPlayer.currentTime,0);
- assert.equal(newPlayer.paused,true);
- assert.equal(newPlayer.playCalls,0);
+ assert.equal(oldPlayer.src,'/audio-v2');
+ assert.equal(oldPlayer.currentTime,42);
+ assert.equal(oldPlayer.paused,false);
+ host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ assert.equal(oldPlayer.src,'/audio-v3');
  assert.match(host.children[1].children.find(child=>child.className==='transcript').children[1].children[0].textContent,/新しい版/);
 });
 
@@ -847,8 +1194,8 @@ test('ready active revision does not offer a redundant refresh action',async()=>
  let nextTimer=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
   document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
   window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
@@ -860,7 +1207,7 @@ test('ready active revision does not offer a redundant refresh action',async()=>
   })}),
   setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
   clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const poll=[...timers.values()][0];
@@ -888,7 +1235,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
   pause(){this.paused=true}
   play(){this.paused=false;this.playCalls++;return Promise.resolve()}
  }
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  const location={hash:'#episode-a'};
  let hashchange;
  let calls=0;
@@ -900,17 +1247,19 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;'),{
-    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
+    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}
+    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
+ host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
  const original=players[0];
  assert.ok(original,JSON.stringify(host.children.map(child=>child.textContent)));
  original.currentTime=63;
+ original.emit('seeking');
  original.paused=false;
  original.emit('play');
  original.emit('error');
@@ -919,12 +1268,13 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  const retry=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.equal(retry.hidden,false);
  await retry.onclick();
- const replacement=players[1];
- assert.ok(replacement,JSON.stringify({calls,children:host.children.map(child=>child.textContent)}));
- assert.equal(replacement.currentTime,0);
- assert.equal(replacement.paused,true);
+ const replacement=playerHost.children.find(child=>child.tag==='audio');
+ assert.equal(replacement,original);
+ assert.equal(replacement.currentTime,63);
+ assert.equal(replacement.paused,false);
  replacement.currentTime=25;
  replacement.emit('seeking');
+ replacement.pause();
  replacement.emit('pause');
  if(leaveBeforeMetadata){
   location.hash='';
@@ -932,7 +1282,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  }
  replacement.emit('loadedmetadata');
  assert.equal(replacement.currentTime,25);
- assert.equal(replacement.playCalls,0);
+ assert.equal(replacement.playCalls,1);
 });
 
 test('furigana renders as safe ruby, toggles accessibly, and persists the display preference',async()=>{
@@ -960,9 +1310,9 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  const host=new Element('section');
  const script=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation}=helpers;');
- const helpers={formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation};
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
+ const helpers={formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds};
  const render=async()=>{
   runInNewContext(script,{
    document:{querySelector:()=>host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
