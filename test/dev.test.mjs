@@ -51,9 +51,10 @@ test('default local server stays offline, read-only, and serves only its mock ep
     const invalid=await fetch(base+'/mock-audio.wav',{headers:{Range:'bytes=999999-'}});
     assert.equal(invalid.status,416);
 
-    const artwork = await fetch(base + '/hibiki-artwork.svg');
+    const artwork = await fetch(base + '/hibiki-artwork.svg?v=2');
     assert.equal(artwork.status, 200);
     assert.match(artwork.headers.get('content-type'), /image\/svg\+xml/);
+    assert.match(await artwork.text(), /<rect width="512" height="512" fill="#[0-9a-fA-F]{6}"\s*\/>/);
 
     const write = await fetch(base + '/api/library', {method:'POST'});
     assert.equal(write.status, 405);

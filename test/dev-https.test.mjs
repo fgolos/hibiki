@@ -1,0 +1,120 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, request } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { createLocalHandler, validateDevelopmentTargets } from '../scripts/dev-https.mjs';
+
+const id = '00000000-0000-4000-8000-000000000001';
+
+function localRequest(url, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method, headers }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve(new Response(Buffer.concat(chunks), {
+        status: res.statusCode, headers: res.headers
+      })));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function withServer(run) {
+  const calls = [];
+  const backend = {
+    async list() { calls.push('list'); return [{ id, title: 'fixture' }]; },
+    async get(value) { calls.push('get'); return value === id ? { id, active_revision: 2, audio_key: 'private-key' } : null; },
+    async audioUrl() { return 'https://storage.invalid/synthetic'; }
+  };
+  let handler;
+  const server = createServer((req, res) => handler(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  handler = createLocalHandler({
+    address: '192.168.10.1', port, backend,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, range: options.headers.Range });
+      return new Response('123', { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
+    }
+  });
+  const headers = { host: `192.168.10.1:${port}` };
+  try { await run({ base: `http://127.0.0.1:${port}`, headers, calls }); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+}
+
+test('local HTTPS allows access without a password but blocks cross-origin and writes', async () => {
+  await withServer(async ({ base, headers, calls }) => {
+    const warnings = mock.method(console, 'warn', () => {});
+    try {
+      assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, host: 'attacker.example' } })).status, 403);
+      assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, origin: 'https://attacker.example' } })).status, 403);
+      assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status, 403);
+      assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
+        ['Local access denied: host'], ['Local access denied: origin'], ['Local access denied: fetch-site']
+      ]);
+    } finally { warnings.mock.restore(); }
+    assert.equal((await localRequest(base + '/api/library', { method: 'POST', headers })).status, 405);
+    assert.deepEqual(calls, []);
+    const response = await localRequest(base + '/api/library', { headers });
+    assert.deepEqual((await response.json()).episodes, [{ id, title: 'fixture' }]);
+  });
+});
+
+test('real audio is proxied without exposing storage keys and pinned to the active revision', async () => {
+  await withServer(async ({ base, headers, calls }) => {
+    const episode = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
+    assert.equal(episode.audio_key, undefined);
+    assert.equal(episode.audioUrl, `/api/audio?id=${id}&revision=2`);
+    assert.equal((await localRequest(`${base}/api/audio?id=${id}&revision=1`, { headers })).status, 404);
+    const audio = await localRequest(base + episode.audioUrl, { headers: { ...headers, range: 'bytes=2-4' } });
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get('content-range'), 'bytes 2-4/10');
+    assert.equal(await audio.text(), '123');
+    assert.equal(calls.at(-1).range, 'bytes=2-4');
+  });
+});
+
+test('DEV target validation rejects other databases, branches and storage', () => {
+  const env = {
+    DATABASE_URL: 'postgresql://fixture@ep-quiet-violet-bgbtdp7z.c-9.eu-central-1.aws.neon.tech/hibiki',
+    AWS_ENDPOINT_URL_S3: 'https://br-flat-hat-bgr0jn4f.storage.c-9.eu-central-1.aws.neon.tech',
+    HIBIKI_AUDIO_BUCKET: 'hibiki-audio'
+  };
+  assert.doesNotThrow(() => validateDevelopmentTargets(env));
+  assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: 'postgresql://fixture@other.example/hibiki' }));
+  assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: env.DATABASE_URL.replace('/hibiki', '/other') }));
+  assert.throws(() => validateDevelopmentTargets({ ...env, AWS_ENDPOINT_URL_S3: 'https://other.example' }));
+});
+
+test('Wi-Fi detection selects one active private address and rejects ambiguity', { skip: process.platform !== 'win32' }, () => {
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts\\dev-https.ps1'), [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw 'Unable to parse setup script' }
+    $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-LocalWifiAddress' }, $true)
+    if (-not $definition) { throw 'Wi-Fi detection function not found' }
+    Invoke-Expression $definition.Extent.Text
+    function Get-NetAdapter { param([switch]$Physical)
+      [pscustomobject]@{ Status = 'Up'; MediaType = 'Native 802.11'; ifIndex = 1 }
+      [pscustomobject]@{ Status = 'Up'; MediaType = '802.3'; ifIndex = 2 }
+      [pscustomobject]@{ Status = 'Disconnected'; MediaType = 'Native 802.11'; ifIndex = 3 }
+    }
+    function Get-NetIPAddress { [CmdletBinding()] param($InterfaceIndex, $AddressFamily)
+      if ($InterfaceIndex -ne 1) { throw 'Wrong adapter selected' }
+      foreach ($ip in $script:ips) {
+        [pscustomobject]@{ IPAddress = $ip; AddressState = 'Preferred'; SkipAsSource = $false }
+      }
+    }
+    $script:ips = @('192.168.10.2', '169.254.1.1')
+    if ((Get-LocalWifiAddress) -ne '192.168.10.2') { throw 'Incorrect Wi-Fi address' }
+    foreach ($case in @(@(), @('10.0.0.1', '192.168.1.1'))) {
+      $script:ips = $case
+      $failed = $false
+      try { Get-LocalWifiAddress | Out-Null } catch { $failed = $true }
+      if (-not $failed) { throw 'Missing or ambiguous Wi-Fi must fail' }
+    }
+  `;
+  execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'pipe' });
+});

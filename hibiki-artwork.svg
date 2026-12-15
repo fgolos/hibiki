@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="t">
   <title id="t">Hibiki sound wave</title>
-  <rect width="512" height="512" rx="96" fill="#25272a"/>
+  <rect width="512" height="512" fill="#25272a"/>
   <g fill="none">
     <path d="M100 221V291" stroke="#f4efe4" stroke-width="34" stroke-linecap="round"/>
     <path d="M152 181V331" stroke="#f4efe4" stroke-width="34" stroke-linecap="round"/>

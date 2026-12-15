@@ -2,6 +2,22 @@
 
 **Last updated: 2026-12-15.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
+## Lock-screen artwork correction (2026-12-15)
+
+- The owner reported white corners around the sound-wave artwork on iPhone. The local SVG now has a square opaque background, letting iOS apply its own rounded mask; the Media Session artwork URL is versioned to avoid a cached older image. The design is otherwise unchanged.
+- Offline `npm test` passed 202/202. The owner authorized a web Preview deploy without an issue, branch or PR. DEV alias https://hibiki-dev-fgolos.vercel.app/ now targets READY protected web-only Preview `dpl_Ex6LvJiwJiSMKwYF1etVYBrZ9cpS` (https://hibiki-l2lvgm0c5-fgolos.vercel.app/); uploaded artwork and UI hashes match the local files, and anonymous web routes redirect to Vercel authentication. Rollback: `dpl_DWSabJrfqzc1yQf3HxBm3RF5m4G8`. The MCP alias and Production were not changed.
+- Two initial Preview builds failed because the CLI picked up the repository's MCP function configuration; deploying from inside the curated web staging directory succeeded. The owner confirmed the lock-screen fix and considers the matter closed.
+
+## Local real-data development decision (2026-12-15)
+
+- The owner approved local HTTPS for desktop and iPhone using existing DEV credentials, then explicitly chose no authentication after being warned that anyone who can reach the server can read the library. Do not create separate credentials. This supersedes the previous authenticated-route decision, not the historical UAT results in [#23](https://github.com/fgolos/hibiki/issues/23). Keep `npm run dev` as the offline mock.
+- `npm run dev:real` has no password and allows only reads; it pins audio requests to the active revision and checks DEV database and storage endpoints. The existing database login is not the dedicated read-only role, and storage permissions have not been verified. The credentials may allow writes even though this route does not expose them. Run only on a trusted network and stop it when finished.
+- The launcher detects a single active private Wi-Fi address automatically; it fails clearly if no unique address is available. The actual Wi-Fi interface and prompt-free launcher were checked, and focused local-server tests passed 5/5.
+- The owner initially reported "Local access denied" on iPhone, then the app opened. The denial's cause remains unknown. The local handler logs only which guard denied a request (`host`, `origin`, or `fetch-site`); focused tests passed 5/5. Do not log request URLs or headers.
+- The owner installed the local CA on iPhone; Chrome's security warning cleared after enabling full trust in Certificate Trust Settings, and the owner confirmed audio playback. The setup, trust, restart, security risks and troubleshooting are documented in [README](../README.md#local-ui-modes).
+- Pre-commit polish reconciled the local access rules and documentation; `npm test` passed 206/206.
+- After authentication was removed, a DEV integration check verified HTTPS library and episode reads without a password; focused local-server tests passed 4/4 and the launcher was checked with synthetic input. An earlier authenticated check verified a 44-byte range of existing audio, and `npm test` passed 205/205 before this change. No deployment, Production access, database writes or TTS was performed for this work. Protected web DEV remains https://hibiki-dev-fgolos.vercel.app/.
+
 ## Latest owner testing and issue closure (2026-12-15)
 
 - The owner reports all checks in the proposed iPhone smoke-test checklist passed. [#2](https://github.com/fgolos/hibiki/issues/2) is closed at the owner's request; no open issues remained when checked. VoiceOver, private-audio URL expiry and authorization-expiry/privacy-cleanup checks remain deferred, not passed.

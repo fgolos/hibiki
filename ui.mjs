@@ -295,7 +295,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   return {clear(){for(const remove of listeners)remove()}};
 }
 
-export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,onPlayRequest=()=>false,onPauseRequest=()=>{},artworkUrl='/hibiki-artwork.svg'}={}) {
+export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,onPlayRequest=()=>false,onPauseRequest=()=>{},artworkUrl='/hibiki-artwork.svg?v=2'}={}) {
   const mediaSession=navigator?.mediaSession;
   const episodeId=episode?.id;
   const episodeRevision=episode?.active_revision;
