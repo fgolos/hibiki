@@ -329,7 +329,7 @@ class FakeAudio {
  get src(){return this._src||''}
  getAttribute(name){return name==='src'?this.src:''}
  removeAttribute(name){if(name==='src'){this._src='';this.currentSrc=''}}
- load(){this.loadCalls++}
+ load(){this.loadCalls++;this.paused=true}
  pause(){this.pauseCalls++;this.paused=true}
  play(){this.playCalls++;this.paused=false;return Promise.resolve()}
 }
@@ -625,7 +625,7 @@ test('pre-metadata transcript intent is cancelled by pause, navigation or source
  }
 });
 
-test('a missing internal pause event cannot suppress a later explicit pause',async()=>{
+test('a later explicit pause still cancels a pending transcript',async()=>{
  const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  audio.pause=function(){this.pauseCalls++;this.paused=true};
@@ -634,11 +634,59 @@ test('a missing internal pause event cannot suppress a later explicit pause',asy
  player.activate(episode);audio.emit('loadedmetadata');
  audio.readyState=0;audio.duration=NaN;
  player.activate(episode,{position:1.6,timeline});
- assert.equal(audio.paused,true);
+ assert.equal(audio.paused,false);
  await new Promise(resolve=>setTimeout(resolve,5));
+ audio.pause();
  audio.emit('pause');
  audio.readyState=1;audio.duration=5;audio.emit('loadedmetadata');
  assert.equal(audio.playCalls,1);
+});
+
+for(const transition of ['same-source','source-switch'])test(`an immediate explicit pause cancels ${transition} transcript playback`,()=>{
+ const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ audio.pause=function(){this.pauseCalls++;this.paused=true};
+ audio.play=function(){this.playCalls++;this.paused=false;this.emit('play');return Promise.resolve()};
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ const a={id:'a',active_revision:1,audioUrl:'/a'},b={id:'b',active_revision:1,audioUrl:'/b'},timeline=timedEpisode().audio_timeline;
+ player.activate(a);audio.emit('loadedmetadata');
+ audio.readyState=0;audio.duration=NaN;
+ player.activate(transition==='same-source'?a:b,{position:1.6,timeline});
+ audio.play();audio.pause();audio.emit('pause');
+ const plays=audio.playCalls;
+ audio.readyState=1;audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,plays);
+ assert.notEqual(audio.currentTime,1.6);
+});
+
+test('an already playing episode continues without a new play until transcript timing is validated',()=>{
+ const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ player.activate(episode);audio.emit('loadedmetadata');
+ audio.readyState=0;audio.duration=NaN;
+ const plays=audio.playCalls;
+ player.activate(episode,{position:1.6,timeline});
+ assert.equal(audio.paused,false);
+ assert.equal(audio.playCalls,plays);
+ audio.readyState=1;audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,1.6);
+ assert.equal(audio.playCalls,plays+1);
+});
+
+test('a queued genuine pause arriving immediately cancels pending transcript playback',()=>{
+ const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ player.activate(episode);audio.emit('loadedmetadata');
+ audio.readyState=0;audio.duration=NaN;
+ player.activate(episode,{position:1.6,timeline});
+ audio.paused=true;audio.emit('pause');
+ const plays=audio.playCalls;
+ audio.readyState=1;audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(audio.playCalls,plays);
 });
 
 test('global player retains one audio element and isolates saved positions by revision',()=>{
