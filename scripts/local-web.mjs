@@ -162,9 +162,11 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const requestAuthority = req.headers.host ?? '';
     const origin = `https://${requestAuthority}`;
+    const externalNavigation = offline && req.method === 'GET' && urlPath(req.url) === '/' &&
+      req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
     const denied = !allowedAuthorities.has(requestAuthority) ? 'host' :
       (req.headers.origin && req.headers.origin !== origin) ? 'origin' :
-      (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) ? 'fetch-site' : null;
+      (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']) && !externalNavigation) ? 'fetch-site' : null;
     if (denied) {
       console.warn(`Local access denied: ${denied}`);
       return sendJson(res, 403, { error: 'Local access denied' });

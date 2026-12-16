@@ -54,8 +54,12 @@ test('local HTTPS allows access without a password but blocks cross-origin and w
       assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, host: 'attacker.example' } })).status, 403);
       assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, origin: 'https://attacker.example' } })).status, 403);
       assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status, 403);
+      assert.equal((await localRequest(base + '/', { headers: {
+        ...headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document'
+      } })).status, 403);
       assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
-        ['Local access denied: host'], ['Local access denied: origin'], ['Local access denied: fetch-site']
+        ['Local access denied: host'], ['Local access denied: origin'], ['Local access denied: fetch-site'],
+        ['Local access denied: fetch-site']
       ]);
     } finally { warnings.mock.restore(); }
     assert.equal((await localRequest(base + '/api/library', { method: 'POST', headers })).status, 405);

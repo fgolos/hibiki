@@ -139,6 +139,27 @@ test('offline local HTTP enables guarded writes and serves verified local audio 
   });
 });
 
+test('external top-level navigation opens only the offline entry page', async () => {
+  await withOfflineServer(async ({ base, headers, calls }) => {
+    const navigation = {
+      ...headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document'
+    };
+    const page = await localRequest(base + '/?from=link', { headers: navigation });
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /^text\/html/);
+    assert.equal(page.headers.get('x-frame-options'), 'DENY');
+    assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-site': 'same-site' } })).status, 200);
+    assert.equal((await localRequest(base + '/api/library', { headers: navigation })).status, 403);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-dest': 'iframe' } })).status, 403);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-mode': 'cors' } })).status, 403);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, host: 'attacker.example' } })).status, 403);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, origin: 'https://attacker.example' } })).status, 403);
+    assert.equal((await localRequest(base + '/', { method: 'POST', headers: navigation })).status, 403);
+    assert.deepEqual(calls, []);
+  });
+});
+
 test('loopback local URL accepts writes only with its own origin', async () => {
   await withOfflineServer(async ({ base, port, calls }) => {
     const origin = `https://127.0.0.1:${port}`;
