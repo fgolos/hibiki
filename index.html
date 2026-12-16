@@ -185,6 +185,7 @@ html:has(#player:not([hidden])){scroll-padding-bottom:calc(var(--player-height,2
 import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";
 const host=document.querySelector('#library');
 const playerHost=document.querySelector('#player');
+const environmentLabel=document.querySelector('.environment');
 let activeTranscript=null;
 let currentView=null;
 let storageFailed=false;
@@ -446,6 +447,7 @@ if(r.ok){
 let data=null;try{data=await r.json()}catch{throw Error('Не удалось прочитать ответ библиотеки')}
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 if(!r.ok)throw Error(data?.error||'Не удалось загрузить библиотеку');
+environmentLabel.textContent=data.localDevelopment?'LOCAL':'DEV';
 return data}
 function status(e){return ({ready:'Готов к прослушиванию',draft:'Черновик',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания',unknown:'Состояние озвучивания уточняется',recovery_required:'Требуется восстановление'})[e.status]||'Ожидает'}
 function metadata(e,p,compact=false,includeCategories=false){const parts=[formatGeneratedAt(compact?(e.generated_at??e.created_at):e.generated_at),formatDuration(e.duration_ms),...(includeCategories?e.categories||[]:[])].filter(Boolean);const statusText=e.status!=='ready'?status(e):'';if(compact&&statusText)parts.push(statusText);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(statusText&&!compact){const statusLine=el('div',statusText,'status');p.append(statusLine);return statusLine}return null}
@@ -556,16 +558,35 @@ function permanentDeleteAction(data,load){
  actions.append(cancel,confirm);dialog.append(heading,notice,actions);section.append(trigger,dialog);
  return section;
 }
+function localRenderAction(data,load){
+ if(!data.localDevelopment||!['draft','failed'].includes(data.status))return null;
+ const action=el('div'),button=el('button','Проверить локальное озвучивание'),notice=el('p',undefined,'status');
+ button.type='button';notice.setAttribute('role','status');
+ button.onclick=async()=>{
+  if(button.disabled)return;
+  button.disabled=true;notice.textContent='Создание тестового аудио…';
+  try{
+   const response=await fetch('/api/local/render',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:data.id,retry:data.status==='failed'})});
+   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ локального озвучивания.')}
+   if(!response.ok)throw Error(result?.error||'Не удалось создать тестовое аудио.');
+   if(load!==pageLoad)return;
+   await refresh();
+  }catch(error){if(load===pageLoad)notice.textContent=error.message||'Не удалось создать тестовое аудио.'}
+  finally{button.disabled=false}
+ };
+ action.append(button,notice);return action;
+}
 function episodeActions(data,load){
  const menu=el('details',undefined,'episode-menu'),summary=el('summary'),options=el('div',undefined,'episode-menu-options');
- const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load);
+ const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load),simulation=localRenderAction(data,load);
  summary.setAttribute('aria-label','Действия с уроком');edit.type='button';
  const dots=el('span',undefined,'menu-dots');dots.setAttribute('aria-hidden','true');summary.append(dots);
  activeEpisodeMenu=menu;activeEditorSummary=summary;
  const editor=metadataEditor(data,load,menu,summary);
  edit.onclick=()=>editor.open();
  deletion.children[1].addEventListener('close',()=>{menu.open=false;summary.focus()});
- options.append(edit,deletion);menu.append(summary,options);
+ options.append(edit,deletion);if(simulation)options.append(simulation);menu.append(summary,options);
  return {menu,editor:editor.panel};
 }
 function libraryRow(e){

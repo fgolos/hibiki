@@ -2,12 +2,22 @@
 
 **Last updated: 2026-12-16.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current state: roadmap stage 2 complete (2026-12-16)
+## Current state: issue #57 offline local development (2026-12-16)
+
+- Stage 3 ([#57](https://github.com/fgolos/hibiki/issues/57)) passed owner iPhone UAT; ChatGPT's independent review of PR [#59](https://github.com/fgolos/hibiki/pull/59) found no blocking issues and recommended merging. The PR targets `main` and closes #57 when merged.
+- Implemented the three local modes and data commands: `dev` fixture, `dev:real` read-only DEV, `dev:local` local PostgreSQL/audio/simulated TTS, `local:refresh` read-only DEV staging with checksum-based audio reuse, and cloud-independent `local:reset`.
+- Obtained the direct connection with the authenticated Neon CLI for the explicitly verified DEV branch and existing `hibiki_copilot_reader`; the identity/read-only checks passed, and the URL is stored only in ignored `.env.preview.local`. No credentials were printed or staged.
+- Live refresh verified 34 audio assets: first refresh downloaded 34 (248.6 MiB; about 248.7 MiB including the compressed database dump), and an unchanged refresh downloaded 0 and reused all 34 (about 62.7 KiB for the database dump). This exposed and fixed per-object timeout and timestamp-time-zone issues; the final snapshots matched and verified.
+- With cloud environment variables removed, the refreshed app served both loopback and trusted-LAN HTTPS URLs, the real local library and byte-range audio, and full LAN create/edit/delete plus simulated TTS/audio. Offline reset then restored the last verified snapshot: 37 episodes and 34 checksum/duration-verified audio assets; disposable local test rows were absent.
+- Full `npm test` passed 296 with one opt-in real PostgreSQL lifecycle test skipped. Independent security review found no vulnerabilities. Owner reports iPhone UAT passed. Production, migrations, remote mutations and real TTS remain untouched.
+- `npm run dev:local` prints the current loopback and trusted-LAN URLs and public CA certificate path. DEV web Preview remains https://hibiki-dev-fgolos.vercel.app/ and MCP remains https://hibiki-mcp-fgolos.vercel.app/mcp. GitHub reported no PR checks. After integration of #59, continue with roadmap [#54](https://github.com/fgolos/hibiki/issues/54) stage 4: measure and reduce unnecessary database payloads.
+
+## Completed roadmap stage 2 checkpoint (2026-12-16)
 
 - PR [#58](https://github.com/fgolos/hibiki/pull/58) is merged and the single-episode model is deployed to DEV: [web](https://hibiki-dev-fgolos.vercel.app/) and [MCP](https://hibiki-mcp-fgolos.vercel.app/mcp). The owner reports iPhone UAT passed and accepted the DEV legacy cleanup. Production was not accessed.
 - Cleanup preserved all 34 playable episodes and their active audio. The three `recovery_required` episodes remain preserved exceptions: their four historical scripts and legacy retention safeguards remain in place for owner review. For the 34 ready episodes, obsolete legacy revisions were removed and normal permanent deletion eligibility restored. Six verified unreferenced legacy audio objects were deleted by exact key; the empty legacy jobs table was removed. The verified backup and protected cleanup evidence are retained.
 - Authenticated MCP creation and metadata update succeeded on a disposable unrendered draft; the update was read back, and the owner-confirmed draft was deleted and subsequently not found. No TTS was used.
-- Roadmap [#54](https://github.com/fgolos/hibiki/issues/54) continues with stage 3, offline local development and incremental library refresh ([#57](https://github.com/fgolos/hibiki/issues/57)). Do not remove the preserved recovery data without a separate decision and approval.
+- Stage 3 followed this checkpoint; its accepted status is recorded above. Do not remove the preserved recovery data without a separate decision and approval.
 
 ## Historical issue #52 preparation (2026-12-16; superseded above)
 

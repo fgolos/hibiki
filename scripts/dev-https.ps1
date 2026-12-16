@@ -1,10 +1,11 @@
+param([ValidateSet('real', 'local')][string]$Mode = 'real')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $openssl = Join-Path ${env:ProgramFiles} 'Git\usr\bin\openssl.exe'
 if (-not (Test-Path -LiteralPath $openssl)) {
   throw 'Git for Windows OpenSSL is required to create the local certificate.'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $root '.env.preview.local'))) {
+if ($Mode -eq 'real' -and -not (Test-Path -LiteralPath (Join-Path $root '.env.preview.local'))) {
   throw 'The existing .env.preview.local DEV configuration was not found.'
 }
 $env:MSYS_NO_PATHCONV = '1'
@@ -38,19 +39,19 @@ function Get-LocalWifiAddress {
   }
   return $addresses[0]
 }
+
 $address = Get-LocalWifiAddress
 $directory = Join-Path $env:LOCALAPPDATA "Hibiki\local-https\$address"
 $ca = Join-Path $directory 'local-ca.crt'
 $caKey = Join-Path $directory 'local-ca.key'
-$cert = Join-Path $directory 'server.crt'
-$key = Join-Path $directory 'server.key'
-$csr = Join-Path $directory 'server.csr'
+$certName = if ($Mode -eq 'local') { 'local-server.crt' } else { 'server.crt' }
+$keyName = if ($Mode -eq 'local') { 'local-server.key' } else { 'server.key' }
+$csrName = if ($Mode -eq 'local') { 'local-server.csr' } else { 'server.csr' }
+$cert = Join-Path $directory $certName
+$key = Join-Path $directory $keyName
+$csr = Join-Path $directory $csrName
 
-if (-not ((Test-Path -LiteralPath $ca) -and (Test-Path -LiteralPath $caKey) -and
-          (Test-Path -LiteralPath $cert) -and (Test-Path -LiteralPath $key))) {
-  if (Test-Path -LiteralPath $directory) {
-    throw "Incomplete certificate setup at $directory. Inspect it before retrying."
-  }
+if (-not (Test-Path -LiteralPath $directory)) {
   New-Item -ItemType Directory -Path $directory | Out-Null
   $acl = Get-Acl -LiteralPath $directory
   $acl.SetAccessRuleProtection($true, $false)
@@ -59,11 +60,25 @@ if (-not ((Test-Path -LiteralPath $ca) -and (Test-Path -LiteralPath $caKey) -and
     'ContainerInherit,ObjectInherit', 'None', 'Allow')
   $acl.SetAccessRule($rule)
   Set-Acl -LiteralPath $directory -AclObject $acl
+}
+if ((Test-Path -LiteralPath $ca) -ne (Test-Path -LiteralPath $caKey)) {
+  throw "Incomplete certificate authority at $directory. Inspect it before retrying."
+}
+if (-not (Test-Path -LiteralPath $ca)) {
+  if ((Get-ChildItem -LiteralPath $directory -Force | Measure-Object).Count -gt 0) {
+    throw "Incomplete certificate setup at $directory. Inspect it before retrying."
+  }
   Invoke-OpenSsl -Arguments @('req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-keyout', $caKey,
     '-out', $ca, '-days', '730', '-sha256', '-subj', '/CN=Hibiki Local Development CA',
     '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+}
+if ((Test-Path -LiteralPath $cert) -ne (Test-Path -LiteralPath $key)) {
+  throw "Incomplete server certificate at $directory. Inspect it before retrying."
+}
+if (-not (Test-Path -LiteralPath $cert)) {
+  $subjectAltNames = if ($Mode -eq 'local') { "IP:$address,IP:127.0.0.1" } else { "IP:$address" }
   Invoke-OpenSsl -Arguments @('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', $key,
-    '-out', $csr, '-subj', '/CN=Hibiki Local Development', '-addext', "subjectAltName=IP:$address",
+    '-out', $csr, '-subj', '/CN=Hibiki Local Development', '-addext', "subjectAltName=$subjectAltNames",
     '-addext', 'extendedKeyUsage=serverAuth', '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment')
   Invoke-OpenSsl -Arguments @('x509', '-req', '-in', $csr, '-CA', $ca, '-CAkey', $caKey,
     '-CAcreateserial', '-out', $cert, '-days', '365', '-sha256', '-copy_extensions', 'copy')
@@ -75,6 +90,9 @@ $env:HIBIKI_LOCAL_ADDRESS = $address
 $env:HIBIKI_TLS_KEY = $key
 $env:HIBIKI_TLS_CERT = $cert
 Push-Location $root
-try { node --env-file=.env.preview.local scripts\dev-https.mjs }
+try {
+  if ($Mode -eq 'local') { node scripts\dev-local.mjs }
+  else { node --env-file=.env.preview.local scripts\dev-https.mjs }
+}
 finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'The local HTTPS server stopped with an error.' }

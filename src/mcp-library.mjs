@@ -118,7 +118,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
         const key=attemptKeys(id,jobId,1,transport).candidate;
         uploadStarted=true;
         await storage(env).put(key,output.bytes,'audio/wav');
-        await completeRenderJob(sql,id,jobId,key,output.durationMs,1,plan.requests,null,script,
+        await completeRenderJob(sql,id,jobId,key,output.durationMs,1,plan.requests,output.timeline??null,script,
           createHash('sha256').update(output.bytes).digest('hex'));
         completed=true;
         await completeRenderCleanup(sql,id,jobId);

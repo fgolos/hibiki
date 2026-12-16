@@ -12,6 +12,8 @@ function localRequest(url, { method = 'GET', headers = {} } = {}) {
     const req = request(url, { method, headers }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
+      res.on('error', reject);
+      res.on('aborted', () => reject(new Error('Response aborted')));
       res.on('end', () => resolve(new Response(Buffer.concat(chunks), {
         status: res.statusCode, headers: res.headers
       })));
@@ -21,7 +23,7 @@ function localRequest(url, { method = 'GET', headers = {} } = {}) {
   });
 }
 
-async function withServer(run, list) {
+async function withServer(run, list, fetchImpl) {
   const calls = [];
   const backend = {
     async listCategories() { return [{ category: 'Grammar', episodes: 1 }]; },
@@ -35,10 +37,10 @@ async function withServer(run, list) {
   const port = server.address().port;
   handler = createLocalHandler({
     address: '192.168.10.1', port, backend,
-    fetchImpl: async (url, options) => {
+    fetchImpl: fetchImpl ?? (async (url, options) => {
       calls.push({ url, range: options.headers.Range });
       return new Response('123', { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
-    }
+    })
   });
   const headers = { host: `192.168.10.1:${port}` };
   try { await run({ base: `http://127.0.0.1:${port}`, headers, calls }); }
@@ -119,6 +121,19 @@ test('real audio is proxied without exposing storage keys and pinned to its dige
     assert.equal(await audio.text(), '123');
     assert.equal(calls.at(-1).range, 'bytes=2-4');
   });
+});
+
+test('real audio stream failures destroy the partial response', async () => {
+  await withServer(async ({ base, headers }) => {
+    await assert.rejects(localRequest(
+      `${base}/api/audio?id=${id}&sha256=${'a'.repeat(64)}`, { headers }
+    ));
+  }, undefined, async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('partial audio'));
+      controller.error(new Error('synthetic upstream stream failure'));
+    }
+  }), { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } }));
 });
 
 test('DEV target validation rejects other databases, branches and storage', () => {
