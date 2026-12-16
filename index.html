@@ -519,33 +519,41 @@ function permanentDeleteAction(data,load){
  let deleting=false;
  confirm.onclick=async()=>{
   if(deleting||!data.metadataWritable)return;deleting=true;confirm.disabled=true;cancel.disabled=true;trigger.disabled=true;notice.textContent='Удаление…';
-  const epoch=authEpoch;
+  const epoch=authEpoch,request=++requestSequence;
   try{
    const response=await fetch('/api/library',{method:'DELETE',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({id:data.id,expected_title:data.title})});
-   if(epoch!==authEpoch||load!==pageLoad)return;
    let redirectedToSignIn=false;
    if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
    if(response.status===401||response.status===403||redirectedToSignIn){
-    loseAuthentication(true);throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+    if(epoch===authEpoch&&request>=latestAuthenticatedRequest)loseAuthentication(true);
+    throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
    }
-   let result={};try{result=await response.json()}catch{if(!response.ok)throw Error('Не удалось прочитать результат удаления. Обновите урок перед повторной попыткой.')}
+   if(response.ok&&epoch===authEpoch)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
+   let result;try{result=await response.json()}catch{throw Error('Не удалось подтвердить результат удаления. Обновите страницу для проверки перед повторной попыткой.')}
    if(!response.ok){
-    if(result.deletionPending){
+    if(result?.deletionPending===true){
      data.deletionPending=true;
      if(!globalPlayer.forgetEpisode(data))libraryWarning='Урок скрыт, но локальную позицию воспроизведения очистить не удалось.';
-     try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,nonce:Date.now()}))}
+     try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,pending:true,nonce:Math.random()}))}
      catch{libraryWarning=libraryWarning||'Урок скрыт, но открытые вкладки не удалось уведомить.'}
-     dialog.close();await refresh();return;
+     dialog.close();if(location.hash==='#'+data.id)await refresh();return;
     }
-    throw Error(result.error||'Не удалось удалить урок.');
+    throw Error(result?.error||'Не удалось удалить урок.');
    }
+   if(result?.id!==data.id||result?.deleted!==true)throw Error('Не удалось подтвердить результат удаления. Обновите страницу для проверки перед повторной попыткой.');
    const positionsCleared=globalPlayer.forgetEpisode(data);
    if(!positionsCleared)libraryWarning='Урок удалён, но локальную позицию воспроизведения очистить не удалось.';
-   try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,nonce:Date.now()}))}
+   try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,pending:false,nonce:Math.random()}))}
    catch{libraryWarning=libraryWarning||'Урок удалён, но открытые вкладки не удалось уведомить.'}
-   dialog.close();location.hash='';
-  }catch(error){if(load===pageLoad&&!authLost){notice.textContent=error.message==='Failed to fetch'?'Не удалось подтвердить результат удаления. Обновите страницу для проверки; не повторяйте, если урок исчез из библиотеки.':error.message||'Результат не подтверждён. Обновите страницу для проверки.';if(data.deletionPending)trigger.textContent='Повторить удаление'}}
+   dialog.close();if(location.hash==='#'+data.id)location.hash='';
+  }catch(error){
+   if(!authLost){
+    const message=error.message==='Failed to fetch'?'Не удалось подтвердить результат удаления. Обновите страницу для проверки; не повторяйте, если урок исчез из библиотеки.':error.message||'Результат не подтверждён. Обновите страницу для проверки.';
+    if(load===pageLoad){notice.textContent=message;if(data.deletionPending)trigger.textContent='Повторить удаление'}
+    else{const warning=el('p',message,'status');warning.setAttribute('role','alert');host.append(warning)}
+   }
+  }
   finally{deleting=false;confirm.disabled=!data.metadataWritable;cancel.disabled=false;trigger.disabled=false}
  };
  actions.append(cancel,confirm);dialog.append(heading,notice,actions);section.append(trigger,dialog);
@@ -660,9 +668,11 @@ window.addEventListener('storage',event=>{
  if(event.key===signOutSignalKey&&event.newValue!==null)loseAuthentication(false);
  if(event.key==='hibiki.episodeDeleted'&&event.newValue!==null){
   try{
-   const deleted=JSON.parse(event.newValue),active=globalPlayer.active;
-   if(typeof deleted.id==='string')globalPlayer.forgetEpisode({id:deleted.id});
-   if(active?.id===deleted.id&&location.hash==='#'+deleted.id)location.hash='';
+   const deleted=JSON.parse(event.newValue);
+   if(typeof deleted.id==='string'){
+    globalPlayer.forgetEpisode({id:deleted.id});
+    if(location.hash==='#'+deleted.id){if(deleted.pending===true)void refresh();else location.hash=''}
+   }
   }catch{libraryWarning='Не удалось синхронизировать удаление между вкладками.'}
  }
 });

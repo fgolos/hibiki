@@ -39,7 +39,7 @@ test('permanent deletion removes every revision and pending SDK artifact before 
  const result=await permanentlyDeleteEpisode(sql,{delete:async key=>deleted.push(key)},{id,expectedTitle:'Lesson'});
  assert.equal(result.deleted,true);
  assert.deepEqual(new Set(deleted),new Set([
-  `episodes/${id}/1.wav`,`episodes/${id}/2.wav`,
+  `episodes/${id}/1.wav`,`episodes/${id}/2.wav`,`episodes/${id}/3.wav`,
   `render-parts/${id}/2/0.wav`,`render-parts/${id}/2/0.json`,
   `render-evidence/${id}/2/0.bin`,`render-evidence/${id}/2/0.json`
  ]));
@@ -54,7 +54,7 @@ test('failed object cleanup leaves a hidden retryable record; rerun completes id
  const storage={async delete(key){if(fail&&key===`episodes/${id}/1.wav`){fail=false;throw Error('offline')}removed.add(key)}};
  await assert.rejects(permanentlyDeleteEpisode(sql,storage,{id,expectedTitle:'Lesson'}),/could not be removed/);
  assert.equal((await sql`SELECT deleted_at FROM episodes WHERE id=${id}::uuid`)[0].deleted_at!==null,true);
- assert.equal((await sql`SELECT episode_id FROM episode_revisions WHERE episode_id=${id}::uuid`).length,2);
+ assert.equal((await sql`SELECT episode_id FROM episode_revisions WHERE episode_id=${id}::uuid`).length,3);
  const result=await permanentlyDeleteEpisode(sql,storage,{id,expectedTitle:'Lesson'});
  assert.equal(result.deleted,true);
  assert.equal((await sql`SELECT id FROM episodes WHERE id=${id}::uuid`).length,0);
@@ -68,6 +68,99 @@ test('running synthesis blocks permanent deletion before any object or row chang
  assert.equal(calls,0);
  assert.equal((await sql`SELECT deleted_at FROM episodes WHERE id=${id}::uuid`)[0].deleted_at,null);
  assert.equal((await sql`SELECT count(*)::int AS count FROM episode_revisions WHERE episode_id=${id}::uuid`)[0].count,2);
+ await db.close();
+});
+
+test('deletion locks revisions in the same transaction before checking render state',async()=>{
+ const {db,sql}=await setup();
+ const transaction=sql.transaction;
+ let verified=false;
+ sql.transaction=async queries=>{
+  if(!verified){
+   const episodeLock=queries.findIndex(query=>/FROM episodes .*FOR UPDATE/i.test(query.query));
+   const revisionLock=queries.findIndex(query=>/FOR UPDATE OF r/i.test(query.query));
+   const runningCheck=queries.findIndex(query=>/AS running/i.test(query.query));
+   const hide=queries.findIndex(query=>/UPDATE episodes SET deleted_at/i.test(query.query));
+   assert.ok(episodeLock>=0&&episodeLock<revisionLock&&revisionLock<runningCheck&&runningCheck<hide);
+   verified=true;
+  }
+  return transaction(queries);
+ };
+ await permanentlyDeleteEpisode(sql,{async delete(){}},{id,expectedTitle:'Lesson'});
+ assert.equal(verified,true);
+ await db.close();
+});
+
+test('legacy MCP claims with a stale visible episode cannot claim after deletion starts',async()=>{
+ const {db,sql}=await setup();let inspected=false;
+ await sql`DELETE FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`;
+ await sql`UPDATE episode_revisions SET status='queued' WHERE episode_id=${id}::uuid AND revision=2`;
+ const storage={async delete(){
+  if(inspected)return;inspected=true;
+  const [revision]=await sql`SELECT status,error_code FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`;
+  assert.equal(revision.status,'failed');assert.equal(revision.error_code,'episode_deleted');
+  // Model the episode row seen by a legacy statement whose snapshot predates the hide.
+  const legacySync=await sql`UPDATE episode_revisions r SET status='running'
+   WHERE r.episode_id=${id}::uuid AND r.revision=2 AND r.status='queued'
+   RETURNING revision`;
+  assert.equal(legacySync.length,0);
+  const legacyLong=await sql`WITH stale_episode AS (SELECT ${id}::uuid AS id),
+   candidate AS (
+    SELECT r.episode_id,r.revision FROM episode_revisions r
+    JOIN stale_episode e ON e.id=r.episode_id
+    WHERE r.episode_id=${id}::uuid AND r.revision=2 AND r.status='queued'
+      AND r.revision=(SELECT max(r2.revision) FROM episode_revisions r2 WHERE r2.episode_id=r.episode_id)
+    FOR UPDATE OF r
+   ), job AS (
+    INSERT INTO render_jobs(episode_id,revision,script_hash,profile,fragment_count,batch_count,transport)
+    SELECT episode_id,revision,'hash','profile',1,1,'rest' FROM candidate
+    ON CONFLICT DO NOTHING RETURNING episode_id,revision
+   )
+   UPDATE episode_revisions r SET status='running'
+   FROM job WHERE r.episode_id=job.episode_id AND r.revision=job.revision RETURNING r.revision`;
+  assert.equal(legacyLong.length,0);
+  assert.equal((await sql`SELECT revision FROM render_jobs WHERE episode_id=${id}::uuid`).length,0);
+ }};
+ await permanentlyDeleteEpisode(sql,storage,{id,expectedTitle:'Lesson'});
+ assert.equal(inspected,true);
+ await db.close();
+});
+
+test('a hidden retry cancels any remaining queued revision before touching storage',async()=>{
+ const {db,sql}=await setup();let inspected=false;
+ await sql`DELETE FROM render_jobs WHERE episode_id=${id}::uuid AND revision=2`;
+ await sql`UPDATE episode_revisions SET status='queued' WHERE episode_id=${id}::uuid AND revision=2`;
+ await sql`UPDATE episodes SET deleted_at=now() WHERE id=${id}::uuid`;
+ await permanentlyDeleteEpisode(sql,{async delete(){
+  if(inspected)return;inspected=true;
+  assert.equal((await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2`)[0].status,'failed');
+ }},{id,expectedTitle:'Lesson'});
+ assert.equal(inspected,true);
+ await db.close();
+});
+
+test('a stale legacy revision insert conflicts with the deletion reservation',async()=>{
+ const {db,sql}=await setup();let inspected=false;
+ await permanentlyDeleteEpisode(sql,{async delete(){
+  if(inspected)return;inspected=true;
+  const [reservation]=await sql`SELECT status,error_code FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=3`;
+  assert.equal(reservation.status,'failed');assert.equal(reservation.error_code,'episode_deleted');
+  // The legacy insert selected this next revision from a pre-deletion snapshot.
+  const staleInsert=await sql`INSERT INTO episode_revisions(episode_id,revision,script)
+   VALUES (${id}::uuid,3,${JSON.stringify(script)}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`;
+  assert.equal(staleInsert.length,0);
+ }},{id,expectedTitle:'Lesson'});
+ assert.equal(inspected,true);await db.close();
+});
+
+test('revision number exhaustion rolls back deletion before object cleanup',async()=>{
+ const {db,sql}=await setup();let calls=0;
+ await sql`INSERT INTO episode_revisions(episode_id,revision,script,status)
+  VALUES (${id}::uuid,2147483647,${JSON.stringify(script)}::jsonb,'queued')`;
+ await assert.rejects(permanentlyDeleteEpisode(sql,{async delete(){calls++}},{id,expectedTitle:'Lesson'}),/out of range/i);
+ assert.equal(calls,0);
+ assert.equal((await sql`SELECT deleted_at FROM episodes WHERE id=${id}::uuid`)[0].deleted_at,null);
+ assert.equal((await sql`SELECT status FROM episode_revisions WHERE episode_id=${id}::uuid AND revision=2147483647`)[0].status,'queued');
  await db.close();
 });
 
@@ -89,7 +182,7 @@ test('MCP deletion retains exact-title confirmation and uses permanent cleanup',
  assert.equal(objects.length,0);
  const result=await ops.delete_episode({id,confirm_title:'Lesson'});
  assert.equal(result.deleted,true);
- assert.equal(objects.length,6);
+ assert.equal(objects.length,7);
  assert.equal((await sql`SELECT id FROM episodes WHERE id=${id}::uuid`).length,0);
  await db.close();
 });
@@ -108,7 +201,7 @@ test('Preview web DELETE requires same-origin JSON and permanently removes the e
  assert.equal((await respond({body:{id,unexpected:true}})).code,400);
  assert.equal((await respond({body:{id,expected_title:'Changed'}})).code,409);
  const disabled=await respond({});assert.equal(disabled.code,200);assert.equal(disabled.body.deleted,true);
- assert.equal(objects.size,6);
+ assert.equal(objects.size,7);
  assert.equal((await sql`SELECT id FROM episodes WHERE id=${id}::uuid`).length,0);
  const production=await createLibraryHandler({env:{VERCEL_ENV:'production'},connect:()=>{throw Error('must not connect')}});
  const hidden={status(code){this.code=code;return this},json(value){this.body=value;return this},end(){return this},setHeader(){}};

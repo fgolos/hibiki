@@ -407,7 +407,8 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   episodes[id]=timedEpisode();
   Object.assign(episodes[id],{id,title:'Episode '+id.toUpperCase(),status:'ready',categories:[],audioUrl:'/'+id});
  }
- let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],deletedIds=new Set(),hiddenIds=new Set();
+ shared.deletedIds??=new Set();shared.hiddenIds??=new Set();
+ let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],deletedIds=shared.deletedIds,hiddenIds=shared.hiddenIds;
  const fetch=async (path,options={})=>{
   requests.push(path);
   if(mode==='network')throw Error('offline');
@@ -420,12 +421,26 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   }
   if(options.method==='DELETE'){
    const data=JSON.parse(options.body);deletions.push(data);
+   if(mode==='delete-deferred-success'||mode==='delete-deferred-pending'||mode==='delete-deferred-invalid'){
+    const pending=mode==='delete-deferred-pending';
+    const invalid=mode==='delete-deferred-invalid';
+    return new Promise(resolve=>{releasePending=()=>{
+     if(pending){hiddenIds.add(data.id);resolve({ok:false,status:502,json:async()=>({deletionPending:true})})}
+     else if(invalid)resolve({ok:true,status:200,json:async()=>({})});
+     else{deletedIds.add(data.id);resolve({ok:true,status:200,json:async()=>({id:data.id,deleted:true})})}
+    }});
+   }
+   if(mode==='delete-invalid-json')return {ok:true,status:200,json:async()=>{throw Error('invalid JSON')}};
+   if(mode==='delete-invalid-id')return {ok:true,status:200,json:async()=>({id:'b',deleted:true})};
+   if(mode==='delete-invalid-deleted')return {ok:true,status:200,json:async()=>({id:data.id,deleted:false})};
+   if(mode==='delete-empty')return {ok:true,status:200,json:async()=>({})};
    if(mode==='delete-pending'){hiddenIds.add(data.id);return {ok:false,status:502,json:async()=>({error:'Урок скрыт, но не все аудиофайлы удалены. Повторите удаление.',deletionPending:true})}};
    if(mode==='delete-conflict')return {ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})};
    deletedIds.add(data.id);return {ok:true,status:200,json:async()=>({id:data.id,deleted:true})};
   }
   const params=new URL(path,'http://localhost').searchParams,id=params.get('id'),search=params.get('search')?.toLowerCase()??'',category=params.get('category')??'';
   const offset=Number(params.get('offset')??0);
+  if(id&&deletedIds.has(id))return {ok:false,status:404,json:async()=>({error:'Not found'})};
   if(id&&hiddenIds.has(id))return {ok:true,status:200,json:async()=>({id,title:episodes[id].title,deletionPending:true,metadataWritable:true})};
   const matches=Object.values(episodes).filter(episode=>!deletedIds.has(episode.id)&&(episode.title+' '+episode.description).toLowerCase().includes(search)&&(!category||episode.categories.includes(category)));
   const library={
@@ -454,6 +469,17 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
  return {host,playerHost,window,location,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
   navigate,card,listen,requests,writes,deletions,searchTimers,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
+
+test('uncertain deletion after navigation is visible without interrupting the new episode',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+ page.setMode('delete-deferred-invalid');dialog.showModal();const deleting=dialog.children[2].children[1].onclick();
+ await page.navigate('#b');page.listen();page.releasePending();await deleting;
+ assert.equal(page.location.hash,'#b');assert.equal(page.audio.src,'/b');assert.equal(page.audio.paused,false);
+ assert.equal(page.values.has('hibiki.episodeDeleted'),false);
+ const warning=page.host.children.find(child=>child.attributes.role==='alert');
+ assert.match(warning.textContent,/Не удалось подтвердить результат удаления/);
+});
 
 test('metadata editor previews locally without writing, saves on Preview, and preserves playback',async()=>{
  const page=await globalPlayerPage();await page.navigate('#a');
@@ -516,6 +542,42 @@ test('failed cleanup is explicit, stops playback and offers retry without claimi
  retry.onclick();await retryDialog.children[2].children[1].onclick();
  assert.equal(page.location.hash,'');assert.equal(page.deletions.length,2);
 });
+
+for(const mode of ['delete-invalid-json','delete-invalid-id','delete-invalid-deleted','delete-empty']){
+ test(`malformed successful deletion response (${mode}) is uncertain, not success`,async()=>{
+  const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
+  const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+  page.setMode(mode);dialog.showModal();await dialog.children[2].children[1].onclick();
+  assert.equal(page.location.hash,'#a');assert.equal(page.audio.paused,false);
+  assert.equal(page.values.has('hibiki.episodeDeleted'),false);
+  assert.match(dialog.children[1].textContent,/Не удалось подтвердить результат удаления/);
+ });
+}
+
+for(const mode of ['delete-deferred-success','delete-deferred-pending']){
+ test(`${mode} clears only deleted episode state after navigation and notifies other tabs`,async()=>{
+  const shared={values:new Map(),windows:[],signals:0};
+  const page=await globalPlayerPage(shared),other=await globalPlayerPage(shared),unrelated=await globalPlayerPage(shared);
+  page.episodes.a.metadataWritable=true;await page.navigate('#a');await other.navigate('#a');
+  await unrelated.navigate('#b');unrelated.listen();
+  other.listen();page.listen();
+  page.audio.emit('loadedmetadata');page.audio.currentTime=2;page.audio.emit('timeupdate');
+  const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+  page.setMode(mode);dialog.showModal();const deleting=dialog.children[2].children[1].onclick();
+  await page.navigate('#b');page.listen();page.audio.emit('loadedmetadata');page.audio.currentTime=3;page.audio.emit('timeupdate');
+  page.releasePending();await deleting;
+  assert.equal(page.location.hash,'#b');assert.equal(page.audio.src,'/b');assert.equal(page.audio.paused,false);
+  const positions=JSON.parse(page.values.get('hibiki.playbackPositions'));
+  assert.equal(Object.keys(positions).some(key=>JSON.parse(key)[0]==='a'),false);
+  assert.equal(Object.keys(positions).some(key=>JSON.parse(key)[0]==='b'),true);
+  assert.equal(other.audio.paused,true);assert.equal(other.audio.src,'');
+  assert.equal(unrelated.location.hash,'#b');assert.equal(unrelated.audio.src,'/b');assert.equal(unrelated.audio.paused,false);
+  const signal=JSON.parse(page.values.get('hibiki.episodeDeleted'));
+  assert.equal(signal.id,'a');assert.equal(signal.pending,mode==='delete-deferred-pending');
+  if(mode==='delete-deferred-success')assert.equal(other.location.hash,'');
+  else{assert.equal(other.location.hash,'#a');await new Promise(resolve=>setImmediate(resolve));assert.equal(other.card().children[0].textContent,'Удаление не завершено')}
+ });
+}
 
 test('local read-only mode previews the deletion warning but disables confirmation',async()=>{
  const page=await globalPlayerPage();await page.navigate('#a');

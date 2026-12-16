@@ -4,8 +4,14 @@ const MAX_DELETE_CONCURRENCY=24;
 export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
   if(typeof id!=='string'||!uuid.test(id)||typeof expectedTitle!=='string'||!expectedTitle.trim())
     throw Error('Invalid episode deletion request');
-  const [locked,invalid,running,marked,assets]=await sql.transaction([
+  // Legacy claims lock revisions, while legacy inserts take a foreign-key lock on the episode.
+  // Reserve the next revision so an insert using a pre-deletion snapshot cannot create a queued row later.
+  const [locked,,invalid,running,marked,assets]=await sql.transaction([
     sql`SELECT id FROM episodes WHERE id=${id}::uuid AND title=${expectedTitle} FOR UPDATE`,
+    sql`SELECT r.revision FROM episode_revisions r
+      JOIN episodes e ON e.id=r.episode_id
+      WHERE r.episode_id=${id}::uuid AND e.title=${expectedTitle}
+      ORDER BY r.revision FOR UPDATE OF r`,
     sql`SELECT EXISTS(
       SELECT 1 FROM episode_revisions r
       LEFT JOIN render_jobs j ON j.episode_id=r.episode_id AND j.revision=r.revision
@@ -16,7 +22,7 @@ export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
     ) AS invalid`,
     sql`SELECT EXISTS(SELECT 1 FROM episode_revisions WHERE episode_id=${id}::uuid AND status='running')
       OR EXISTS(SELECT 1 FROM render_jobs WHERE episode_id=${id}::uuid AND status='running') AS running`,
-    sql`UPDATE episodes SET deleted_at=coalesce(deleted_at,now()),updated_at=now()
+    sql`WITH marked AS (UPDATE episodes SET deleted_at=coalesce(deleted_at,now()),updated_at=now()
       WHERE id=${id}::uuid AND title=${expectedTitle}
         AND NOT EXISTS(SELECT 1 FROM episode_revisions WHERE episode_id=${id}::uuid AND status='running')
         AND NOT EXISTS(SELECT 1 FROM render_jobs WHERE episode_id=${id}::uuid AND status='running')
@@ -28,7 +34,18 @@ export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
             OR (j.cleanup_pending IS TRUE AND (j.batch_count IS NULL OR j.batch_count<0 OR j.batch_count>200))
           )
         )
-      RETURNING id`,
+      RETURNING id), cancelled AS (
+        UPDATE episode_revisions r SET status='failed',error_code='episode_deleted',updated_at=now()
+        FROM marked WHERE r.episode_id=marked.id AND r.status='queued'
+        RETURNING r.revision
+      ), reserved AS (
+        INSERT INTO episode_revisions(episode_id,revision,script,status,error_code)
+        SELECT r.episode_id,r.revision+1,r.script,'failed','episode_deleted'
+        FROM episode_revisions r JOIN marked ON marked.id=r.episode_id
+        ORDER BY r.revision DESC LIMIT 1
+        RETURNING revision
+      )
+      SELECT id FROM marked`,
     sql`SELECT r.revision,r.audio_key,j.batch_count,j.transport,j.cleanup_pending
       FROM episode_revisions r LEFT JOIN render_jobs j ON j.episode_id=r.episode_id AND j.revision=r.revision
       WHERE r.episode_id=${id}::uuid ORDER BY r.revision`,
