@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { catalog, listLibraryPage } from '../src/catalog.mjs';
 const script = JSON.parse(await readFile(new URL('../examples/lesson-26.json', import.meta.url)));
-const result = { id: 'b6b9eee4-1746-4e73-a0f6-e92cf08bb41d', revision: 1, status: 'queued' };
+const result = { id: 'b6b9eee4-1746-4e73-a0f6-e92cf08bb41d', script_token:'b6b9eee4-1746-4e73-a0f6-e92cf08bb42d', status: 'draft' };
 test('valid create passes bound values and returns stable id', async () => {
   const calls = [];
   const c = catalog(async (strings, ...values) => {
@@ -33,24 +33,22 @@ test('validation rejects malformed inputs before doing SQL', async () => {
   await assert.rejects(c.list({ sort: 'invalid' }), /Invalid search/);
 });
 
-test('list and detail return metadata of the playable revision, never draft duration',async()=>{
+test('list and detail read the single episode and current job',async()=>{
   const calls=[];
   const c=catalog(async (parts)=>{calls.push(parts.join(' '));return [];});
   await c.list();await c.get(result.id);
   for(const query of calls){
-    assert.match(query,/active\.duration_ms/);
-    assert.match(query,/active\.updated_at AS generated_at/);
-    assert.match(query,/active\.revision = e\.active_revision AND active\.status = 'ready'/);
+    assert.match(query,/e\.duration_ms/);
+    assert.match(query,/e\.generated_at/);
+    assert.doesNotMatch(query,/episode_revisions/);
+    assert.doesNotMatch(query,/legacy_active_revision/);
+    assert.match(query,/e\.legacy_resume_key/);
   }
-  assert.match(calls[1],/CASE WHEN active\.revision <> latest\.revision THEN active\.script END AS active_script/);
-  assert.match(calls[1],/active\.audio_timeline/);
-  assert.match(calls[1],/active\.revision AS audio_timeline_revision/);
+  assert.match(calls[1],/e\.audio_timeline/);
   assert.match(calls[1],/jsonb_build_object/);
-  assert.match(calls[1],/LEFT JOIN render_jobs job/);
-  assert.match(calls[1],/'warnings',job\.warnings/);
-  assert.match(calls[1],/'cleanup_pending',job\.cleanup_pending/);
-  assert.match(calls[1],/WHEN job\.status='ready' THEN 'ready'/);
-  assert.match(calls[1],/WHEN job\.status='failed' THEN 'failed'/);
+  assert.match(calls[1],/LEFT JOIN render_jobs j/);
+  assert.match(calls[1],/'warnings',j\.warnings/);
+  assert.match(calls[1],/'cleanup_pending',j\.cleanup_pending/);
 });
 
 test('list binds search and category together and categories include all undeleted episodes',async()=>{
@@ -90,14 +88,13 @@ test('sorting is deterministic and applied before pagination with combined filte
   const db=new PGlite();
   try{
     await db.exec(`
-      CREATE TABLE episodes(id uuid PRIMARY KEY,title text,description text,categories text[],created_at timestamptz,active_revision int,deleted_at timestamptz);
-      CREATE TABLE episode_revisions(episode_id uuid,revision int,status text,duration_ms int,updated_at timestamptz);
+      CREATE TABLE episodes(id uuid PRIMARY KEY,title text,description text,categories text[],created_at timestamptz,legacy_resume_key text,deleted_at timestamptz,status text DEFAULT 'ready',duration_ms int DEFAULT 1000,generated_at timestamptz);
+      CREATE TABLE render_jobs(episode_id uuid,stage text);
       INSERT INTO episodes VALUES
-        ('00000000-0000-4000-8000-000000000001','Zebra','practice',ARRAY['Grammar'],'2026-01-01',1,NULL),
-        ('00000000-0000-4000-8000-000000000002','Alpha','practice',ARRAY['Grammar'],'2026-02-01',1,NULL),
-        ('00000000-0000-4000-8000-000000000003','Alpha','practice',ARRAY['Grammar'],'2026-02-01',1,NULL),
-        ('00000000-0000-4000-8000-000000000004','Other','practice',ARRAY['Other'],'2026-03-01',1,NULL);
-      INSERT INTO episode_revisions SELECT id,1,'ready',1000,created_at FROM episodes;
+        ('00000000-0000-4000-8000-000000000001','Zebra','practice',ARRAY['Grammar'],'2026-01-01',NULL,NULL,'ready',1000,'2026-01-01'),
+        ('00000000-0000-4000-8000-000000000002','Alpha','practice',ARRAY['Grammar'],'2026-02-01',NULL,NULL,'ready',1000,'2026-02-01'),
+        ('00000000-0000-4000-8000-000000000003','Alpha','practice',ARRAY['Grammar'],'2026-02-01',NULL,NULL,'ready',1000,'2026-02-01'),
+        ('00000000-0000-4000-8000-000000000004','Other','practice',ARRAY['Other'],'2026-03-01',NULL,NULL,'ready',1000,'2026-03-01');
     `);
     const c=catalog(async(parts,...values)=>{
       const query=parts.reduce((text,part,index)=>text+(index?'$'+index:'')+part,'');

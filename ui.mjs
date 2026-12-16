@@ -15,9 +15,9 @@ export function formatGeneratedAt(value, {compact=false} = {}) {
 }
 export function mergeRenderProgress(current,incoming) {
   if(!incoming || typeof incoming !== 'object')return current??null;
-  if(!Number.isSafeInteger(incoming.revision)||incoming.revision<1)return current??null;
+  if(typeof incoming.job_id!=='string'||!incoming.job_id)return current??null;
   if(!current || typeof current !== 'object')return incoming;
-  if(current.revision!==incoming.revision)return incoming.revision>current.revision?incoming:current;
+  if(current.job_id!==incoming.job_id)return incoming;
   const currentVersion=Number.isSafeInteger(current.progress_version)?current.progress_version:-1;
   const incomingVersion=Number.isSafeInteger(incoming.progress_version)?incoming.progress_version:-1;
   if(incomingVersion<currentVersion)return current;
@@ -54,7 +54,6 @@ export function setProgressBarWidth(bar,percent){
 
 export function createRenderProgressPoller({
   episodeId,
-  initialRevision,
   initialProgress,
   readDetail,
   onUpdate,
@@ -69,68 +68,41 @@ export function createRenderProgressPoller({
   let stopped=false;
   let timer=null;
   let snapshot=initialProgress??null;
-  let revision=Number.isSafeInteger(initialRevision)?initialRevision:initialProgress?.revision;
   let pollCount=0;
-  const initialRevisionValue=revision;
-  let readyRevisionWatch=initialProgress?.status==='ready'||initialProgress?.stage==='ready';
   const stop=()=>{
     stopped=true;
     if(timer!==null)clearTimer(timer);
     timer=null;
   };
-  const schedule=()=>{if(!stopped)timer=setTimer(poll,intervalMs)};
+  const schedule=()=>{if(!stopped&&timer===null)timer=setTimer(poll,intervalMs)};
   const poll=async()=>{
     if(stopped)return;
     timer=null;
     pollCount++;
     try{
       const data=await readDetail();
-      if(stopped||data?.id!==episodeId)return;
-      const incoming=data.render_progress??(
-        data.status==='queued'||data.status==='running'
-          ? {revision:data.revision,status:data.status,stage:data.status==='queued'?'queued':'synthesizing',
-             completed_fragments:0,fragment_count:null,progress_version:0}
-          : data.status==='ready'||data.status==='failed'
-            ? {revision:data.revision,status:data.status,stage:data.status,
-               completed_fragments:data.status==='ready'&&snapshot?.fragment_count?snapshot.fragment_count:null,
-               fragment_count:snapshot?.fragment_count??null,progress_version:(snapshot?.progress_version??0)+1}
-            : null
-      );
-      if(incoming){
-        if(Number.isSafeInteger(incoming.revision)&&incoming.revision>=revision){
-          revision=incoming.revision;
-          snapshot=mergeRenderProgress(snapshot,incoming);
-          onUpdate?.(data,snapshot);
-        }
-      }else{
-        onUpdate?.(data,snapshot);
-      }
       if(stopped)return;
-      if(readyRevisionWatch){
-        if(Number.isSafeInteger(snapshot?.revision)&&snapshot.revision>initialRevisionValue){
-          readyRevisionWatch=false;
-        }else if(pollCount>=maxPolls){
-          stop();
-          onPollLimit?.();
-          return;
-        }else if(pollCount<maxPolls){
-          schedule();
-          return;
-        }
-      }
-      if(typeof shouldStop==='function'?shouldStop(data,snapshot):snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'){
+      if(data?.id!==episodeId)throw new Error('Episode identity mismatch');
+      if(data.render_progress)snapshot=mergeRenderProgress(snapshot,data.render_progress);
+      onUpdate?.(data,snapshot);
+      if(stopped)return;
+      if((typeof shouldStop==='function'&&shouldStop(data,snapshot))||
+        !['queued','running'].includes(data.status)||snapshot?.stage==='unknown'||
+        ['ready','failed'].includes(snapshot?.status)){
         stop();
         return;
       }
+      if(pollCount>=maxPolls){stop();onPollLimit?.();return}
       schedule();
     }catch(error){
       if(stopped)return;
       onPollError?.(error);
+      if(pollCount>=maxPolls){stop();onPollLimit?.();return}
       schedule();
     }
   };
-  const terminal=initialProgress?.status==='failed'||initialProgress?.stage==='failed'||initialProgress?.stage==='unknown';
-  if(!terminal)schedule();
+  const active=['queued','running'].includes(initialProgress?.status)&&initialProgress?.stage!=='unknown';
+  if(active)schedule();
   else stopped=true;
   return {start:schedule,stop,poll};
 }
@@ -164,17 +136,15 @@ export function transcriptBlocks(utterances) {
   return rows;
 }
 
-// Timeline frames refer to the active audio row returned with the active script.
 export function transcriptTimeline(episode) {
   const timeline=episode?.audio_timeline;
-  const revision=episode?.active_revision;
-  const script=episode?.active_script??(episode?.revision===revision?episode?.script:null);
-  if(!episode?.audioUrl||!Number.isSafeInteger(revision)||revision<1||episode.audio_timeline_revision!==revision||
+  const script=episode?.script;
+  if(!episode?.audioUrl||episode.status!=='ready'||
     !timeline||timeline.version!==1||
-    (timeline.revision!==undefined&&timeline.revision!==revision)||
+    (timeline.episodeId!==undefined&&timeline.episodeId!==episode.id)||
     !Number.isSafeInteger(timeline.sampleRate)||timeline.sampleRate<=0||
     !Number.isSafeInteger(timeline.totalFrames)||timeline.totalFrames<=0||
-    !/^[a-f0-9]{64}$/i.test(timeline.audioSha256??'')||
+    !/^[a-f0-9]{64}$/i.test(timeline.audioSha256??'')||timeline.audioSha256!==episode.audio_sha256||
     !Array.isArray(script?.utterances)||!Array.isArray(timeline.segments)||
     !script.utterances.length||timeline.segments.length!==script.utterances.length)return null;
   const ids=new Set();
@@ -311,7 +281,7 @@ const playbackFailureReason=error=>error?.name==='NotAllowedError'?'playback-blo
 export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,onPlayRequest=()=>false,onPauseRequest=()=>{},artworkUrl='/hibiki-artwork.svg?v=2'}={}) {
   const mediaSession=navigator?.mediaSession;
   const episodeId=episode?.id;
-  const episodeRevision=episode?.active_revision;
+  const audioHash=episode?.audio_sha256;
   let active=true;
   let renewing=false;
   let renewalAttempted=false;
@@ -469,11 +439,11 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       }
       if(!active)return;
       const identityMatches=typeof episodeId==='string'&&data?.id===episodeId;
-      const revisionMatches=Number.isSafeInteger(episodeRevision)&&episodeRevision>0&&data?.active_revision===episodeRevision;
-      if(!data?.audioUrl||!identityMatches||!revisionMatches){
+      const artifactMatches=typeof audioHash==='string'&&data?.audio_sha256===audioHash;
+      if(!data?.audioUrl||!identityMatches||!artifactMatches){
         lastPosition=recovery.position;
         recovery=null;
-        notifyFailure(identityMatches&&!revisionMatches?'revision-changed':'renewal-failed');
+        notifyFailure(identityMatches&&!artifactMatches?'audio-changed':'renewal-failed');
         return;
       }
       const pendingRecovery=recovery;
@@ -553,6 +523,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
 
 const positionStorageKey='hibiki.playbackPositions';
 const speedStorageKey='hibiki.playbackSpeed';
+const legacyPositionImportedKey=episode=>JSON.stringify([episode.id,'legacy-resume-imported']);
 export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
 
 export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{},onPlaybackConfirmed=()=>{}}) {
@@ -568,9 +539,35 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid positions');
     return value;
   },null);
-  const key=episode=>JSON.stringify([episode.id,episode.active_revision]);
+  const key=episode=>episode.id;
   const savedPosition=episode=>{
-    const value=positions()?.[key(episode)];
+    const values=positions();
+    if(!values)return 0;
+    let value=values[key(episode)];
+    const migrationKey=legacyPositionImportedKey(episode);
+    if(value===undefined&&values[migrationKey]!==true&&typeof episode.legacy_resume_key==='string'){
+      let legacy;
+      try{legacy=JSON.parse(episode.legacy_resume_key)}catch{onFailure('storage-unavailable');return 0}
+      if(Array.isArray(legacy)&&legacy.length===2&&legacy[0]===episode.id&&
+        Number.isSafeInteger(legacy[1])&&legacy[1]>0){
+        value=values[episode.legacy_resume_key];
+        if(value===undefined||(Number.isFinite(value)&&value>=0)){
+          if(value!==undefined)values[key(episode)]=value;
+          values[migrationKey]=true;
+          const verified=withStorage(store=>{
+            store.setItem(positionStorageKey,JSON.stringify(values));
+            const persisted=JSON.parse(store.getItem(positionStorageKey));
+            if(persisted?.[migrationKey]!==true||
+              (value!==undefined&&persisted?.[key(episode)]!==value))throw new Error('Resume migration was not persisted');
+            return true;
+          },false);
+          if(!verified){
+            delete values[migrationKey];
+            if(value!==undefined)delete values[key(episode)];
+          }
+        }
+      }
+    }
     if(value===undefined)return 0;
     if(Number.isFinite(value)&&value>=0)return value;
     onFailure('storage-unavailable');return 0;
@@ -578,7 +575,10 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const writePosition=(episode,position)=>{
     const values=positions();
     if(!values)return;
-    if(position===null)delete values[key(episode)];
+    if(position===null){
+      delete values[key(episode)];
+      if(typeof episode.legacy_resume_key==='string')values[legacyPositionImportedKey(episode)]=true;
+    }
     else values[key(episode)]=position;
     withStorage(store=>store.setItem(positionStorageKey,JSON.stringify(values)),undefined);
   };
@@ -587,6 +587,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     const values=positions();
     if(!values)return false;
     for(const storedKey of Object.keys(values)){
+      if(storedKey===episode?.id){delete values[storedKey];continue}
       try{if(JSON.parse(storedKey)?.[0]===episode?.id)delete values[storedKey]}catch{}
     }
     return withStorage(store=>{store.setItem(positionStorageKey,JSON.stringify(values));return true},false);
@@ -616,14 +617,14 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const bounded=position=>Number.isFinite(audio.duration)&&audio.duration>0
     ?Math.min(Math.max(position,0),audio.duration):Math.max(position,0);
   const mediaFailure=reason=>{
-    if(['renewal-failed','revision-changed','playback-failed','playback-blocked'].includes(reason)){failed=true;failureReason=reason}
+    if(['renewal-failed','audio-changed','playback-failed','playback-blocked'].includes(reason)){failed=true;failureReason=reason}
     onFailure(reason);
     if(active)onChange(active);
   };
   const play=()=>media?.requestPlay();
   const onPlaying=()=>{
     if(!active||audio.paused||audio.ended)return;
-    const wasFailed=failed&&failureReason!=='revision-changed';
+    const wasFailed=failed&&failureReason!=='audio-changed';
     if(wasFailed){failed=false;failureReason=null}
     onPlaybackConfirmed();
     if(wasFailed)onChange(active);
@@ -666,10 +667,10 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   audio.addEventListener('seeked',save);
   audio.addEventListener('ended',onEnded);
   const activate=(episode,{position,shouldPlay=true,timeline=null}={})=>{
-    if(typeof episode?.id!=='string'||!episode.id||!Number.isSafeInteger(episode.active_revision)||
-      episode.active_revision<1||!episode.audioUrl){onFailure('audio-unavailable');return}
+    if(typeof episode?.id!=='string'||!episode.id||episode.status!=='ready'||!episode.audioUrl||
+      !/^[a-f0-9]{64}$/.test(episode.audio_sha256??'')){onFailure('audio-unavailable');return}
     if(position!==undefined&&(!Number.isFinite(position)||position<0)){onFailure('seek-failed');return}
-    if(!failed&&active?.id===episode.id&&active.active_revision===episode.active_revision){
+    if(!failed&&active?.id===episode.id&&active.audio_sha256===episode.audio_sha256){
       if(timeline&&(!Number.isFinite(audio.duration)||audio.duration<=0||(audio.readyState!==undefined&&audio.readyState<1))){
         pendingPosition=position;
         pendingTranscript=shouldPlay?timeline:null;

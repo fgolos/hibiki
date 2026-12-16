@@ -26,7 +26,7 @@ async function withServer(run, list) {
   const backend = {
     async listCategories() { return [{ category: 'Grammar', episodes: 1 }]; },
     async list(options) { calls.push(options); return list ? list(options) : { episodes: [{ id, title: 'fixture' }], nextOffset: null }; },
-    async get(value) { calls.push('get'); return value === id ? { id, active_revision: 2, audio_key: 'private-key' } : null; },
+    async get(value) { calls.push('get'); return value === id ? { id, status:'ready', audio_sha256:'a'.repeat(64), audio_key: 'private-key' } : null; },
     async audioUrl() { return 'https://storage.invalid/synthetic'; }
   };
   let handler;
@@ -107,12 +107,12 @@ test('real-data pages forward search, category, sort and offset to the catalog',
     ]);
 });
 
-test('real audio is proxied without exposing storage keys and pinned to the active revision', async () => {
+test('real audio is proxied without exposing storage keys and pinned to its digest', async () => {
   await withServer(async ({ base, headers, calls }) => {
     const episode = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
     assert.equal(episode.audio_key, undefined);
-    assert.equal(episode.audioUrl, `/api/audio?id=${id}&revision=2`);
-    assert.equal((await localRequest(`${base}/api/audio?id=${id}&revision=1`, { headers })).status, 404);
+    assert.equal(episode.audioUrl, `/api/audio?id=${id}&sha256=${'a'.repeat(64)}`);
+    assert.equal((await localRequest(`${base}/api/audio?id=${id}&sha256=${'b'.repeat(64)}`, { headers })).status, 404);
     const audio = await localRequest(base + episode.audioUrl, { headers: { ...headers, range: 'bytes=2-4' } });
     assert.equal(audio.status, 206);
     assert.equal(audio.headers.get('content-range'), 'bytes 2-4/10');

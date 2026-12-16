@@ -90,7 +90,7 @@ export function assembleBookmarkedWav(bytes,utterances,events,requestIndex){
   };
 }
 
-export function bindRequestAudioTimeline(timeline,audioBytes,{episodeId,revision,requestIndex,planFingerprint}){
+export function bindRequestAudioTimeline(timeline,audioBytes,{episodeId,jobId,requestIndex,planFingerprint}){
   let wav;
   try{wav=readWav(audioBytes);}catch{throw fail('Request audio is not a valid WAV');}
   if(wav.channels!==1||wav.rate!==SAMPLE_RATE||timeline?.sampleRate!==SAMPLE_RATE||
@@ -101,7 +101,7 @@ export function bindRequestAudioTimeline(timeline,audioBytes,{episodeId,revision
   return {
     version:1,
     episodeId,
-    revision,
+    jobId,
     requestIndex,
     planFingerprint,
     audioSha256:sha256(audioBytes),
@@ -118,7 +118,7 @@ export function validateRequestAudioTimeline(timeline,audioBytes,utterances,meta
   try{wav=readWav(audioBytes);}catch{throw fail('Request audio is not a valid WAV');}
   const actualFrames=wav.data.length/2;
   if(wav.channels!==1||wav.rate!==SAMPLE_RATE||timeline?.version!==1||
-    timeline.episodeId!==metadata.episodeId||timeline.revision!==metadata.revision||
+    timeline.episodeId!==metadata.episodeId||timeline.jobId!==metadata.jobId||
     timeline.requestIndex!==metadata.requestIndex||timeline.planFingerprint!==metadata.planFingerprint||
     timeline.audioSha256!==sha256(audioBytes)||timeline.sampleRate!==wav.rate||
     timeline.channels!==wav.channels||!Number.isSafeInteger(timeline.providerFrames)||
