@@ -1690,7 +1690,7 @@ test('a slower episode response cannot replace newer Media Session artwork metad
 
 for(const activeAudio of [false,true]) test(`queued status stays accurate during polling ${activeAudio?'with':'without'} previous audio`,async()=>{
  class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.style={}}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
   setAttribute(name,value){this.attributes[name]=value}
@@ -1700,7 +1700,8 @@ for(const activeAudio of [false,true]) test(`queued status stays accurate during
  const host=new Element('section'),timers=new Map();
  let nextTimer=0,episodeStatus='queued';
  const detail=()=>({id:'episode-a',revision:2,status:episodeStatus,active_revision:activeAudio?1:null,
-  title:'Episode A',categories:[],audioUrl:activeAudio?'/audio-v1':null,script:{utterances:[]}});
+  title:'Episode A',categories:[],audioUrl:activeAudio?'/audio-v1':null,script:{utterances:[]},
+  render_progress:episodeStatus==='running'?{revision:2,status:'running',stage:'synthesizing',completed_fragments:10,fragment_count:31,progress_version:1}:null});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
@@ -1715,13 +1716,22 @@ for(const activeAudio of [false,true]) test(`queued status stays accurate during
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
  const status=card.children.find(child=>child.className==='status');
+ const progress=card.children.find(child=>child.className==='render-progress');
  const suffix=activeAudio?' · предыдущая версия доступна':'';
  assert.equal(status.textContent,'В очереди'+suffix);
+ const initialBar=progress.children.find(child=>child.className==='progress-track').children[0];
+ assert.equal(progress.children[0].textContent,'Ожидание начала озвучивания…');
+ assert.equal(progress.attributes['data-indeterminate'],'true');
+ assert.equal(initialBar.hidden,true);
  let poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'В очереди'+suffix);
  episodeStatus='running';
  poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'Озвучивается'+suffix);
+ const measuredProgress=progress.children.find(child=>child.className==='progress-track').children[0];
+ assert.equal(progress.attributes['data-indeterminate'],'false');
+ assert.equal(measuredProgress.hidden,false);
+ assert.equal(measuredProgress.style.width,'32%');
 });
 
 test('running detail without a job starts UI polling without replacing active audio',async()=>{
