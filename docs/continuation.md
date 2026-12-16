@@ -2,7 +2,14 @@
 
 **Last updated: 2026-12-16.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Issue #52 preparation (2026-12-16)
+## Current state: roadmap stage 2 complete (2026-12-16)
+
+- PR [#58](https://github.com/fgolos/hibiki/pull/58) is merged and the single-episode model is deployed to DEV: [web](https://hibiki-dev-fgolos.vercel.app/) and [MCP](https://hibiki-mcp-fgolos.vercel.app/mcp). The owner reports iPhone UAT passed and accepted the DEV legacy cleanup. Production was not accessed.
+- Cleanup preserved all 34 playable episodes and their active audio. The three `recovery_required` episodes remain preserved exceptions: their four historical scripts and legacy retention safeguards remain in place for owner review. For the 34 ready episodes, obsolete legacy revisions were removed and normal permanent deletion eligibility restored. Six verified unreferenced legacy audio objects were deleted by exact key; the empty legacy jobs table was removed. The verified backup and protected cleanup evidence are retained.
+- Authenticated MCP creation and metadata update succeeded on a disposable unrendered draft; the update was read back, and the owner-confirmed draft was deleted and subsequently not found. No TTS was used.
+- Roadmap [#54](https://github.com/fgolos/hibiki/issues/54) continues with stage 3, offline local development and incremental library refresh ([#57](https://github.com/fgolos/hibiki/issues/57)). Do not remove the preserved recovery data without a separate decision and approval.
+
+## Historical issue #52 preparation (2026-12-16; superseded above)
 
 - Roadmap #54 stage 1 is complete: PR #56 is merged and its queued-progress fix is deployed; live DEV audio deletion passed acceptance. This supersedes older rollout status below. The protected web Preview is https://hibiki-dev-fgolos.vercel.app/ and the isolated MCP Preview remains https://hibiki-mcp-fgolos.vercel.app/mcp.
 - Work is on `fgolos/issue-52-remove-revisions`, based on `7767bc66d0ae40079a7ebbd1ee1f05b68adc55c6`. PR #58 is open as a draft; #52 remains open. Follow-up review fixes keep a verified completion marker for legacy playback-position imports, copy the exact active-playable key into `episodes.legacy_resume_key` so runtime catalog queries do not depend on `legacy_active_revision`, and protect published audio key/hash/duration in the DB trigger.
