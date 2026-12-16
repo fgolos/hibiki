@@ -1,5 +1,19 @@
 # Hibiki infrastructure bootstrap
 
+## Deletion safety and rollout (pending, not deployed)
+
+The currently deployed web Preview `dpl_DWAp8HVz12hW6jkCzMpmDSS5MBKk` permits permanent deletion but does not synchronize with claims from the currently deployed older MCP. **Do not delete episodes through that deployment**, including its direct URL. Do not start render or deletion operations while changing these deployments. The locally corrected deletion locks the episode and its revisions, checks for running work, hides the episode, changes queued revisions to failed and reserves the next revision as failed in the same transaction before object cleanup. The reservation blocks a stale legacy revision insert; the revision locks prevent an older waiting MCP claim from claiming an existing queued revision. Existing hidden episodes must be retried with corrected deletion, not manually unhidden. The legacy concurrency interleavings are modeled in offline tests, not yet validated against concurrent PostgreSQL sessions.
+
+After separate owner authorization, use physically isolated artifacts and perform this sequence:
+
+1. Stop new renders and deletions through every web and MCP URL, including direct deployment URLs. Drain in-flight requests and workflows; inspect the explicit DEV project/branch/database for running or uncertain jobs using the read-only role. Stop if anything is unresolved. Record the current targets and verified rollback artifacts.
+2. Deploy and verify the corrected isolated MCP artifact first, then switch its alias. Check its function/route isolation, authentication and read-only access. Older MCP deployment URLs must not receive new requests; alias switching alone does not disable direct URLs.
+3. Deploy and verify the corrected protected web-only artifact, then switch its alias. Verify protection, route isolation and deployed artifact identity without deleting an episode or starting TTS. Disable or remove access to older unsafe web deployments, including direct URLs, after draining them; do not assume alias switching makes them inaccessible. Verify this before allowing permanent deletion again. Resume rendering only after both services and old endpoints are accounted for. A live deletion test requires separate approval of the exact disposable episode.
+
+Rollback: stop new deletion and rendering, drain requests and resolve running/unknown jobs first. Keep a verified corrected web deployment or roll web back to a **verified pre-permanent-deletion** web artifact; never route deletion traffic back to the unsafe web build. Verify old unsafe direct web endpoints are inaccessible before restoring an older MCP, and keep deletions disabled if that cannot be established. An older MCP may only be restored with corrected web deletion or a web build with no permanent-delete capability; verify aliases, direct endpoint access and isolation after rollback. Never roll back by deploying the combined repository root to the MCP alias. This is a plan, not an authorization or evidence of a deployment.
+
+2026-12-16: protected web DEV alias https://hibiki-dev-fgolos.vercel.app/ targets web-only Preview `dpl_DWAp8HVz12hW6jkCzMpmDSS5MBKk` (READY, `api/library` only); rollback is `dpl_Ex6LvJiwJiSMKwYF1etVYBrZ9cpS`. Anonymous web requests redirect to Vercel Authentication. The isolated MCP alias remains on `dpl_FJTDEmMpitv8LNXzFn3T8B86hEJY`, with `/api/library` unavailable and `/mcp` requiring authorization. Authenticated desktop smoke checks and a disposable-draft title edit and deletion succeeded; audio-object cleanup and mobile acceptance remain pending. No Production resources changed.
+
 Provisioned 2026-12-07 (Neon free plan, AWS Frankfurt / aws-eu-central-1, PostgreSQL 18).
 - Neon project: hibiki (`steep-hat-81587037`).
 - Database: `hibiki`.

@@ -4,9 +4,11 @@ export async function claimRenderJob(sql,id,revision,script,plan){
   const payload=JSON.stringify(script),scriptHash=hash(payload);
   const planFingerprint=hash(JSON.stringify({id,revision,script,plan}));
   const rows=await sql`
-    WITH candidate AS (
+    WITH eligible_episode AS MATERIALIZED (
+      SELECT id FROM episodes WHERE id=${id}::uuid AND deleted_at IS NULL FOR UPDATE
+    ), candidate AS (
       SELECT r.episode_id,r.revision FROM episode_revisions r
-      JOIN episodes e ON e.id=r.episode_id AND e.deleted_at IS NULL
+      JOIN eligible_episode e ON e.id=r.episode_id
       WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='queued'
         AND r.script=${payload}::jsonb
         AND r.revision=(SELECT max(r2.revision) FROM episode_revisions r2 WHERE r2.episode_id=r.episode_id)

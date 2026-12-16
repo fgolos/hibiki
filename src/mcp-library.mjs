@@ -4,6 +4,7 @@ import { LIMITS,SPEECH_PROFILE,planFragments,renderAzure } from './azure-tts.mjs
 import { audioStorage } from './storage.mjs';
 import { episodeDurationLimit,longRenderPlan } from './long-render-plan.mjs';
 import { claimRenderJob,markRenderUnknown } from './long-render-jobs.mjs';
+import { permanentlyDeleteEpisode } from './permanent-delete.mjs';
 
 export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storage=audioStorage,startLongRender}={}){
   const c=catalog(sql);
@@ -16,7 +17,7 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
       return publicRow(row);
     },
     async create_episode({script,idempotency_key}){return publicRow(await c.create(script,idempotency_key));},
-    async list_categories(){return sql`SELECT category,count(*)::int AS episodes FROM episodes CROSS JOIN LATERAL unnest(categories) AS category WHERE deleted_at IS NULL GROUP BY category ORDER BY category`;},
+    list_categories:()=>c.listCategories(),
     async update_metadata({id,title,description,categories}){
       if(title===undefined&&description===undefined&&categories===undefined)throw Error('Provide metadata to change');
       const rows=await sql`UPDATE episodes SET title=coalesce(${title??null},title),description=coalesce(${description??null},description),categories=coalesce(${categories??null}::text[],categories),updated_at=now() WHERE id=${id}::uuid AND deleted_at IS NULL RETURNING id,title,description,categories`;
@@ -28,14 +29,15 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
       const rows=await sql`INSERT INTO episode_revisions(episode_id,revision,script)
       SELECT e.id,${expected_revision+1},${payload}::jsonb FROM episodes e
       WHERE e.id=${id}::uuid AND e.deleted_at IS NULL AND (SELECT max(revision) FROM episode_revisions WHERE episode_id=e.id)=${expected_revision}
+      FOR UPDATE OF e
       ON CONFLICT DO NOTHING RETURNING episode_id AS id,revision,status`;
       if(rows.length)return publicRow(rows[0]);
       const existing=await sql`SELECT e.id,r.revision,r.status FROM episodes e JOIN episode_revisions r ON r.episode_id=e.id WHERE e.id=${id}::uuid AND e.deleted_at IS NULL AND r.revision=${expected_revision+1} AND r.script=${payload}::jsonb AND r.revision=(SELECT max(revision) FROM episode_revisions WHERE episode_id=e.id)`;
       if(!existing.length)throw Error('Revision conflict: read the latest episode');return publicRow(existing[0]);
     },
     async delete_episode({id,confirm_title}){
-      const rows=await sql`UPDATE episodes SET deleted_at=now(),updated_at=now() WHERE id=${id}::uuid AND title=${confirm_title} AND deleted_at IS NULL RETURNING id`;
-      if(!rows.length)throw Error('Episode not found or title changed');return {id,deleted:true};
+      if(env.VERCEL_ENV!=='preview')throw Error('Deletion disabled outside Preview');
+      return permanentlyDeleteEpisode(sql,storage(env),{id,expectedTitle:confirm_title});
     },
     async prepare_render({id,revision,transport='rest'}){
       if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');
@@ -68,9 +70,12 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
       if(validateScript(script).length)throw Error('Invalid script: structural validation failed');
       try{planFragments(script,limits);}catch(e){throw Error('Render exceeds current limits or unsupported script: '+e.message);}
       // Atomic claim: concurrent calls never synthesize the same revision twice.
-      const claim=await sql`UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
-      WHERE r.episode_id=${id}::uuid AND r.revision=${revision} AND r.status='queued'
-      AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=r.episode_id AND e.deleted_at IS NULL)
+      const claim=await sql`WITH eligible_episode AS MATERIALIZED (
+        SELECT id FROM episodes WHERE id=${id}::uuid AND deleted_at IS NULL FOR UPDATE
+      )
+      UPDATE episode_revisions r SET status='running',error_code=NULL,updated_at=now()
+      FROM eligible_episode e
+      WHERE r.episode_id=e.id AND r.revision=${revision} AND r.status='queued'
       AND r.revision=(SELECT max(r2.revision) FROM episode_revisions r2 WHERE r2.episode_id=r.episode_id)
       RETURNING revision`;
       if(!claim.length){const row=await c.get(id);if(!row)throw Error('Episode not found');return publicRow(row);}

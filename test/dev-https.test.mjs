@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createLocalHandler, validateDevelopmentTargets } from '../scripts/dev-https.mjs';
+import { listLibraryPage } from '../src/catalog.mjs';
 
 const id = '00000000-0000-4000-8000-000000000001';
 
@@ -20,10 +21,11 @@ function localRequest(url, { method = 'GET', headers = {} } = {}) {
   });
 }
 
-async function withServer(run) {
+async function withServer(run, list) {
   const calls = [];
   const backend = {
-    async list() { calls.push('list'); return [{ id, title: 'fixture' }]; },
+    async listCategories() { return [{ category: 'Grammar', episodes: 1 }]; },
+    async list(options) { calls.push(options); return list ? list(options) : { episodes: [{ id, title: 'fixture' }], nextOffset: null }; },
     async get(value) { calls.push('get'); return value === id ? { id, active_revision: 2, audio_key: 'private-key' } : null; },
     async audioUrl() { return 'https://storage.invalid/synthetic'; }
   };
@@ -55,10 +57,54 @@ test('local HTTPS allows access without a password but blocks cross-origin and w
       ]);
     } finally { warnings.mock.restore(); }
     assert.equal((await localRequest(base + '/api/library', { method: 'POST', headers })).status, 405);
+    assert.equal((await localRequest(base + '/__dev/version', { method: 'POST', headers })).status, 405);
     assert.deepEqual(calls, []);
     const response = await localRequest(base + '/api/library', { headers });
     assert.deepEqual((await response.json()).episodes, [{ id, title: 'fixture' }]);
+    const search = await localRequest(base + '/api/library?search=fixture&category=Grammar', { headers });
+    assert.deepEqual((await search.json()).episodes, [{ id, title: 'fixture' }]);
+    assert.deepEqual(calls.at(-1), { search: 'fixture', category: 'Grammar', sort: 'newest', offset: 0 });
   });
+});
+
+test('local HTTPS serves reload monitoring behind the same access guards', async () => {
+  await withServer(async ({ base, headers, calls }) => {
+    const warnings = mock.method(console, 'warn', () => {});
+    try {
+      assert.equal((await localRequest(base + '/__dev/version', { headers: { ...headers, origin: 'https://attacker.example' } })).status, 403);
+    } finally { warnings.mock.restore(); }
+    const html = await (await localRequest(base + '/', { headers })).text();
+    const version = html.match(/\/__dev\/reload\.js\?v=([a-f0-9]{64})/)[1];
+    assert.equal(await (await localRequest(base + '/__dev/version', { headers })).text(), version);
+    assert.match(await (await localRequest(base + '/__dev/reload.js', { headers })).text(), /location\.reload/);
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('real-data pages forward search, category, sort and offset to the catalog', async () => {
+    const calls = [];
+    const catalog = { async list(options) {
+      calls.push(options);
+      if (options.search === 'missing') return [];
+      return Array.from({ length: Math.min(options.limit, 51 - options.offset) }, (_, index) => ({ id: options.offset + index }));
+    } };
+    await withServer(async ({ base, headers }) => {
+      const matches = await localRequest(base + '/api/library?search=lesson&category=Grammar&sort=oldest', { headers });
+      const first = await matches.json();
+      assert.equal(first.episodes.length, 50);
+      assert.equal(first.nextOffset, 50);
+      const next = await (await localRequest(base + '/api/library?search=lesson&category=Grammar&sort=oldest&offset=50', { headers })).json();
+      assert.deepEqual(next.episodes, [{ id: 50 }]);
+      assert.equal(next.nextOffset, null);
+      const missing = await localRequest(base + '/api/library?search=missing', { headers });
+      assert.deepEqual((await missing.json()).episodes, []);
+      assert.equal((await localRequest(base + '/api/library?offset=-1', { headers })).status, 503);
+    }, options => listLibraryPage(catalog, options));
+    assert.deepEqual(calls, [
+      { search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 0 },
+      { search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 50 },
+      { search: 'missing', category: '', sort: 'newest', limit: 51, offset: 0 }
+    ]);
 });
 
 test('real audio is proxied without exposing storage keys and pinned to the active revision', async () => {

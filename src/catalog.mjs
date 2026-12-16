@@ -1,5 +1,13 @@
 import { validateScript } from './script.mjs';
 
+export async function listLibraryPage(c, { offset = 0, ...filters } = {}) {
+  const start = typeof offset === 'string' && /^\d+$/.test(offset) ? Number(offset) : offset;
+  if (!Number.isSafeInteger(start) || start < 0 || start > Number.MAX_SAFE_INTEGER - 51)
+    throw new Error('Invalid library offset');
+  const rows = await c.list({ ...filters, limit: 51, offset: start });
+  return { episodes: rows.slice(0, 50), nextOffset: rows.length > 50 ? start + 50 : null };
+}
+
 export function catalog(sql) {
   return {
     // The first revision and episode are created atomically. Repeated calls with
@@ -31,9 +39,14 @@ export function catalog(sql) {
       return { id, revision, status };
     },
 
-    async list({ search = '', category = '', limit = 50, offset = 0 } = {}) {
+    async listCategories() {
+      return sql`SELECT category,count(*)::int AS episodes FROM episodes CROSS JOIN LATERAL unnest(categories) AS category WHERE deleted_at IS NULL GROUP BY category ORDER BY category`;
+    },
+
+    async list({ search = '', category = '', sort = 'newest', limit = 50, offset = 0 } = {}) {
       if (typeof search !== 'string' || search.length > 160 ||
           typeof category !== 'string' || category.length > 80 ||
+          !['newest', 'oldest', 'title'].includes(sort) ||
           !Number.isInteger(limit) || limit < 1 || limit > 100 ||
           !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid search');
       return sql`
@@ -48,7 +61,11 @@ export function catalog(sql) {
         WHERE e.deleted_at IS NULL
           AND (${search} = '' OR position(lower(${search}) in lower(e.title || ' ' || e.description)) > 0)
           AND (${category} = '' OR ${category} = ANY(e.categories))
-        ORDER BY e.created_at DESC, e.id DESC LIMIT ${limit} OFFSET ${offset}`;
+        ORDER BY
+          CASE WHEN ${sort} = 'title' THEN lower(e.title) END ASC,
+          CASE WHEN ${sort} = 'oldest' THEN e.created_at END ASC,
+          CASE WHEN ${sort} = 'oldest' THEN e.id END ASC,
+          e.created_at DESC, e.id DESC LIMIT ${limit} OFFSET ${offset}`;
     },
 
     async get(id) {
