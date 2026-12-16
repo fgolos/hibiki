@@ -1,5 +1,7 @@
 # Hibiki infrastructure bootstrap
 
+2026-12-16: protected web DEV alias https://hibiki-dev-fgolos.vercel.app/ targets web-only Preview `dpl_DWAp8HVz12hW6jkCzMpmDSS5MBKk` (READY, `api/library` only); rollback is `dpl_Ex6LvJiwJiSMKwYF1etVYBrZ9cpS`. Anonymous web requests redirect to Vercel Authentication. The isolated MCP alias remains on `dpl_FJTDEmMpitv8LNXzFn3T8B86hEJY`, with `/api/library` unavailable and `/mcp` requiring authorization. Authenticated desktop smoke checks and a disposable-draft title edit and deletion succeeded; audio-object cleanup and mobile acceptance remain pending. No Production resources changed.
+
 Provisioned 2026-12-07 (Neon free plan, AWS Frankfurt / aws-eu-central-1, PostgreSQL 18).
 - Neon project: hibiki (`steep-hat-81587037`).
 - Database: `hibiki`.

@@ -5,8 +5,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { neon } from '@neondatabase/serverless';
-import { catalog } from '../src/catalog.mjs';
+import { catalog, listLibraryPage } from '../src/catalog.mjs';
 import { audioStorage } from '../src/storage.mjs';
+import { createDevReload } from './dev-reload.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,7 +39,7 @@ function isPrivateAddress(address) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-export function createLocalHandler({ address, port, backend, fetchImpl = fetch }) {
+export function createLocalHandler({ address, port, backend, fetchImpl = fetch, reload = createDevReload() }) {
   if (!isPrivateAddress(address) || !Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Specify a private IPv4 address and a valid port');
   const authority = `${address}:${port}`;
@@ -65,6 +66,14 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch }
     }
     if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'Local UI is read-only' });
     const url = new URL(req.url, origin);
+    if (url.pathname === '/__dev/version' || url.pathname === '/__dev/reload.js') {
+      try {
+        return send(200, url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8',
+          url.pathname.endsWith('.js') ? await reload.client() : await reload.version());
+      } catch {
+        return json(500, { error: 'Local reload monitoring unavailable' });
+      }
+    }
     const files = {
       '/': ['../index.html', 'text/html; charset=utf-8'],
       '/ui.mjs': ['../ui.mjs', 'text/javascript; charset=utf-8'],
@@ -73,7 +82,7 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch }
     if (Object.hasOwn(files, url.pathname)) {
       try {
         const [file, type] = files[url.pathname];
-        return send(200, type, await readFile(new URL(file, import.meta.url)));
+        return send(200, type, url.pathname === '/' ? await reload.html() : await readFile(new URL(file, import.meta.url)));
       } catch {
         return json(500, { error: 'Unable to read local UI file' });
       }
@@ -81,7 +90,13 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch }
     const id = url.searchParams.get('id');
     if (url.pathname === '/api/library') {
       try {
-        if (!id) return json(200, { episodes: await backend.list() });
+        if (!id) {
+          const [page, categories] = await Promise.all([
+            backend.list({ search: url.searchParams.get('search') ?? '', category: url.searchParams.get('category') ?? '', sort: url.searchParams.get('sort') ?? 'newest', offset: url.searchParams.get('offset') ?? 0 }),
+            backend.listCategories()
+          ]);
+          return json(200, { ...page, categories });
+        }
         if (!uuid.test(id)) return json(404, { error: 'Episode unavailable' });
         const episode = await backend.get(id);
         if (!episode) return json(404, { error: 'Episode unavailable' });
@@ -140,16 +155,8 @@ export function createBackend(env) {
   const c = catalog(neon(env.DATABASE_URL));
   const storage = audioStorage(env);
   return {
-    async list() {
-      const episodes = [];
-      for (let i = 0; i < 100; i++) {
-        const page = await c.list({ limit: 100, offset: episodes.length });
-        episodes.push(...page);
-        if (page.length < 100) return episodes;
-      }
-      if ((await c.list({ limit: 1, offset: episodes.length })).length === 0) return episodes;
-      throw new Error('DEV library exceeds 10,000 episodes');
-    },
+    list: options => listLibraryPage(c, options),
+    listCategories: () => c.listCategories(),
     get: id => c.get(id),
     audioUrl: episode => storage.url(episode.audio_key, 300)
   };

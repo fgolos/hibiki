@@ -1,23 +1,186 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Hibiki · 響き</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Hibiki · 響き</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f4ef;--panel:#fffefa;--ink:#25272a;--sub:#686963;--line:#dfdfd6;--accent:#9f3b2c}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:32px 20px 64px}.eyebrow{font-size:11px;letter-spacing:.17em;text-transform:uppercase;color:var(--sub)}h1{font-size:48px;letter-spacing:-.065em;margin:0;line-height:1.2}h2{line-height:1.3;font-size:22px;margin:0 0 8px}p{margin:8px 0 18px;color:var(--sub)}.tag{font-size:12px;border:1px solid var(--line);border-radius:30px;padding:3px 9px;color:var(--sub);display:inline-block;margin:0 5px 6px 0}.card{background:var(--panel);border:1px solid var(--line);padding:20px;border-radius:18px;margin:12px 0}button{font:inherit;color:var(--ink);min-height:44px;padding:10px 15px;border:1px solid var(--line);background:var(--panel);border-radius:12px;cursor:pointer}button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}button.episode{display:block;text-align:left;width:100%;padding:20px;border-radius:18px;margin:12px 0}button.episode strong{display:block;font-size:18px}.status{color:var(--sub);font-size:14px}.render-progress{margin:8px 0 12px}.progress-track{height:6px;margin-top:5px;border-radius:8px;background:var(--line);overflow:hidden}.progress-bar{height:100%;background:var(--accent);transition:width .25s ease}.render-progress[data-indeterminate="true"] .progress-track{background:linear-gradient(90deg,var(--line) 25%,var(--accent) 50%,var(--line) 75%);background-size:200% 100%;animation:progress-indeterminate 1.4s linear infinite}@keyframes progress-indeterminate{to{background-position:-200% 0}}.meta{display:flex;flex-wrap:wrap;gap:8px;margin:7px 0 10px;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}.translation{font-size:15px;color:var(--sub);margin:4px 0}.explanation{margin:7px 0 0}audio{width:100%;margin:12px 0 8px}.transcript{border-top:1px solid var(--line);padding-top:10px;margin-top:12px}.transcript h3{font-size:16px;line-height:1.4;margin:0 0 4px}.utterance{margin:0;padding:8px 0;border-bottom:1px solid var(--line)}.utterance:last-child{border-bottom:0;padding-bottom:0}.ja{font-size:20px;line-height:1.55}a{color:var(--accent)}@media(max-width:480px){main{padding:20px 14px 40px}h1{font-size:38px}.card{padding:16px;border-radius:16px}}@media(prefers-color-scheme:dark){:root{--bg:#1e2022;--panel:#292b2d;--ink:#f8f6ef;--sub:#b9b9b0;--line:#454642;--accent:#eeb8a8}}
-.transcript-item{display:block;width:100%;text-align:left;border:0;border-radius:8px;padding:8px;background:transparent}.transcript-item[aria-current="true"]{background:var(--line);box-shadow:inset 3px 0 var(--accent)}.transcript-item .explanation{display:inline}
-.resume-follow{position:sticky;top:8px;z-index:1}
+:root{color-scheme:light dark;--bg:#f7f5f2;--panel:#fffdfb;--ink:#302e2c;--sub:#68625e;--line:#dedbd6;--accent:#466985}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:20px 20px 64px}.eyebrow{font-size:11px;letter-spacing:.17em;text-transform:uppercase;color:var(--sub)}h1{font-size:48px;letter-spacing:-.065em;margin:0;line-height:1.2}h2{line-height:1.3;font-size:22px;margin:0 0 8px}p{margin:8px 0 18px;color:var(--sub)}.tag{font-size:12px;border:1px solid var(--line);border-radius:30px;padding:3px 9px;color:var(--sub);display:inline-block;margin:0 5px 6px 0}.card{background:var(--panel);border:1px solid var(--line);padding:20px;border-radius:18px;margin:12px 0}button{font:inherit;color:var(--ink);min-height:44px;padding:10px 15px;border:1px solid var(--line);background:var(--panel);border-radius:12px;cursor:pointer}button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}button.episode{display:block;text-align:left;width:100%;padding:20px;border-radius:18px;margin:12px 0}button.episode strong{display:block;font-size:18px}.status{color:var(--sub);font-size:14px}.render-progress{margin:8px 0 12px}.progress-track{height:6px;margin-top:5px;border-radius:8px;background:var(--line);overflow:hidden}.progress-bar{height:100%;background:var(--accent);transition:width .25s ease}.render-progress[data-indeterminate="true"] .progress-track{background:linear-gradient(90deg,var(--line) 25%,var(--accent) 50%,var(--line) 75%);background-size:200% 100%;animation:progress-indeterminate 1.4s linear infinite}@keyframes progress-indeterminate{to{background-position:-200% 0}}.meta{display:flex;flex-wrap:wrap;gap:8px;margin:7px 0 10px;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}.translation{font-size:15px;color:var(--sub);margin:4px 0}.explanation{margin:7px 0 0}audio{width:100%;margin:12px 0 8px}.transcript{border-top:1px solid var(--line);padding:0;margin-top:12px}.transcript h3{font-size:16px;line-height:1.4;margin:0 0 4px}.utterance{margin:0;padding:8px 0;border-bottom:1px solid var(--line)}.utterance:last-child{border-bottom:0;padding-bottom:0}.ja{font-size:20px;line-height:1.55}a{color:var(--accent)}@media(max-width:480px){main{padding:16px 14px 40px}h1{font-size:38px}.card{padding:16px;border-radius:16px}}
+@media(prefers-color-scheme:dark){:root{--bg:#202327;--panel:#292d31;--ink:#f2eee9;--sub:#c4bdb6;--line:#50545a;--accent:#a9c8df}}
+.transcript{--current-utterance:#e8f0f7;--translation-ink:var(--sub);--furigana-ink:#176b74}
+@media(prefers-color-scheme:dark){.transcript{--current-utterance:#303f4b;--furigana-ink:#92d2d3}}
+.transcript-item{display:block;width:100%;text-align:left;border:0;border-radius:8px;padding-block:4px;background:transparent}
+.utterance{padding:4px 0 5px;border-bottom:0}
+.utterance:has(>:where(.ja)+:where(.translation)){padding-block:12px 9px}
+.transcript[data-furigana-visible="false"] .utterance:has(>:where(.ja)+:where(.translation)){padding-block:8px 13px}
+.utterance:last-of-type{padding-bottom:0}
+.transcript[data-furigana-visible="false"] .utterance:last-of-type{padding-bottom:0}
+.utterance+.utterance{border-top:1px solid var(--line)}
+.utterance>*{padding-inline:0}
+.utterance>.translation{margin:-5px 0 0;line-height:1.4;font-size:14px;color:var(--translation-ink)}
+.transcript-item[aria-current="true"]{background:var(--current-utterance);box-shadow:-8px 0 var(--current-utterance),-11px 0 var(--accent)}
+.utterance:has(>.ja+.translation):has(>[aria-current="true"]){position:relative;isolation:isolate}
+.utterance:has(>.ja+.translation):has(>[aria-current="true"])::before{content:"";position:absolute;inset:4px 0;border-radius:8px;background:var(--current-utterance);box-shadow:-8px 0 var(--current-utterance),-11px 0 var(--accent);z-index:-1}
+.utterance:last-of-type:has(>.ja+.translation):has(>[aria-current="true"])::before{bottom:0}
+.utterance:has(>.ja+.translation)>.transcript-item[aria-current="true"]{background:transparent;box-shadow:none}
+.transcript-item .explanation{display:inline}
 .transcript-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .transcript-header h3{margin:0}
-.transcript-header button{font-size:14px;padding:8px 11px}
 .player-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .player-controls select{font:inherit;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
 .player-controls label{font-size:14px}
-.ja{line-height:1.75}
+.ja{line-height:1.65}
 .ja ruby{ruby-position:over}
-.ja rt{font-size:.55em;line-height:1}
+.ja rt{font-size:.55em;line-height:1;font-weight:600;color:var(--furigana-ink)}
 .transcript[data-furigana-visible="false"] rt{display:none}
-@media(max-width:480px){.ja{line-height:1.85}.transcript-header{align-items:flex-start}}
+@media(min-width:481px) and (hover:hover){
+ .transcript[data-furigana-visible="false"] ruby,.transcript[data-furigana-visible="false"] rb{display:inline}
+ .transcript[data-furigana-visible="false"] .ja{line-height:1.35}
+ .transcript[data-furigana-visible="false"] .ja.transcript-item{min-height:36px}
+}
+@media(max-width:480px){.ja{line-height:1.75}.transcript-header{align-items:flex-start}}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.brand h1{font-size:24px;letter-spacing:-.04em}
+.brand a{display:inline-flex;align-items:center;min-height:44px;margin:-8px 0;color:inherit;text-decoration:none}
+.environment{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--sub)}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.library-row{position:relative;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
+.library-row:last-child{border-bottom:0}
+button.episode{flex:1;min-width:0;margin:0;padding:12px 4px;border:0;border-radius:0;background:transparent}
+.library-row .episode-play{flex:none;width:44px;height:44px;padding:0;border-radius:50%;color:var(--accent);font-size:18px}
+.episode-progress{position:absolute;bottom:0;left:4px;right:4px;height:2px;pointer-events:none}
+.episode-progress span{display:block;height:100%;background:var(--accent);border-radius:2px}
+button.episode strong{font-size:16px;line-height:1.4;overflow-wrap:anywhere}
+button.episode .meta{margin:3px 0 0}
+button.episode .status{margin-top:3px}
+.library-panel.card{padding-top:4px;padding-bottom:4px;margin-bottom:0}
+.library-search-wrap{position:relative;flex:1;min-width:0}
+.library-search{display:block;width:100%;min-height:44px;margin:0;padding:8px 48px 8px 20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px}
+.library-search::-webkit-search-cancel-button{appearance:none}
+.library-search-clear:not([hidden]){position:absolute;right:0;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--sub);font-size:22px;line-height:1}
+.library-search-clear:hover{color:var(--ink)}
+@media(max-width:480px){.library-search{padding-left:16px;font-size:16px}}
+.library-search:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.library-filters{display:flex;align-items:center;gap:12px}
+.library-filter-actions{display:flex;align-items:stretch;gap:8px;min-width:0}
+.library-category{position:relative;min-width:0}
+.library-category summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;max-width:220px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:14px;cursor:pointer;list-style:none}
+.library-category summary::-webkit-details-marker{display:none}
+.library-category summary::after{content:"";flex:none;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.library-category summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-category summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.library-category-options{position:absolute;z-index:11;top:calc(100% + 6px);right:0;width:max-content;min-width:100%;max-width:min(300px,calc(100vw - 28px));max-height:min(320px,50vh);overflow:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
+.library-category-options label{display:flex;align-items:center;gap:10px;min-height:44px;padding:7px 10px;border-radius:8px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.library-category-options label:hover,.library-category-options label:has(input:checked){background:var(--current-utterance,#e8f0f7)}
+.library-category-options input{flex:none;accent-color:var(--accent)}
+.library-reset{min-height:44px;padding:8px 12px;font-size:14px}
+.filter-compact,.reset-icon{display:none}
+@media(prefers-color-scheme:dark){.library-category-options label:hover,.library-category-options label:has(input:checked){background:#303f4b}}
+@media(max-width:480px){
+ .library-filters{flex-direction:column;align-items:stretch;gap:8px}
+ .library-panel.card{margin-top:8px}
+ .library-filter-actions{gap:6px}
+ .library-filter-actions .library-category{flex:1 1 0}
+ .library-category summary{position:relative;max-width:none;height:44px;padding:8px;gap:6px}
+ .library-category summary .filter-full,.library-reset .reset-label{display:none}
+ .library-category summary .filter-compact{display:inline;overflow:visible}
+ .library-category summary[data-active="true"]::before{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+ .library-category-options{left:0;right:auto}
+ .library-filter-actions .library-category:nth-child(2) .library-category-options{left:auto;right:0}
+ .library-reset{flex:none;width:44px;padding:0}
+ .library-reset .reset-icon{display:inline;font-size:24px;line-height:1}
+}
+.library-results[aria-busy="true"]{opacity:.65}
+.library-paging:not([hidden]){display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:12px}
+.library-paging .status{margin:0}
+.library-panel button.episode:last-child{border-bottom:0}
+.episode-card.card{padding-block:12px;margin-bottom:0}
+.episode-card h2{margin:0 0 8px;overflow-wrap:anywhere}
+.episode-heading{display:flex;align-items:flex-start;gap:8px}
+.episode-heading h2{flex:1;min-width:0;margin-top:6px}
+.episode-menu{position:relative;flex:none}
+.episode-menu summary{width:44px;height:44px}
+.episode-menu summary,.player-speed summary{display:grid;place-items:center;border-radius:10px;color:var(--sub);cursor:pointer;list-style:none}
+.episode-menu summary:hover,.episode-menu[open] summary,.player-speed summary:hover,.player-speed[open] summary{background:var(--line);color:var(--ink)}
+.menu-dots{width:4px;height:4px;border-radius:50%;background:currentColor;box-shadow:-7px 0 currentColor,7px 0 currentColor}
+.episode-menu summary::-webkit-details-marker{display:none}
+.episode-menu summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.episode-menu-options{position:absolute;z-index:11;right:0;top:calc(100% + 4px);min-width:190px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
+.episode-menu-options>button,.episode-menu-options>.episode-delete>button{display:block;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px}
+.episode-menu-options>button:hover,.episode-menu-options>.episode-delete>button:hover{background:var(--line)}
+.episode-menu-options .episode-delete>button{color:#a32222}
+@media(prefers-color-scheme:dark){.episode-menu-options .episode-delete>button{color:#ffb4ae}}
+.metadata-editor:not([hidden]){margin:4px 0 12px}
+.metadata-editor form{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
+.metadata-editor label{display:grid;gap:4px;font-size:14px}
+.metadata-editor input,.metadata-editor textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+@media(max-width:480px){.metadata-editor input,.metadata-editor textarea{font-size:16px}}
+.metadata-editor textarea{resize:vertical}
+.metadata-actions{display:flex;gap:8px;flex-wrap:wrap}
+.metadata-editor button[type="submit"]{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.metadata-editor .status{margin:0}
+.episode-delete{margin:0}
+.episode-delete>button{color:#a32222;border-color:#c87373}
+.delete-dialog{width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid #c87373;border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 12px 40px #0005}
+.delete-dialog::backdrop{background:#17171799}
+.delete-dialog h3{margin:0;color:var(--ink)}
+.delete-dialog p{margin:8px 0}
+.delete-dialog .metadata-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px}
+.delete-dialog .metadata-actions button{min-width:0;padding:10px 6px;text-align:center}
+.delete-dialog .delete-confirm{background:#a32222;border-color:#a32222;color:#fff}
+.delete-dialog .delete-confirm:disabled{opacity:.5;cursor:not-allowed}
+.delete-dialog .status:empty{display:none}
+.episode-card .episode-description{font-size:14px;line-height:1.45;margin:4px 0 8px}
+.episode-card .meta{margin:4px 0 10px}
+.episode-card .transcript>.status{margin:8px 0 0}
+#player.card{position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,680px);margin:0;padding:10px 16px calc(6px + env(safe-area-inset-bottom,0px));border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0002}
+#player[hidden]{display:none}
+#player>.player-title:not([hidden]){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;font-size:14px;font-weight:600;color:var(--ink);text-decoration:none}
+#player>audio{display:none}
+#player .player-controls{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:0}
+.player-seek:not([hidden]){display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;grid-column:1/-1}
+.player-seek input{flex:1;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
+.player-actions:not([hidden]){display:flex;grid-column:2;grid-row:2;align-items:center;justify-content:center;gap:12px}
+.player-actions button{min-width:44px;width:44px;height:44px;padding:0;border-radius:50%}
+.player-actions .player-play{position:relative;background:var(--accent);color:var(--panel);border-color:var(--accent);font-size:0}
+.player-play::before{content:"";position:absolute;top:50%;left:50%}
+.player-play[data-playing="false"]::before{transform:translate(-33.333%,-50%);border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:14px solid currentColor}
+.player-play[data-playing="true"]::before{box-sizing:border-box;transform:translate(-50%,-50%);width:14px;height:16px;border-left:5px solid currentColor;border-right:5px solid currentColor}
+.player-actions .player-skip{position:relative;border:0;background:transparent;font-size:12px;font-weight:600;line-height:1}
+.player-skip::before{content:"";position:absolute;inset:8px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%}
+.player-skip::after{content:"";position:absolute;top:6px;left:16px;border-top:4px solid transparent;border-bottom:4px solid transparent;border-right:7px solid currentColor}
+.player-skip-forward::before,.player-skip-forward::after{transform:scaleX(-1)}
+.player-skip-forward::after{left:auto;right:16px}
+.player-follow:not([hidden]){grid-column:1;grid-row:2;display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer}
+.player-follow-icon{display:none}
+.player-controls input[role="switch"]{appearance:none;flex:none;position:relative;width:32px;height:20px;margin:0;border:1px solid var(--sub);border-radius:20px;background:var(--line);cursor:pointer}
+.player-controls input[role="switch"]::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--ink)}
+.player-controls input[role="switch"]:checked{background:var(--accent);border-color:var(--accent)}
+.player-controls input[role="switch"]:checked::before{left:14px;background:var(--panel)}
+.player-controls input[role="switch"]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.player-controls input[role="switch"]:disabled{opacity:.45;cursor:default}
+@media(forced-colors:active){.player-controls input[role="switch"]{appearance:auto}}
+.player-follow:has(input:disabled){color:var(--sub);cursor:default}
+.player-speed{position:relative;grid-column:3;grid-row:2;justify-self:end}
+.player-speed summary{min-width:44px;min-height:44px}
+.player-speed summary::-webkit-details-marker{display:none}
+.player-speed summary:focus-visible,.player-seek input:focus-visible{outline:2px solid var(--accent)}
+.player-settings{position:absolute;bottom:calc(100% + 6px);right:0;width:230px;max-width:calc(100vw - 32px);padding:6px 12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px #0003}
+.player-settings label:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;white-space:nowrap;font-size:14px;cursor:pointer}
+.player-settings select{min-height:36px;padding:4px 8px;font-size:14px;border-radius:8px}
+@media(max-width:540px){
+ .player-follow-text{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ .player-follow-icon{position:relative;display:block;width:18px;height:20px;flex:none}
+ .player-follow-icon::before{content:"";position:absolute;left:0;top:5px;width:9px;height:1.5px;background:currentColor;box-shadow:0 4px currentColor,0 8px currentColor}
+ .player-follow-icon::after{content:"↓";position:absolute;right:0;top:0;font-size:17px;line-height:20px}
+}
+@media(max-width:340px){.player-actions:not([hidden]){gap:4px}}
+@media(max-width:300px){.player-actions:not([hidden]){gap:0}}
+#player .status:empty{display:none}
+#player .status{margin:6px 0 0}
+main{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
+@media(max-width:480px){main{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}}
+body:has(#player:not([hidden])) main{padding-bottom:calc(var(--player-height,220px) + 12px)}
+html:has(#player:not([hidden])){scroll-padding-bottom:calc(var(--player-height,220px) + 16px)}
 </style></head>
-<body><main><header><span class="eyebrow">Личная аудиоклассная · Preview</span><h1>Hibiki · 響き</h1><p>Японский, который остаётся с тобой.</p></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
+<body><main><header class="brand"><h1><a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き</a></h1><span class="environment">DEV</span></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
 <script type="module">
 import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";
 const host=document.querySelector('#library');
@@ -25,11 +188,16 @@ const playerHost=document.querySelector('#player');
 let activeTranscript=null;
 let currentView=null;
 let storageFailed=false;
+let playerNoticeReason=null;
 let authLost=false;
 let authEpoch=0;
 let requestSequence=0,latestAuthenticatedRequest=0;
 const signOutSignalKey='hibiki.signOutSignal';
 let pageLoad=0;
+let pendingLibraryPlay=null;
+let activeEditorSummary=null;
+let activeEpisodeMenu=null;
+let libraryWarning='';
 let progressEpisode='';
 let progressSnapshot=null;
 let progressHost=null;
@@ -40,51 +208,185 @@ let progressInitialRevision=null;
 let progressHasInitialAudio=false;
 let progressRefreshButton=null;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-const playerTitle=el('strong'),audio=el('audio'),playerNotice=el('p',undefined,'status');
-const playerControls=el('div',undefined,'player-controls'),back15=el('button','−15 с'),forward15=el('button','+15 с');
+const libraryHeading=el('h2','Моя библиотека','visually-hidden'),librarySearch=el('input',undefined,'library-search'),librarySearchWrap=el('div',undefined,'library-search-wrap'),librarySearchClear=el('button','×','library-search-clear'),libraryResults=el('div',undefined,'card library-panel');
+const libraryPaging=el('div',undefined,'library-paging'),libraryMore=el('button','Показать ещё'),libraryPageNotice=el('p',undefined,'status');
+let libraryNextOffset=null;
+libraryMore.type='button';libraryPaging.hidden=true;libraryPageNotice.setAttribute('role','status');libraryPaging.append(libraryMore,libraryPageNotice);
+libraryMore.onclick=async()=>{
+ if(libraryMore.disabled||libraryNextOffset===null)return;
+ const load=pageLoad,offset=libraryNextOffset;
+ libraryMore.disabled=true;libraryMore.textContent='Загрузка…';libraryPageNotice.textContent='';
+ try{
+  const data=await read('',librarySearch.value.trim(),selectedCategory,selectedSort,offset);
+  if(load!==pageLoad||location.hash.substring(1))return;
+  if(!Array.isArray(data.episodes)||!(data.nextOffset===null||Number.isSafeInteger(data.nextOffset)&&data.nextOffset>offset))throw Error('Не удалось прочитать страницу библиотеки');
+  const rows=data.episodes.map(libraryRow);
+  libraryResults.append(...rows);libraryNextOffset=data.nextOffset;libraryPaging.hidden=libraryNextOffset===null;
+  rows[0]?.children[0].focus();
+ }catch(error){
+  if(load===pageLoad&&!location.hash.substring(1)&&!authLost)libraryPageNotice.textContent=error.message||'Не удалось загрузить уроки. Попробуйте ещё раз.';
+ }finally{
+  if(load===pageLoad){libraryMore.disabled=false;libraryMore.textContent='Показать ещё'}
+ }
+};
+const libraryFilters=el('div',undefined,'library-filters'),libraryFilterActions=el('div',undefined,'library-filter-actions'),libraryCategory=el('details',undefined,'library-category'),categorySummary=el('summary'),categoryTitle=el('span','Все категории','filter-full'),categoryCompact=el('span','Категории','filter-compact'),categoryOptions=el('div',undefined,'library-category-options'),libraryReset=el('button',undefined,'library-reset');
+let selectedCategory='';
+let selectedSort='newest';
+const sortChoices=[['newest','Сначала новые','Новые'],['oldest','Сначала старые','Старые'],['title','По названию','По названию']];
+const librarySort=el('details',undefined,'library-category library-sort'),sortSummary=el('summary'),sortTitle=el('span',sortChoices[0][1],'filter-full'),sortCompact=el('span',sortChoices[0][2],'filter-compact'),sortOptions=el('div',undefined,'library-category-options');
+sortSummary.append(sortTitle,sortCompact);librarySort.append(sortSummary,sortOptions);
+sortOptions.setAttribute('role','radiogroup');sortOptions.setAttribute('aria-label','Порядок уроков');
+function updateSortOptions(){const choice=sortChoices.find(([value])=>value===selectedSort);sortTitle.textContent=choice[1];sortCompact.textContent=choice[2];sortSummary.setAttribute('aria-label','Порядок уроков: '+choice[1]);sortOptions.replaceChildren(...sortChoices.map(([value,text])=>filterOption(value,text,'library-sort',value===selectedSort,()=>{selectedSort=value;librarySort.open=false;updateSortOptions();sortSummary.focus();void refresh()})))}
+updateSortOptions();
+function updateCategoryTitle(){categoryTitle.textContent=selectedCategory||'Все категории';categorySummary.setAttribute('aria-label','Категория: '+categoryTitle.textContent);categorySummary.setAttribute('data-active',String(Boolean(selectedCategory)))}
+updateCategoryTitle();categorySummary.append(categoryTitle,categoryCompact);libraryCategory.append(categorySummary,categoryOptions);
+categoryOptions.setAttribute('role','radiogroup');categoryOptions.setAttribute('aria-label','Категория урока');
+const resetLabel=el('span','Сбросить','reset-label'),resetIcon=el('span','↺','reset-icon');
+resetIcon.setAttribute('aria-hidden','true');libraryReset.append(resetLabel,resetIcon);libraryReset.type='button';libraryReset.setAttribute('aria-label','Сбросить фильтры и сортировку');libraryReset.title='Сбросить фильтры и сортировку';
+libraryReset.onclick=()=>{librarySearch.value='';librarySearchClear.hidden=true;selectedCategory='';selectedSort='newest';updateSortOptions();updateCategoryTitle();for(const label of categoryOptions.children)label.children[0].checked=label.children[0].value==='';libraryCategory.open=librarySort.open=false;void refresh()};
+librarySearchClear.type='button';librarySearchClear.hidden=true;librarySearchClear.setAttribute('aria-label','Очистить поиск');
+librarySearchClear.onclick=()=>{librarySearch.value='';librarySearchClear.hidden=true;librarySearch.focus();void refresh()};
+librarySearchWrap.append(librarySearch,librarySearchClear);libraryFilterActions.append(libraryCategory,librarySort,libraryReset);libraryFilters.append(librarySearchWrap,libraryFilterActions);
+function filterOption(value,text,group,checked,onChoose){const label=el('label'),input=el('input');input.type='radio';input.name=group;input.value=value;input.checked=checked;input.onchange=()=>{if(input.checked)onChoose()};label.append(input,el('span',text));return label}
+function categoryOption(name){return filterOption(name,name||'Все категории','library-category',name===selectedCategory,()=>{selectedCategory=name;libraryCategory.open=false;updateCategoryTitle();categorySummary.focus();void refresh()})}
+libraryHeading.id='library-title';librarySearch.type='search';librarySearch.value='';librarySearch.maxLength=160;librarySearch.placeholder='Поиск по названию или описанию';librarySearch.setAttribute('aria-label','Поиск по названию или описанию');libraryResults.setAttribute('aria-live','polite');
+let librarySearchTimer=null;
+librarySearch.oninput=()=>{
+ librarySearchClear.hidden=!librarySearch.value;
+ ++pageLoad;
+ libraryMore.disabled=true;
+ libraryResults.setAttribute('aria-busy','true');
+ if(librarySearchTimer!==null)clearTimeout(librarySearchTimer);
+ librarySearchTimer=setTimeout(()=>{librarySearchTimer=null;void refresh()},250);
+};
+const playerTitle=el('a',undefined,'player-title'),audio=el('audio'),playerNotice=el('p',undefined,'status'),storageNotice=el('p',undefined,'status');
+const playerControls=el('div',undefined,'player-controls'),back15=el('button','15','player-skip player-skip-back'),forward15=el('button','15','player-skip player-skip-forward'),playPause=el('button','▶','player-play');
+const seekRow=el('div',undefined,'player-seek'),elapsed=el('span','0:00'),seek=el('input'),duration=el('span','0:00');
+const actions=el('div',undefined,'player-actions'),speedMenu=el('details',undefined,'player-speed'),speedSummary=el('summary'),settings=el('div',undefined,'player-settings');
 const speedLabel=el('label','Скорость '),speedSelect=el('select');
-audio.controls=true;audio.preload='metadata';
-back15.type=forward15.type='button';back15.setAttribute('aria-label','Назад на 15 секунд');forward15.setAttribute('aria-label','Вперёд на 15 секунд');
+const furiganaLabel=el('label','Фуригана'),furiganaToggle=el('input'),furiganaNotice=el('p',undefined,'status');
+const followLabel=el('label',undefined,'player-follow'),follow=el('input'),followText=el('span','Автопрокрутка','player-follow-text'),followIcon=el('span',undefined,'player-follow-icon');
+audio.preload='metadata';
+back15.type=forward15.type=playPause.type='button';back15.setAttribute('aria-label','Назад на 15 секунд');forward15.setAttribute('aria-label','Вперёд на 15 секунд');
+seek.type='range';seek.min='0';seek.max='0';seek.step='0.1';seek.value='0';seek.disabled=true;seek.setAttribute('aria-label','Позиция воспроизведения');
+speedSummary.setAttribute('aria-label','Настройки воспроизведения и чтения');
+const speedDots=el('span',undefined,'menu-dots');speedDots.setAttribute('aria-hidden','true');speedSummary.append(speedDots);
 speedSelect.setAttribute('aria-label','Скорость воспроизведения');
+follow.type='checkbox';follow.setAttribute('role','switch');follow.setAttribute('aria-label','Автопрокрутка');followIcon.setAttribute('aria-hidden','true');follow.disabled=true;followLabel.append(follow,followText,followIcon);
+furiganaToggle.type='checkbox';furiganaToggle.setAttribute('role','switch');furiganaLabel.append(furiganaToggle);furiganaNotice.setAttribute('role','status');furiganaNotice.setAttribute('aria-live','polite');
 for(const speed of playbackSpeeds){const option=el('option',speed+'×');option.value=String(speed);speedSelect.append(option)}
-speedLabel.append(speedSelect);playerControls.append(back15,forward15,speedLabel);
+speedLabel.append(speedSelect);settings.append(speedLabel,furiganaLabel,furiganaNotice);speedMenu.append(speedSummary,settings);
+seekRow.append(elapsed,seek,duration);actions.append(back15,playPause,forward15);
+playerControls.append(seekRow,actions,speedMenu,followLabel);
 playerNotice.setAttribute('role','status');playerNotice.setAttribute('aria-live','polite');
-playerHost.append(playerTitle,audio,playerControls,playerNotice);
+storageNotice.setAttribute('role','status');storageNotice.setAttribute('aria-live','polite');
+playerHost.append(playerTitle,audio,playerControls,playerNotice,storageNotice);
+function updatePlayerControls(){
+ const playing=audio.paused===false&&!audio.ended;
+ playPause.textContent=playing?'❚❚':'▶';
+ playPause.setAttribute('data-playing',String(playing));
+ playPause.setAttribute('aria-label',playing?'Пауза':'Воспроизвести');
+ const total=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:0;
+ const position=Number.isFinite(audio.currentTime)?Math.max(0,Math.min(audio.currentTime,total)):0;
+ elapsed.textContent=formatDuration(Math.floor(position)*1000);
+ duration.textContent=formatDuration(Math.floor(total)*1000);
+ seek.disabled=!total;seek.max=String(total);seek.value=String(position);
+ seek.setAttribute('aria-valuetext',`${elapsed.textContent} из ${duration.textContent}`);
+ back15.disabled=forward15.disabled=!total;
+}
+for(const event of ['play','pause','ended','timeupdate','seeking','loadedmetadata','durationchange','emptied'])audio.addEventListener(event,updatePlayerControls);
+updatePlayerControls();
+if(typeof window.ResizeObserver==='function'&&document.documentElement){
+ const observer=new window.ResizeObserver(entries=>{
+  document.documentElement.style.setProperty('--player-height',`${Math.ceil(entries[0].target.getBoundingClientRect().height)}px`);
+ });
+ observer.observe(playerHost);
+}
 const globalPlayer=configureGlobalPlayer({
  audio,navigator:window.navigator,MediaMetadata:window.MediaMetadata,storage:()=>window.localStorage,
  readDetail:id=>read(id),
- onChange:episode=>{playerHost.hidden=!episode;playerTitle.textContent=episode?.title??'';bindCurrentTranscript()},
+ onChange:episode=>{playerTitle.textContent=episode?.title??'';playerTitle.setAttribute('href',episode?'#'+episode.id:'#');updatePlayerControls();bindCurrentTranscript()},
+ onPlaybackConfirmed:()=>{
+  if(['playback-failed','playback-blocked','renewal-failed'].includes(playerNoticeReason)){playerNotice.textContent='';playerNoticeReason=null}
+ },
  onFailure:reason=>{
-  if(reason==='storage-unavailable')storageFailed=true;
-  playerNotice.textContent=reason==='storage-unavailable'?'Не удалось сохранить настройки воспроизведения на этом устройстве.':
-   reason==='timing-unavailable'?'Навигация по тексту недоступна: аудио не соответствует таймлайну.':
+  if(reason==='storage-unavailable'){
+   storageFailed=true;
+   storageNotice.textContent='Не удалось сохранить настройки воспроизведения на этом устройстве.';
+   return;
+  }
+  playerNoticeReason=reason;
+  playerNotice.textContent=reason==='timing-unavailable'?'Навигация по тексту недоступна: аудио не соответствует таймлайну.':
    reason==='revision-changed'?'Доступна новая версия урока. Обновите урок и выберите воспроизведение.':
-   'Не удалось воспроизвести аудио. Проверьте соединение и попробуйте ещё раз.';
+   reason==='playback-blocked'?'Браузер заблокировал воспроизведение. Нажмите кнопку воспроизведения ещё раз.':
+   reason==='seek-failed'?'Не удалось перейти к выбранному месту. Попробуйте ещё раз.':
+   reason==='renewal-failed'?'Не удалось воспроизвести аудио. Проверьте соединение и попробуйте ещё раз.':
+   'Не удалось воспроизвести аудио. Попробуйте ещё раз.';
   if(currentView?.notice&&(reason==='audio-unavailable'||!globalPlayer.active)){
    currentView.notice.textContent=playerNotice.textContent;currentView.notice.hidden=false;
   }
-  if(currentView?.retry&&currentView.data.id===globalPlayer.active?.id){currentView.retry.hidden=false}
+  if(['revision-changed','renewal-failed'].includes(reason)&&currentView?.retry&&currentView.data.id===globalPlayer.active?.id){currentView.retry.hidden=false}
  }
 });
 speedSelect.value=String(globalPlayer.speed);
 speedSelect.onchange=()=>globalPlayer.setSpeed(speedSelect.value);
 back15.onclick=()=>globalPlayer.seekBy(-15);
 forward15.onclick=()=>globalPlayer.seekBy(15);
+playPause.onclick=()=>{
+ if(audio.paused===false&&!audio.ended)globalPlayer.pause();
+ else if(globalPlayer.failed&&globalPlayer.active)globalPlayer.activate(globalPlayer.active);
+ else globalPlayer.play();
+};
+seek.oninput=()=>globalPlayer.seekTo(Number(seek.value));
+window.addEventListener('pointerdown',event=>{
+ if(speedMenu.open&&!speedMenu.contains(event.target))speedMenu.open=false;
+ if(libraryCategory.open&&!libraryCategory.contains(event.target))libraryCategory.open=false;
+ if(librarySort.open&&!librarySort.contains(event.target))librarySort.open=false;
+ if(activeEpisodeMenu?.open&&!activeEpisodeMenu.contains(event.target))activeEpisodeMenu.open=false;
+});
+window.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&activeEpisodeMenu?.open&&!activeEpisodeMenu.querySelector?.('dialog[open]')){activeEpisodeMenu.open=false;activeEditorSummary?.focus();event.preventDefault();return}
+ if(event.key==='Escape'&&libraryCategory.open){libraryCategory.open=false;categorySummary.focus();event.preventDefault();return}
+ if(event.key==='Escape'&&librarySort.open){librarySort.open=false;sortSummary.focus();event.preventDefault();return}
+ if(!globalPlayer.active||event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+ const target=event.target,tag=target?.tagName;
+ if(['INPUT','TEXTAREA','SELECT','BUTTON','A','SUMMARY'].includes(tag)||target?.isContentEditable||target?.closest?.('dialog,[role="dialog"],[contenteditable]:not([contenteditable="false"])'))return;
+ if(event.key===' '){event.preventDefault();playPause.onclick()}
+ else if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+  event.preventDefault();globalPlayer.seekBy(event.key==='ArrowLeft'?-15:15);
+ }
+});
 window.addEventListener('pagehide',()=>globalPlayer.save());
 function samePlayer(data){return globalPlayer.active?.id===data.id&&globalPlayer.active?.active_revision===data.active_revision}
+function updateDock(){
+ const hasPlayer=Boolean(globalPlayer.active),view=currentView;
+ playerHost.hidden=!view;
+ playerTitle.hidden=seekRow.hidden=actions.hidden=!hasPlayer;
+ speedLabel.hidden=!hasPlayer&&!view?.data.audioUrl;
+ followLabel.hidden=!view;
+ furiganaLabel.hidden=!view?.hasFurigana;
+ furiganaNotice.hidden=!view?.hasFurigana;
+ speedMenu.hidden=speedLabel.hidden&&!view?.hasFurigana;
+ if(speedMenu.hidden)speedMenu.open=false;
+ if(!view||!view.timeline||!samePlayer(view.data)){follow.disabled=true;follow.checked=false}
+}
 function bindCurrentTranscript(){
  activeTranscript?.clear();activeTranscript=null;
  const view=currentView;
+ updateDock();
  if(!view)return;
- if(view.play)view.play.hidden=samePlayer(view.data)&&!globalPlayer.failed;
  if(!view.timeline)return;
  if(samePlayer(view.data)){
-  activeTranscript=configureTranscriptNavigation({audio,timeline:view.timeline,buttons:view.buttons,window,resume:view.resume,
+  let transcriptFailure=null;
+  activeTranscript=configureTranscriptNavigation({audio,timeline:view.timeline,buttons:view.buttons,window,follow,initialFollowing:view.following,
+   onFollowingChange:following=>{view.following=following},
+   visibleBottom:()=>playerHost.hidden?window.innerHeight:(playerHost.getBoundingClientRect().top||window.innerHeight),
    onPendingActivate:position=>globalPlayer.activate(view.data,{position,timeline:view.timeline}),
-   onReady:()=>{view.timingNotice.hidden=true},
-   onFailure:reason=>{view.timingNotice.textContent=reason==='timing-unavailable'?'Навигация по тексту недоступна: аудио не соответствует таймлайну.':'Не удалось начать воспроизведение. Проверьте аудио и попробуйте ещё раз.';view.timingNotice.hidden=false;view.timingNotice.setAttribute('role','alert')}});
+   onReady:()=>{if(!transcriptFailure)view.timingNotice.hidden=true},
+   onPlaybackConfirmed:()=>{if(['playback-failed','playback-blocked'].includes(transcriptFailure)){view.timingNotice.hidden=true;transcriptFailure=null}},
+   onFailure:reason=>{transcriptFailure=reason;view.timingNotice.textContent=reason==='timing-unavailable'?'Навигация по тексту недоступна: аудио не соответствует таймлайну.':reason==='playback-blocked'?'Браузер заблокировал воспроизведение. Нажмите на текст ещё раз.':'Не удалось начать воспроизведение. Попробуйте ещё раз.';view.timingNotice.hidden=false;view.timingNotice.setAttribute('role','alert')}});
  }else{
-  view.resume.hidden=true;view.timingNotice.hidden=true;
+  view.timingNotice.hidden=true;
   const listeners=[];
   for(const segment of view.timeline.segments){
    const button=view.buttons.get(segment.utteranceId);
@@ -127,11 +429,11 @@ function appendReadingAnnotations(parent,text,annotations){
 function loseAuthentication(broadcast){
  if(authLost)return;
  authLost=true;authEpoch++;++pageLoad;stopProgressPolling();activeTranscript?.clear();activeTranscript=null;currentView=null;
- storageFailed=false;globalPlayer.clear({forgetPositions:true});playerNotice.textContent='';
+ storageFailed=false;globalPlayer.clear({forgetPositions:true});playerNotice.textContent='';storageNotice.textContent='';playerNoticeReason=null;
  if(broadcast){try{window.localStorage.setItem(signOutSignalKey,Date.now()+'-'+Math.random())}catch{storageFailed=true}}
  err('Вход завершён. Войдите снова, чтобы открыть библиотеку.'+(storageFailed?' Не удалось удалить сохранённые позиции или уведомить другие вкладки.':''));
 }
-async function read(id){let epoch=authEpoch;const request=++requestSequence;const r=await fetch('/api/library'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});
+async function read(id,search='',category='',sort='newest',offset=0){let epoch=authEpoch;const request=++requestSequence;const filters=[search?'search='+encodeURIComponent(search):'',category?'category='+encodeURIComponent(category):'',sort!=='newest'?'sort='+encodeURIComponent(sort):'',offset?'offset='+offset:''].filter(Boolean).join('&');const query=id?'?id='+encodeURIComponent(id):filters?'?'+filters:'';const r=await fetch('/api/library'+query,{cache:'no-store'});
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 let redirectedToSignIn=false;
 if(r.redirected&&r.url){const url=new URL(r.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
@@ -149,8 +451,129 @@ if(epoch!==authEpoch)throw Error('Запрос устарел');
 if(!r.ok)throw Error(data?.error||'Не удалось загрузить библиотеку');
 return data}
 function status(e){return ({ready:'Готов к прослушиванию',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания'})[e.status]||'Ожидает'}
-function metadata(e,p){const parts=[formatGeneratedAt(e.generated_at),formatDuration(e.duration_ms)].filter(Boolean);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(e.status!=='ready'){const statusLine=el('div',status(e)+(e.active_revision?' · предыдущая версия доступна':''),'status');p.append(statusLine);return statusLine}return null}
-function tags(e,p){const n=el('div');for(const c of e.categories||[])n.append(el('span',c,'tag'));p.append(n)}
+function metadata(e,p,compact=false,includeCategories=false){const parts=[formatGeneratedAt(compact?(e.generated_at??e.created_at):e.generated_at),formatDuration(e.duration_ms),...(includeCategories?e.categories||[]:[])].filter(Boolean);const statusText=e.status!=='ready'?status(e)+(e.active_revision?' · предыдущая версия доступна':''):'';if(compact&&statusText)parts.push(statusText);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(statusText&&!compact){const statusLine=el('div',statusText,'status');p.append(statusLine);return statusLine}return null}
+function metadataEditor(data,load,menu,summary){
+ const panel=el('div',undefined,'metadata-editor'),form=el('form');
+ panel.hidden=true;
+ const title=el('input'),description=el('textarea'),categories=el('textarea'),notice=el('p',undefined,'status');
+ const actions=el('div',undefined,'metadata-actions'),save=el('button','Сохранить'),cancel=el('button','Отмена');
+ const field=(label,input)=>{const container=el('label',label);container.append(input);return container};
+ title.value=data.title;title.required=true;title.maxLength=160;
+ description.value=data.description??'';description.maxLength=2000;description.rows=3;
+ categories.value=(data.categories||[]).join('\n');categories.rows=3;
+ save.type='submit';cancel.type='button';notice.setAttribute('role','status');
+ const localNotice='Локальный режим доступен только для чтения. Сохранение работает в защищённом Preview.';
+ if(!data.metadataWritable)notice.textContent=localNotice;
+ cancel.onclick=()=>{panel.hidden=true;title.value=data.title;description.value=data.description??'';categories.value=(data.categories||[]).join('\n');notice.textContent=data.metadataWritable?'':localNotice;summary.focus()};
+ let saving=false;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(saving)return;
+  const names=categories.value.split('\n').map(value=>value.trim()).filter(Boolean),name=title.value.trim();
+  if(!name||name.length>160||description.value.length>2000||names.length>12||names.some(value=>value.length>80)){
+   notice.textContent='Проверьте название (до 160 символов), описание (до 2000) и категории (до 12, каждая до 80 символов).';return;
+  }
+  if((data.categories||[]).some(value=>/[\r\n]/.test(value))){notice.textContent='Категорию с переносом строки можно изменить только через ChatGPT.';return}
+  if(!data.metadataWritable){notice.textContent=localNotice;return}
+  const epoch=authEpoch,request=++requestSequence;
+  saving=true;
+  for(const control of [title,description,categories,save,cancel])control.disabled=true;
+  notice.textContent='Сохранение…';
+  try{
+   let response;
+   try{response=await fetch('/api/library',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+     id:data.id,title:name,description:description.value,categories:names,
+     expected:{title:data.title,description:data.description??'',categories:data.categories||[]}
+   })})}catch{throw Error('Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.')}
+   if(epoch!==authEpoch||load!==pageLoad)return;
+   let redirectedToSignIn=false;
+   if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
+   if(response.status===401||response.status===403||redirectedToSignIn){
+    if(request>=latestAuthenticatedRequest)loseAuthentication(true);
+    throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+   }
+   if(response.ok)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
+   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.')}
+   if(!response.ok)throw Error(result?.error||'Не удалось сохранить изменения. Обновите урок и проверьте изменения.');
+   if(typeof result?.title!=='string')throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.');
+   if(samePlayer(data)){globalPlayer.active.title=result.title;playerTitle.textContent=result.title;try{if(window.navigator?.mediaSession?.metadata)window.navigator.mediaSession.metadata.title=result.title}catch{}}
+   await refresh();
+   if(location.hash.substring(1)===data.id&&currentView?.data.id===data.id)activeEditorSummary?.focus();
+  }catch(error){if(load===pageLoad&&epoch===authEpoch)notice.textContent=error.message||'Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.'}
+  finally{saving=false;for(const control of [title,description,categories,save,cancel])control.disabled=false}
+ };
+ actions.append(save,cancel);form.append(field('Название',title),field('Описание',description),field('Категории (по одной на строку)',categories),actions,notice);
+ panel.append(form);
+ return {panel,open(){menu.open=false;panel.hidden=false;title.focus()}};
+}
+function permanentDeleteAction(data,load){
+ const section=el('section',undefined,'episode-delete'),trigger=el('button',data.deletionPending?'Повторить удаление':'Удалить эпизод'),dialog=el('dialog',undefined,'delete-dialog');
+ const heading=el('h3','Удалить урок и всё аудио навсегда?');
+ const notice=el('p',undefined,'status'),actions=el('div',undefined,'metadata-actions');
+ const cancel=el('button','Отмена'),confirm=el('button','Удалить','delete-confirm');
+ heading.id='delete-dialog-title';dialog.setAttribute('aria-labelledby',heading.id);
+ const openDialog=()=>{if(data.metadataWritable)notice.textContent='';if(typeof dialog.showModal==='function')dialog.showModal();else dialog.open=true;cancel.focus()};
+ trigger.type=cancel.type=confirm.type='button';trigger.onclick=openDialog;cancel.onclick=()=>dialog.close();
+ notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+ if(!data.metadataWritable){dialog.setAttribute('aria-description','Удаление недоступно в режиме просмотра.');confirm.title='Удаление недоступно в режиме просмотра.';confirm.disabled=true}
+ let deleting=false;
+ confirm.onclick=async()=>{
+  if(deleting||!data.metadataWritable)return;deleting=true;confirm.disabled=true;cancel.disabled=true;trigger.disabled=true;notice.textContent='Удаление…';
+  const epoch=authEpoch;
+  try{
+   const response=await fetch('/api/library',{method:'DELETE',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:data.id,expected_title:data.title})});
+   if(epoch!==authEpoch||load!==pageLoad)return;
+   let redirectedToSignIn=false;
+   if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
+   if(response.status===401||response.status===403||redirectedToSignIn){
+    loseAuthentication(true);throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+   }
+   let result={};try{result=await response.json()}catch{if(!response.ok)throw Error('Не удалось прочитать результат удаления. Обновите урок перед повторной попыткой.')}
+   if(!response.ok){
+    if(result.deletionPending){
+     data.deletionPending=true;
+     if(!globalPlayer.forgetEpisode(data))libraryWarning='Урок скрыт, но локальную позицию воспроизведения очистить не удалось.';
+     try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,nonce:Date.now()}))}
+     catch{libraryWarning=libraryWarning||'Урок скрыт, но открытые вкладки не удалось уведомить.'}
+     dialog.close();await refresh();return;
+    }
+    throw Error(result.error||'Не удалось удалить урок.');
+   }
+   const positionsCleared=globalPlayer.forgetEpisode(data);
+   if(!positionsCleared)libraryWarning='Урок удалён, но локальную позицию воспроизведения очистить не удалось.';
+   try{window.localStorage.setItem('hibiki.episodeDeleted',JSON.stringify({id:data.id,nonce:Date.now()}))}
+   catch{libraryWarning=libraryWarning||'Урок удалён, но открытые вкладки не удалось уведомить.'}
+   dialog.close();location.hash='';
+  }catch(error){if(load===pageLoad&&!authLost){notice.textContent=error.message==='Failed to fetch'?'Не удалось подтвердить результат удаления. Обновите страницу для проверки; не повторяйте, если урок исчез из библиотеки.':error.message||'Результат не подтверждён. Обновите страницу для проверки.';if(data.deletionPending)trigger.textContent='Повторить удаление'}}
+  finally{deleting=false;confirm.disabled=!data.metadataWritable;cancel.disabled=false;trigger.disabled=false}
+ };
+ actions.append(cancel,confirm);dialog.append(heading,notice,actions);section.append(trigger,dialog);
+ return section;
+}
+function episodeActions(data,load){
+ const menu=el('details',undefined,'episode-menu'),summary=el('summary'),options=el('div',undefined,'episode-menu-options');
+ const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load);
+ summary.setAttribute('aria-label','Действия с уроком');edit.type='button';
+ const dots=el('span',undefined,'menu-dots');dots.setAttribute('aria-hidden','true');summary.append(dots);
+ activeEpisodeMenu=menu;activeEditorSummary=summary;
+ const editor=metadataEditor(data,load,menu,summary);
+ edit.onclick=()=>editor.open();
+ deletion.children[1].addEventListener('close',()=>{menu.open=false;summary.focus()});
+ options.append(edit,deletion);menu.append(summary,options);
+ return {menu,editor:editor.panel};
+}
+function libraryRow(e){
+ const row=el('div',undefined,'library-row'),b=el('button',undefined,'episode');
+ b.type='button';b.append(el('strong',e.title));metadata(e,b,true);b.onclick=()=>{pendingLibraryPlay=null;location.hash=e.id};row.append(b);
+ const duration=Number(e.duration_ms)/1000,position=globalPlayer.savedPosition(e),partial=position>0&&position<duration;
+ if(e.active_revision&&duration>0){
+  const play=el('button','▶','episode-play');play.type='button';play.setAttribute('aria-label',(partial?'Продолжить: ':'Слушать: ')+e.title);
+  play.onclick=()=>{pendingLibraryPlay=e.id;location.hash=e.id};row.append(play);
+ }
+ if(partial){const track=el('div',undefined,'episode-progress'),bar=el('span');track.setAttribute('role','progressbar');track.setAttribute('aria-label','Прослушано: '+e.title);track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(duration));track.setAttribute('aria-valuenow',String(position));bar.style.width=(position/duration*100)+'%';track.append(bar);row.append(track)}
+ return row;
+}
 function err(message){host.replaceChildren(el('p',message||'Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить');b.onclick=refresh;host.append(b)}
 function stopProgressPolling(){progressPoller?.stop();progressPoller=null;progressEpisode='';progressSnapshot=null;progressHost=null;progressStatus=null;progressCard=null;progressInitialRevision=null;progressHasInitialAudio=false;progressRefreshButton=null}
 function applyRenderProgress(snapshot){if(!progressHost)return;const formatted=formatRenderProgress(snapshot);progressHost.replaceChildren(el('div',formatted.label,'status'));const track=el('div',undefined,'progress-track');const bar=el('div',undefined,'progress-bar');if(!formatted.indeterminate&&Number.isFinite(formatted.percent)){setProgressBarWidth(bar,formatted.percent);progressHost.setAttribute('aria-valuenow',String(formatted.percent));}else{progressHost.setAttribute('aria-valuenow','');}progressHost.setAttribute('data-indeterminate',formatted.indeterminate?'true':'false');track.append(bar);progressHost.append(track)}
@@ -165,56 +588,55 @@ function startProgressPolling(id,initial,statusLine,data){progressEpisode=id;pro
   applyRenderProgress(progressSnapshot);
   const readyRevisionActive=progressSnapshot?.status==='ready'&&latest.active_revision===latest.revision;
   const readyPlayable=readyRevisionActive&&Boolean(latest.audioUrl);
-  if(progressStatus)progressStatus.textContent=readyRevisionActive?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':latest.active_revision?'Озвучивается · предыдущая версия доступна':'Озвучивается';
+  if(progressHost)progressHost.hidden=readyPlayable;
+  if(progressStatus)progressStatus.textContent=readyRevisionActive?'Готов к прослушиванию':(progressSnapshot?.status==='failed'||progressSnapshot?.stage==='failed')?'Ошибка озвучивания':progressSnapshot?.stage==='unknown'?'Состояние озвучивания уточняется':(progressSnapshot?.status==='queued'||progressSnapshot?.stage==='queued'?'В очереди':'Озвучивается')+(latest.active_revision?' · предыдущая версия доступна':'');
   if(!progressHasInitialAudio&&readyPlayable){void refresh();return}
   const newRevisionReady=progressHasInitialAudio&&readyRevisionActive&&progressInitialRevision!==latest.active_revision;
   if(newRevisionReady&&progressStatus)progressStatus.textContent='Новая версия готова · обновить урок';
   if(newRevisionReady&&progressRefreshButton)progressRefreshButton.hidden=false;
  },
- onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Состояние озвучивания временно недоступно';if(progressHost)progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))},
+ onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Состояние озвучивания временно недоступно';if(progressHost){progressHost.hidden=false;progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))}},
  onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Проверка версии завершена · обновить при необходимости'},
  shouldStop:(latest,snapshot)=>snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'||(latest.status==='ready'&&snapshot==null)
 });}
-async function refresh(){const currentLoad=++pageLoad;globalPlayer.cancelPendingTranscript();host.replaceChildren(el('p','Загрузка…'));try {
+async function refresh(){const currentLoad=++pageLoad;activeEpisodeMenu=null;activeEditorSummary=null;libraryNextOffset=null;libraryPaging.hidden=true;libraryMore.disabled=false;libraryMore.textContent='Показать ещё';libraryPageNotice.textContent='';if(librarySearchTimer!==null){clearTimeout(librarySearchTimer);librarySearchTimer=null}globalPlayer.cancelPendingTranscript();const id=location.hash.substring(1),shouldPlay=pendingLibraryPlay===id;pendingLibraryPlay=null;if(globalPlayer.active&&globalPlayer.active.id!==id){currentView=null;globalPlayer.clear();playerNotice.textContent='';playerNoticeReason=null}if(id){host.className='';host.replaceChildren(el('p','Загрузка…'))}else{host.className='';if(host.children[0]!==libraryHeading)host.replaceChildren(libraryHeading,libraryFilters,libraryResults,libraryPaging);libraryResults.setAttribute('aria-busy','true');libraryResults.replaceChildren(el('p','Загрузка…'))}try {
 stopProgressPolling();
-activeTranscript?.clear();activeTranscript=null;currentView=null;
-const id=location.hash.substring(1);const data=await read(id);
+activeTranscript?.clear();activeTranscript=null;currentView=null;updateDock();
+const data=await read(id,id?'':librarySearch.value.trim(),id?'':selectedCategory,id?'newest':selectedSort);
 if(currentLoad!==pageLoad)return;
-if(!id){host.replaceChildren(el('h2','Моя библиотека'));if(!data.episodes.length)host.append(el('p','Первый подкаст пока готовится.'));
-for(const e of data.episodes){const b=el('button',undefined,'episode');b.append(el('strong',e.title));metadata(e,b);tags(e,b);b.onclick=()=>{location.hash=e.id};host.append(b)}return}
-const back=el('button','← Библиотека');back.onclick=()=>{location.hash=''};const card=el('article',undefined,'card');card.append(el('h2',data.title),el('p',data.description));const statusLine=metadata(data,card);tags(data,card);
+if(!id){const names=data.categories.map(row=>row.category);if(selectedCategory&&!names.includes(selectedCategory))names.push(selectedCategory);categoryTitle.textContent=selectedCategory||'Все категории';categoryOptions.replaceChildren(categoryOption(''),...names.map(categoryOption));libraryNextOffset=data.nextOffset??null;libraryPaging.hidden=libraryNextOffset===null;libraryResults.setAttribute('aria-busy','false');if((librarySearch.value.trim()||selectedCategory)&&!data.episodes.length)libraryResults.replaceChildren(el('p','Ничего не найдено.','status'));else if(!data.episodes.length)libraryResults.replaceChildren(el('p','Первый подкаст пока готовится.'));
+else libraryResults.replaceChildren(...data.episodes.map(libraryRow));if(libraryWarning){libraryPageNotice.textContent=libraryWarning;libraryWarning=''}return}
+if(data.deletionPending){
+ const card=el('article',undefined,'card episode-card');card.append(el('h2','Удаление не завершено'),el('p','Урок скрыт из библиотеки. Повторите действие, чтобы удалить оставшиеся файлы и записи.','status'),permanentDeleteAction(data,currentLoad));host.replaceChildren(card);return;
+}
+const card=el('article',undefined,'card episode-card'),episodeHeading=el('div',undefined,'episode-heading'),episodeActionControls=episodeActions(data,currentLoad);
+episodeHeading.append(el('h2',data.title),episodeActionControls.menu);card.append(episodeHeading,el('p',data.description,'episode-description'));const statusLine=metadata(data,card,false,true);card.append(episodeActionControls.editor);
 progressCard=card;
 const initialProgress=data.render_progress??((data.status==='queued'||data.status==='running')?{revision:data.revision,status:data.status,stage:data.status==='queued'?'queued':'synthesizing',completed_fragments:0,fragment_count:null,progress_version:0}:null);
-if(initialProgress){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');card.append(progressHost);progressSnapshot=mergeRenderProgress(null,initialProgress);applyRenderProgress(progressSnapshot)}
+if(initialProgress){progressSnapshot=mergeRenderProgress(null,initialProgress);if(!(progressSnapshot.status==='ready'&&data.active_revision===data.revision&&data.audioUrl)){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');card.append(progressHost);applyRenderProgress(progressSnapshot)}}
 startProgressPolling(data.id,progressSnapshot,statusLine,data);
-let play=null,retry=null,notice=null;
+let retry=null,notice=null;
 if(data.audioUrl){
  notice=el('p',undefined,'status');notice.hidden=true;notice.setAttribute('role','alert');
- play=el('button','Слушать этот урок');play.type='button';play.onclick=()=>{playerNotice.textContent='';notice.hidden=true;globalPlayer.activate(data)};
- retry=el('button','Обновить урок');progressRefreshButton=retry;retry.hidden=true;retry.onclick=()=>refresh();card.append(play,notice,retry)
+ retry=el('button','Обновить урок');progressRefreshButton=retry;retry.hidden=true;retry.onclick=()=>refresh();card.append(notice,retry)
 }else{const b=el('button','Обновить статус');b.onclick=refresh;card.append(b)}
 const utterances=(data.active_script??data.script).utterances,rows=transcriptBlocks(utterances);
 const readingValidity=rows.map(u=>u.readingAnnotations===undefined?null:validReadingRanges(u));
 const hasFurigana=readingValidity.includes(true);
 let showFurigana=hasFurigana?readFuriganaPreference():false;
 const timeline=transcriptTimeline(data),buttons=new Map();
-const transcript=el('section',undefined,'transcript');const heading=el('h3','Текст урока');heading.id='transcript-title';transcript.setAttribute('aria-labelledby',heading.id);
+const transcript=el('section',undefined,'transcript');const heading=el('h3','Текст урока','visually-hidden');heading.id='transcript-title';transcript.setAttribute('aria-labelledby',heading.id);
 transcript.setAttribute('data-furigana-visible',showFurigana?'true':'false');
 const transcriptHeader=el('div',undefined,'transcript-header');transcriptHeader.append(heading);
 if(hasFurigana){
- const toggle=el('button',showFurigana?'Скрыть фуригану':'Показать фуригану');
- const preferenceNotice=el('span',undefined,'status');
- toggle.type='button';toggle.setAttribute('aria-pressed',String(showFurigana));
- preferenceNotice.setAttribute('role','status');preferenceNotice.setAttribute('aria-live','polite');
- toggle.onclick=()=>{
-  const visible=!showFurigana;
+ furiganaToggle.checked=showFurigana;
+ furiganaNotice.textContent='';
+ furiganaToggle.onchange=()=>{
+  const visible=furiganaToggle.checked;
   showFurigana=visible;
   transcript.setAttribute('data-furigana-visible',String(visible));
-  toggle.textContent=visible?'Скрыть фуригану':'Показать фуригану';
-  toggle.setAttribute('aria-pressed',String(visible));
-  preferenceNotice.textContent=writeFuriganaPreference(visible)?'':'Настройка действует только до закрытия страницы.';
+  furiganaNotice.textContent=writeFuriganaPreference(visible)?'':'Настройка действует только до закрытия страницы.';
  };
- transcriptHeader.append(toggle,preferenceNotice);
 }
 transcript.append(transcriptHeader);
 for(const [index,u] of rows.entries()){
@@ -230,11 +652,19 @@ for(const [index,u] of rows.entries()){
 }
 if(readingValidity.includes(false))transcript.append(el('p','Некоторые чтения фуриганы недоступны; показан исходный текст.','status'));
 const timingNotice=el('p',timeline?'Загрузка данных аудио для навигации…':'Навигация по тексту недоступна для этой версии аудио.','status');transcript.append(timingNotice);
-const resume=el('button','Следить за воспроизведением','resume-follow');resume.hidden=true;card.append(resume,transcript);host.replaceChildren(back,card);
-currentView={data,play,retry,notice,timeline,buttons,resume,timingNotice};bindCurrentTranscript();
-}catch(error){if(currentLoad===pageLoad)err(error.message)}}
+card.append(transcript);host.replaceChildren(card);
+currentView={data,retry,notice,timeline,buttons,timingNotice,hasFurigana,following:true};
+if(data.audioUrl&&(!samePlayer(data)||shouldPlay))globalPlayer.activate(data,{shouldPlay});bindCurrentTranscript();
+}catch(error){if(currentLoad===pageLoad){if(id)err(error.message);else{libraryResults.setAttribute('aria-busy','false');const retry=el('button','Обновить');retry.onclick=refresh;libraryResults.replaceChildren(el('p',error.message||'Не удалось загрузить библиотеку.','status'),retry)}}}}
 window.addEventListener('storage',event=>{
  if(event.key===signOutSignalKey&&event.newValue!==null)loseAuthentication(false);
+ if(event.key==='hibiki.episodeDeleted'&&event.newValue!==null){
+  try{
+   const deleted=JSON.parse(event.newValue),active=globalPlayer.active;
+   if(typeof deleted.id==='string')globalPlayer.forgetEpisode({id:deleted.id});
+   if(active?.id===deleted.id&&location.hash==='#'+deleted.id)location.hash='';
+  }catch{libraryWarning='Не удалось синхронизировать удаление между вкладками.'}
+ }
 });
 window.addEventListener('hashchange',refresh);refresh();
 </script>

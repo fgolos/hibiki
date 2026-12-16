@@ -13,7 +13,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
   constructor(tag){this.tag=tag;this.children=[];this.listeners={}}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
-  setAttribute(){}
+  setAttribute(name,value){this.attributes??={};this.attributes[name]=value}
   addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
   removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
   emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
@@ -30,7 +30,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
  });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
- card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  const player=playerHost.children.find(child=>child.tag==='audio');
  if(!immediate)player.emit('error');
  await new Promise(resolve=>setImmediate(resolve));
@@ -217,37 +217,65 @@ test('navigation seeks, highlights while paused, follows, suspends and cleans up
  const buttons=new Map(timeline.segments.map(segment=>[segment.utteranceId,new Target()]));
  const audio=new Target();Object.assign(audio,{currentTime:0,duration:NaN,paused:true,play(){this.paused=false;this.emit('play');return Promise.resolve()}});
  const window=new Target();Object.assign(window,{innerHeight:500,document:{documentElement:{},body:{}}});
- const resume=new Target(),failures=[];
- const navigation=configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure:reason=>failures.push(reason)});
+ const follow=new Target(),failures=[];
+ const navigation=configureTranscriptNavigation({audio,timeline,buttons,window,follow,onFailure:reason=>failures.push(reason)});
+ assert.equal(follow.disabled,true);
  assert.ok([...buttons.values()].every(button=>button.disabled));
  buttons.get('ru').emit('click');
  assert.equal(audio.currentTime,0);
  audio.duration=5;audio.emit('loadedmetadata');
+ assert.equal(follow.disabled,false);
+ assert.equal(follow.checked,true);
  assert.ok([...buttons.values()].every(button=>!button.disabled));
  buttons.get('ru').emit('click');
  assert.equal(audio.currentTime,1.6);
  assert.equal(buttons.get('ru').attributes['aria-current'],'true');
  assert.deepEqual(buttons.get('ru').scrolls,[{block:'nearest',behavior:'auto'}]);
+ window.emit('keydown',{key:' ',defaultPrevented:true,target:{tagName:'BODY'}});
+ assert.equal(follow.checked,true);
  window.emit('touchmove');
- assert.equal(resume.hidden,false);
+ assert.equal(follow.checked,false);
  audio.currentTime=2;audio.emit('timeupdate');
  assert.equal(buttons.get('ru').attributes['aria-current'],undefined);
  assert.equal(buttons.get('next').attributes['aria-current'],'true');
  assert.equal(buttons.get('next').scrolls.length,0);
- resume.emit('click');
- assert.equal(resume.hidden,true);
+ follow.checked=true;follow.emit('change');
+ assert.equal(follow.checked,true);
  assert.equal(buttons.get('next').scrolls.length,1);
  audio.paused=true;audio.currentTime=1.1;audio.emit('seeking');
  assert.equal(buttons.get('ja').attributes['aria-current'],'true');
  assert.equal(buttons.get('ja').scrolls.length,0);
+ follow.checked=false;follow.emit('change');
+ follow.checked=true;follow.emit('change');
+ assert.equal(buttons.get('ja').scrolls.length,1);
  audio.duration=6;audio.emit('loadedmetadata');
  assert.deepEqual(failures,['timing-unavailable']);
  assert.ok([...buttons.values()].every(button=>button.disabled));
  assert.equal(buttons.get('ja').attributes['aria-current'],undefined);
  window.emit('wheel');
- assert.equal(resume.hidden,true);
+ assert.equal(follow.disabled,true);
  navigation.clear();
  assert.ok(Object.values(window.listeners).every(list=>list.length===0));
+});
+
+test('transcript following keeps the active line above the dock',()=>{
+ class Target {
+  constructor(){this.listeners={};this.scrolls=0}
+  addEventListener(type,handler){(this.listeners[type]??=[]).push(handler)}
+  removeEventListener(){}
+  setAttribute(){}
+  removeAttribute(){}
+  getBoundingClientRect(){return {top:350,bottom:400}}
+  scrollIntoView(){this.scrolls++}
+  emit(type){for(const handler of this.listeners[type]??[])handler({})}
+ }
+ const timeline=transcriptTimeline(timedEpisode()),buttons=new Map(timeline.segments.map(segment=>[segment.utteranceId,new Target()]));
+ const audio=new Target();Object.assign(audio,{currentTime:.2,duration:5,paused:false});
+ const window=new Target();Object.assign(window,{innerHeight:500,document:{documentElement:{},body:{}}});
+ const follow=new Target();
+ const navigation=configureTranscriptNavigation({audio,timeline,buttons,window,follow,visibleBottom:()=>375});
+ assert.equal(buttons.get('ja').scrolls,1);
+ navigation.clear();
 });
 
 test('grouped controls retain both IDs and keep the old timeline until explicit revision refresh',async()=>{
@@ -287,13 +315,14 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1], player=playerHost.children.find(child=>child.tag==='audio');
+ const card=host.children.find(child=>child.tag==='article'), player=playerHost.children.find(child=>child.tag==='audio');
  const transcript=card.children.find(child=>child.className==='transcript');
- const resume=card.children.find(child=>child.textContent==='Следить за воспроизведением');
- assert.ok(resume,'resume control is next to the player, not after the transcript');
- assert.equal(resume.className,'resume-follow');
- assert.ok(card.children.indexOf(resume)<card.children.indexOf(transcript));
- assert.equal(resume.hidden,true);
+ const heading=transcript.children[0].children[0];
+ assert.equal(heading.className,'visually-hidden');
+ assert.equal(heading.textContent,'Текст урока');
+ assert.equal(transcript.attributes['aria-labelledby'],heading.id);
+ const follow=playerHost.children.find(child=>child.className==='player-controls').children[3].children[0];
+ assert.equal(follow.disabled,false);
  const grouped=transcript.children[1];
  assert.deepEqual(grouped.children.map(child=>child.attributes['data-utterance-id']),['ja','ru']);
  assert.equal(grouped.children[0].children[0].tag,'ruby');
@@ -303,9 +332,9 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  assert.equal(player.currentTime,1.6);
  assert.equal(player.paused,false);
  window.emit('wheel');
- assert.equal(resume.hidden,false);
- resume.emit('click');
- assert.equal(resume.hidden,true);
+ assert.equal(follow.checked,false);
+ follow.checked=true;follow.emit('change');
+ assert.equal(follow.checked,true);
  await timers.shift()();
  assert.equal(player.src,'/audio');
  assert.equal(player.currentTime,1.6);
@@ -313,10 +342,9 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.equal(refresh.hidden,false);
  await refresh.onclick();
- const newCard=host.children[1];
- assert.equal(player.src,'/audio');
- assert.equal(player.paused,false);
- newCard.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ const newCard=host.children.find(child=>child.tag==='article');
+ assert.equal(player.src,'/new-audio');
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  assert.equal(player.src,'/new-audio');
 });
 
@@ -337,11 +365,12 @@ class FakeAudio {
 async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
  class Element {
   constructor(tag){
-   this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};
+   this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};this.style={};
    this.hidden=false;this.paused=true;this.ended=false;this.currentTime=0;this.duration=5;this.playCalls=0;
   }
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
+  contains(target){return target===this||this.children.some(child=>child.contains?.(target))}
   setAttribute(name,value){this.attributes[name]=String(value)}
   getAttribute(name){return this.attributes[name]??null}
   removeAttribute(name){delete this.attributes[name];if(name==='src')this._src=''}
@@ -354,6 +383,9 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   pause(){this.paused=true;this.emit('pause')}
   load(){}
   getBoundingClientRect(){return {top:0,bottom:10}}
+  focus(){this.focused=true}
+  showModal(){this.open=true}
+  close(){this.open=false}
   scrollIntoView(){}
  }
  const host=new Element('section'),playerHost=new Element('section'),window=new Element('window');
@@ -375,16 +407,36 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   episodes[id]=timedEpisode();
   Object.assign(episodes[id],{id,title:'Episode '+id.toUpperCase(),status:'ready',categories:[],audioUrl:'/'+id});
  }
- let mode='ok',releasePending;
- const fetch=async path=>{
+ let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],deletedIds=new Set(),hiddenIds=new Set();
+ const fetch=async (path,options={})=>{
+  requests.push(path);
   if(mode==='network')throw Error('offline');
   if(mode==='auth')return {ok:false,status:401};
-  const id=new URL(path,'http://localhost').searchParams.get('id');
-  if(mode==='deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>episodes[id]})});
+  if(options.method==='PATCH'){
+   const data=JSON.parse(options.body);writes.push(data);
+   if(mode==='conflict')return {ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})};
+   Object.assign(episodes[data.id],{title:data.title,description:data.description,categories:data.categories});
+   return {ok:true,json:async()=>({id:data.id,title:data.title,description:data.description,categories:data.categories})};
+  }
+  if(options.method==='DELETE'){
+   const data=JSON.parse(options.body);deletions.push(data);
+   if(mode==='delete-pending'){hiddenIds.add(data.id);return {ok:false,status:502,json:async()=>({error:'Урок скрыт, но не все аудиофайлы удалены. Повторите удаление.',deletionPending:true})}};
+   if(mode==='delete-conflict')return {ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})};
+   deletedIds.add(data.id);return {ok:true,status:200,json:async()=>({id:data.id,deleted:true})};
+  }
+  const params=new URL(path,'http://localhost').searchParams,id=params.get('id'),search=params.get('search')?.toLowerCase()??'',category=params.get('category')??'';
+  const offset=Number(params.get('offset')??0);
+  if(id&&hiddenIds.has(id))return {ok:true,status:200,json:async()=>({id,title:episodes[id].title,deletionPending:true,metadataWritable:true})};
+  const matches=Object.values(episodes).filter(episode=>!deletedIds.has(episode.id)&&(episode.title+' '+episode.description).toLowerCase().includes(search)&&(!category||episode.categories.includes(category)));
+  const library={
+   categories:[...new Set(Object.values(episodes).flatMap(episode=>episode.categories))].sort().map(category=>({category})),
+   episodes:matches.slice(offset,offset+50),nextOffset:matches.length>offset+50?offset+50:null
+  };
+  if(mode==='deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>id?episodes[id]:library})});
   if(mode==='deferred-auth')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:401})});
   if(mode==='deferred-forbidden')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:403})});
   if(mode==='deferred-body')return {ok:true,json:()=>new Promise(resolve=>{releasePending=()=>resolve(episodes[id])})};
-  return {ok:true,json:async()=>id?episodes[id]:{episodes:Object.values(episodes)}};
+  return {ok:Boolean(!id||episodes[id]),status:id&&!episodes[id]?404:200,json:async()=>id?episodes[id]:library};
  };
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
@@ -392,33 +444,363 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
-  window,location,fetch,URL,setTimeout:()=>1,clearTimeout(){},
+  window,location,fetch,URL,setTimeout:(fn,delay)=>{if(delay===250){searchTimers.push(fn);return searchTimers.length}return 1},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const navigate=async hash=>{location.hash=hash;window.emit('hashchange');await new Promise(resolve=>setImmediate(resolve))};
  const card=()=>host.children.find(child=>child.tag==='article');
- const listen=()=>card().children.find(child=>child.textContent==='Слушать этот урок').onclick();
- return {host,playerHost,window,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
-  navigate,card,listen,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
+ const listen=()=>playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
+ return {host,playerHost,window,location,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
+  navigate,card,listen,requests,writes,deletions,searchTimers,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
 
-test('one player survives navigation and switches only on play or transcript activation',async()=>{
+test('metadata editor previews locally without writing, saves on Preview, and preserves playback',async()=>{
+ const page=await globalPlayerPage();await page.navigate('#a');
+ let editor=page.card().children.find(child=>child.className==='metadata-editor'),form=editor.children[0];
+ let title=form.children[0].children[0],description=form.children[1].children[0],categories=form.children[2].children[0];
+ const submit=()=>form.onsubmit({preventDefault(){}});
+ title.value='New title';categories.value='Grammar\nPractice';
+ await submit();
+ assert.equal(page.writes.length,0);
+ assert.match(form.children[4].textContent,/только для чтения/);
+ page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ editor=page.card().children.find(child=>child.className==='metadata-editor');form=editor.children[0];
+ title=form.children[0].children[0];description=form.children[1].children[0];categories=form.children[2].children[0];
+ page.listen();title.value=' New title ';description.value='New description';categories.value='Grammar\nPractice';
+ page.setMode('conflict');await submit();
+ assert.match(form.children[4].textContent,/Урок изменился/);assert.equal(title.value,' New title ');
+ page.setMode('ok');await submit();
+ assert.deepEqual(page.writes.at(-1),{id:'a',title:'New title',description:'New description',categories:['Grammar','Practice'],
+  expected:{title:'Episode A',description:page.episodes.b.description??'',categories:[]}});
+ assert.equal(page.card().children[0].children[0].textContent,'New title');
+ assert.equal(page.audio.paused,false);
+ assert.equal(page.playerHost.children[0].textContent,'New title');
+ assert.equal(page.mediaSession.metadata.title,'New title');
+ assert.equal(page.card().children[0].children[1].children[0].focused,true);
+});
+
+test('metadata editor rejects invalid input and cannot split an existing multiline category',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;
+ page.episodes.a.categories=['existing\ncategory'];await page.navigate('#a');
+ const form=page.card().children.find(child=>child.className==='metadata-editor').children[0];
+ const title=form.children[0].children[0],notice=form.children[4];
+ title.value=' ';await form.onsubmit({preventDefault(){}});
+ assert.match(notice.textContent,/Проверьте название/);
+ title.value='Valid';await form.onsubmit({preventDefault(){}});
+ assert.match(notice.textContent,/переносом строки/);assert.equal(page.writes.length,0);
+});
+
+test('permanent delete requires an explicit danger dialog and clears episode playback state',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
+ const menu=page.card().children[0].children[1],section=menu.children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ assert.equal(menu.children[0].attributes['aria-label'],'Действия с уроком');
+ assert.equal(page.deletions.length,0);assert.match(dialog.children[0].textContent,/навсегда/);assert.match(dialog.children[0].textContent,/аудио/);
+ trigger.onclick();assert.equal(dialog.open,true);dialog.children[2].children[0].onclick();assert.equal(page.deletions.length,0);
+ trigger.onclick();await dialog.children[2].children[1].onclick();
+ assert.equal(page.deletions.length,1);assert.equal(page.deletions[0].expected_title,'Episode A');
+ assert.equal(page.location.hash,'');assert.equal(page.audio.src,'');assert.equal(page.audio.paused,true);
+ assert.equal(page.values.get('hibiki.playbackPositions'),'{}');
+});
+
+test('failed cleanup is explicit, stops playback and offers retry without claiming success',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
+ const section=page.card().children[0].children[1].children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ page.setMode('delete-pending');trigger.onclick();await dialog.children[2].children[1].onclick();
+ assert.equal(page.location.hash,'#a');assert.equal(page.audio.paused,true);
+ assert.equal(page.audio.src,'');
+ const pending=page.card();assert.match(pending.children[1].textContent,/Повторите действие/);
+ assert.equal(pending.children[2].children[0].textContent,'Повторить удаление');
+ assert.equal(page.deletions.length,1);
+ page.setMode('ok');const retry=pending.children[2].children[0],retryDialog=pending.children[2].children[1];
+ retry.onclick();await retryDialog.children[2].children[1].onclick();
+ assert.equal(page.location.hash,'');assert.equal(page.deletions.length,2);
+});
+
+test('local read-only mode previews the deletion warning but disables confirmation',async()=>{
+ const page=await globalPlayerPage();await page.navigate('#a');
+ const section=page.card().children[0].children[1].children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ assert.equal(dialog.children[2].children[1].disabled,true);
+ assert.match(dialog.attributes['aria-description'],/Удаление недоступно/);
+ trigger.onclick();
+ assert.equal(dialog.children[1].textContent,undefined);
+ dialog.children[2].children[1].onclick();
+ assert.equal(page.deletions.length,0);
+});
+
+test('episode title menu opens the editor and dismisses outside or with Escape',async()=>{
+ const page=await globalPlayerPage();await page.navigate('#a');
+ const heading=page.card().children[0],menu=heading.children[1],summary=menu.children[0],edit=menu.children[1].children[0];
+ const editor=page.card().children.find(child=>child.className==='metadata-editor');
+ assert.equal(heading.children[0].textContent,'Episode A');assert.equal(editor.hidden,true);
+ menu.open=true;edit.onclick();
+ assert.equal(menu.open,false);assert.equal(editor.hidden,false);assert.equal(editor.children[0].children[0].children[0].focused,true);
+ editor.children[0].children[3].children[1].onclick();
+ assert.equal(editor.hidden,true);assert.equal(summary.focused,true);
+ menu.open=true;page.window.emit('pointerdown',{target:page.host});assert.equal(menu.open,false);
+ menu.open=true;let prevented=false;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(menu.open,false);assert.equal(prevented,true);assert.equal(summary.focused,true);
+});
+
+test('library retains a visually hidden heading and its episode controls',async()=>{
+ const page=await globalPlayerPage();
+ await page.navigate('');
+ const heading=page.host.children[0];
+ assert.equal(page.host.className,'');
+ assert.equal(heading.tag,'h2');
+ assert.equal(heading.textContent,'Моя библиотека');
+ assert.equal(heading.className,'visually-hidden');
+ assert.equal(page.host.children[1].children[0].children[0].type,'search');
+ assert.equal(page.host.children[2].className,'card library-panel');
+ assert.equal(page.host.children[2].children.filter(child=>child.className==='library-row').length,2);
+ await page.navigate('#a');
+ assert.equal(page.host.className,'');
+});
+
+test('load more appends filtered pages, preserves rows on failure, and stops at the last page',async()=>{
+ const page=await globalPlayerPage();
+ delete page.episodes.b;
+ page.episodes.a.categories=['Grammar'];
+ for(let index=0;index<100;index++)page.episodes['extra'+index]={...page.episodes.a,id:'extra'+index,title:'Episode '+index};
+ await page.navigate('');
+ const search=page.host.children[1].children[0].children[0],[category,sort]=page.host.children[1].children[1].children;
+ search.value='Episode';
+ category.children[1].children[1].children[0].checked=true;category.children[1].children[1].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ sort.children[1].children[2].children[0].checked=true;sort.children[1].children[2].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ const results=page.host.children[2],paging=page.host.children[3],[more,notice]=paging.children,first=results.children[0];
+ assert.equal(results.children.length,50);assert.equal(paging.hidden,false);
+ page.setMode('network');await more.onclick();
+ assert.equal(results.children.length,50);assert.equal(results.children[0],first);
+ assert.match(notice.textContent,/offline/);assert.equal(more.disabled,false);
+ page.setMode('ok');await more.onclick();
+ assert.match(page.requests.at(-1),/search=Episode&category=Grammar&sort=title&offset=50/);
+ assert.equal(results.children.length,100);assert.equal(results.children[0],first);assert.equal(notice.textContent,'');
+ assert.equal(results.children[50].children[0].focused,true);
+ await more.onclick();
+ assert.equal(results.children.length,101);assert.equal(paging.hidden,true);
+ assert.equal(new Set(results.children.map(row=>row.children[0].children[0].textContent)).size,101);
+});
+
+test('pending extra pages cannot duplicate requests or return after navigation, filtering or sign-out',async()=>{
+ for(const action of ['navigation','search','category','sort','sign-out']){
+  const page=await globalPlayerPage();
+  for(let index=0;index<55;index++)page.episodes['extra'+index]={...page.episodes.a,id:'extra'+index};
+  await page.navigate('');
+  const results=page.host.children[2],more=page.host.children[3].children[0];
+  page.setMode('deferred');
+  const pending=more.onclick(),release=page.takePending(),count=page.requests.length;
+  await more.onclick();assert.equal(page.requests.length,count);
+  page.setMode('ok');
+  if(action==='navigation')await page.navigate('#b');
+  if(action==='search'){const search=page.host.children[1].children[0].children[0];search.value='missing';search.oninput()}
+  if(action==='category'||action==='sort'){
+   const menu=page.host.children[1].children[1].children[action==='category'?0:1];
+   const input=menu.children[1].children[action==='category'?0:1].children[0];
+   input.checked=true;input.onchange();
+   await new Promise(resolve=>setImmediate(resolve));
+  }
+  if(action==='sign-out')page.window.emit('storage',{key:'hibiki.signOutSignal',newValue:'signed-out'});
+  release();await pending;
+  if(action==='navigation')assert.equal(page.card().children[0].children[0].textContent,'Episode B');
+  else if(action==='sign-out')assert.match(page.host.children[0].textContent,/Вход завершён/);
+  else assert.equal(results.children.length,50);
+ }
+});
+
+test('typing a new query invalidates an older response before the debounce fires',async()=>{
+ const page=await globalPlayerPage();
+ await page.navigate('');
+ const search=page.host.children[1].children[0].children[0],results=page.host.children[2];
+ page.setMode('deferred');
+ search.value='old';search.oninput();page.searchTimers.shift()();
+ search.value='new';search.oninput();
+ page.releasePending();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(results.children[0].textContent,'Загрузка…');
+ assert.equal(results.attributes['aria-busy'],'true');
+ page.setMode('ok');page.searchTimers.shift()();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(results.children[0].textContent,'Ничего не найдено.');
+ assert.equal(results.attributes['aria-busy'],'false');
+});
+
+test('library search queries titles and descriptions while preserving its query',async()=>{
+ const page=await globalPlayerPage();
+ await page.navigate('');
+ const search=page.host.children[1].children[0].children[0];
+ search.value='episode a';
+ search.oninput();
+ assert.equal(page.searchTimers.length,1);
+ page.searchTimers.shift()();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(page.requests.at(-1),/search=episode%20a/);
+ assert.equal(search.value,'episode a');
+ assert.deepEqual(page.host.children[2].children.map(row=>row.children[0].children[0].textContent),['Episode A']);
+ search.value='missing';
+ search.oninput();
+ page.searchTimers.shift()();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.host.children[2].children[0].textContent,'Ничего не найдено.');
+});
+
+test('search clear refreshes immediately, keeps other filters, and rejects stale results',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.categories=['Grammar'];await page.navigate('');
+ const [wrap,actions]=page.host.children[1].children,[search,clear]=wrap.children,category=actions.children[0];
+ assert.equal(clear.hidden,true);assert.equal(clear.attributes['aria-label'],'Очистить поиск');
+ category.children[1].children[1].children[0].checked=true;category.children[1].children[1].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ page.setMode('deferred');search.value='missing';search.oninput();assert.equal(clear.hidden,false);page.searchTimers.shift()();
+ const release=page.takePending();page.setMode('ok');clear.onclick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(search.value,'');assert.equal(clear.hidden,true);assert.equal(search.focused,true);
+ assert.match(page.requests.at(-1),/category=Grammar/);assert.doesNotMatch(page.requests.at(-1),/search=/);
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(page.host.children[2].children.map(row=>row.children[0].children[0].textContent),['Episode A']);
+ search.value='abc';search.oninput();actions.children[2].onclick();assert.equal(clear.hidden,true);
+});
+
+test('category filter combines with search and keeps all categories available with no matches',async()=>{
+ const page=await globalPlayerPage();
+ page.episodes.a.categories=['Grammar'];page.episodes.b.categories=['Vocabulary'];
+ page.episodes.b.description='Practice grammar';
+ page.listen();page.audio.emit('loadedmetadata');
+ await page.navigate('');
+ const [searchWrap,actions]=page.host.children[1].children,search=searchWrap.children[0],results=page.host.children[2];
+ const category=actions.children[0],summary=category.children[0],options=category.children[1];
+ assert.deepEqual(options.children.map(label=>label.children[0].value),['','Grammar','Vocabulary']);
+ options.children[2].children[0].checked=true;options.children[2].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(summary.children[1].textContent,'Категории');
+ assert.equal(summary.attributes['data-active'],'true');
+ assert.equal(summary.attributes['aria-label'],'Категория: Vocabulary');
+ assert.match(page.requests.at(-1),/category=Vocabulary/);
+ assert.deepEqual(results.children.map(row=>row.children[0].children[0].textContent),['Episode B']);
+ search.value='Episode A';search.oninput();page.searchTimers.shift()();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(page.requests.at(-1),/search=Episode%20A&category=Vocabulary/);
+ assert.equal(results.children[0].textContent,'Ничего не найдено.');
+ assert.deepEqual(options.children.map(label=>label.children[0].value),['','Grammar','Vocabulary']);
+ options.children[0].children[0].checked=true;options.children[0].children[0].onchange();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(results.children[0].children[0].children[0].textContent,'Episode A');
+ await page.navigate('#b');await page.navigate('');
+ assert.equal(search.value,'Episode A');assert.equal(summary.children[0].textContent,'Все категории');
+ assert.equal(page.audio.src,'');assert.equal(page.audio.paused,true);
+});
+
+test('filter reset clears both filters and pending search while library audio stays stopped',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.categories=['Grammar'];page.listen();page.audio.emit('loadedmetadata');
+ await page.navigate('');
+ const [searchWrap,actions]=page.host.children[1].children,search=searchWrap.children[0],[category,sort,reset]=actions.children,options=category.children[1];
+ sort.children[1].children[1].children[0].checked=true;sort.children[1].children[1].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ options.children[1].children[0].checked=true;options.children[1].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ search.value='missing';search.oninput();
+ reset.onclick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(search.value,'');
+ assert.equal(category.children[0].children[0].textContent,'Все категории');
+ assert.equal(category.children[0].attributes['data-active'],'false');
+ assert.equal(category.children[0].attributes['aria-label'],'Категория: Все категории');
+ assert.equal(sort.children[0].children[0].textContent,'Сначала новые');
+ assert.equal(sort.children[0].children[1].textContent,'Новые');
+ assert.equal(reset.attributes['aria-label'],'Сбросить фильтры и сортировку');
+ assert.equal(options.children[0].children[0].checked,true);
+ assert.equal(page.requests.at(-1),'/api/library');
+ assert.equal(page.host.children[2].children.length,2);
+ assert.equal(page.audio.src,'');assert.equal(page.audio.paused,true);
+});
+
+test('category menu closes outside and on Escape without consuming outside actions',async()=>{
+ const page=await globalPlayerPage();await page.navigate('');
+ const category=page.host.children[1].children[1].children[0],summary=category.children[0];
+ category.open=true;page.window.emit('pointerdown',{target:category.children[1]});assert.equal(category.open,true);
+ category.open=true;page.window.emit('pointerdown',{target:page.host.children[2]});assert.equal(category.open,false);
+ let prevented=false;category.open=true;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(category.open,false);assert.equal(prevented,true);assert.equal(summary.focused,true);
+});
+
+test('sorting combines with filters, survives navigation, and dismisses its menu',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.categories=['Grammar'];await page.navigate('');
+ const [searchWrap,actions]=page.host.children[1].children,search=searchWrap.children[0],[category,sort]=actions.children;
+ category.children[1].children[1].children[0].checked=true;category.children[1].children[1].children[0].onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ search.value='Episode';search.oninput();
+ const title=sort.children[1].children[2].children[0];title.checked=true;title.onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(page.requests.at(-1),/search=Episode&category=Grammar&sort=title/);
+ assert.equal(sort.children[0].children[0].textContent,'По названию');
+ assert.equal(sort.children[0].children[1].textContent,'По названию');
+ assert.equal(sort.children[0].attributes['aria-label'],'Порядок уроков: По названию');
+ await page.navigate('#b');await page.navigate('');
+ assert.match(page.requests.at(-1),/sort=title/);
+ sort.open=true;page.window.emit('pointerdown',{target:category});assert.equal(sort.open,false);
+ sort.open=true;let prevented=false;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(sort.open,false);assert.equal(prevented,true);assert.equal(sort.children[0].focused,true);
+});
+
+test('compact library rows retain status and navigation without category pills',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{generated_at:'2026-12-08T09:04:00Z',duration_ms:66550,categories:['Grammar']});
+ Object.assign(page.episodes.b,{status:'failed',active_revision:1,generated_at:'2026-12-07T08:03:00Z',duration_ms:120000,categories:['Vocabulary']});
+ await page.navigate('');
+ const [ready,failed]=page.host.children[2].children.map(row=>row.children[0]);
+ assert.equal(ready.children[0].textContent,'Episode A');
+ assert.equal(ready.children[1].textContent,`${formatGeneratedAt(page.episodes.a.generated_at)} · 1:07`);
+ assert.match(ready.children[1].textContent,/\d{1,2}:\d{2}/);
+ assert.equal(ready.children.length,2);
+ assert.equal(failed.children[1].textContent,`${formatGeneratedAt(page.episodes.b.generated_at)} · 2:00 · Ошибка озвучивания · предыдущая версия доступна`);
+ assert.equal(failed.children.some(child=>child.className==='tag'),false);
+ ready.onclick();
+ assert.equal(page.location.hash,'a');
+ await page.navigate('#a');
+ assert.equal(page.card().children[0].children[0].textContent,'Episode A');
+});
+
+test('failed library episode without audio shows creation date and error together',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.b,{status:'failed',active_revision:null,generated_at:null,duration_ms:null,created_at:'2026-12-07T08:03:00Z'});
+ await page.navigate('');
+ const failed=page.host.children[2].children[1].children[0];
+ assert.equal(failed.children[1].textContent,`${formatGeneratedAt(page.episodes.b.created_at)} · Ошибка озвучивания`);
+ assert.equal(failed.children.length,2);
+});
+
+test('playable episode header keeps navigation and categories without completed progress',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{revision:1,categories:['Grammar','Lesson 26'],description:'Description',
+  render_progress:{revision:1,status:'ready',stage:'ready',progress_version:1}});
+ await page.navigate('#a');
+ const card=page.card();
+ const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
+ assert.match(html,/<a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き<\/a>/);
+ assert.equal(page.host.children.length,1);
+ assert.equal(card.children.find(child=>child.className==='episode-description').textContent,'Description');
+ assert.match(card.children.find(child=>child.className==='meta').textContent,/Grammar · Lesson 26/);
+ assert.equal(card.children.some(child=>child.className==='render-progress'),false);
+});
+
+test('episode navigation stops playback and prepares each lesson paused at its saved position',async()=>{
  const page=await globalPlayerPage(),{audio,playerHost}=page;
  page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
  await page.navigate('');
- assert.equal(audio.paused,false);
- assert.equal(audio.src,'/a');
+ assert.equal(audio.paused,true);
+ assert.equal(audio.src,'');
+ assert.equal(playerHost.hidden,true);
  await page.navigate('#b');
- assert.equal(audio.src,'/a');
- assert.equal(playerHost.children[0].textContent,'Episode A');
- assert.equal(audio.paused,false);
+ assert.equal(audio.src,'/b');
+ assert.equal(playerHost.children[0].textContent,'Episode B');
+ assert.equal(audio.paused,true);
  page.listen();audio.emit('loadedmetadata');
  assert.equal(audio.src,'/b');
+ assert.equal(audio.paused,false);
  assert.equal(playerHost.children[0].textContent,'Episode B');
  audio.currentTime=4;audio.emit('timeupdate');
  await page.navigate('#a');
- assert.equal(audio.src,'/b');
+ assert.equal(audio.src,'/a');
+ assert.equal(audio.paused,true);
  page.listen();audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,2);
  await page.navigate('#b');
@@ -426,7 +808,7 @@ test('one player survives navigation and switches only on play or transcript act
  const plays=audio.playCalls;
  transcript.children[1].children[1].emit('click');
  assert.equal(audio.src,'/b');
- assert.equal(audio.playCalls,plays);
+ assert.equal(audio.playCalls,plays+1);
  audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,1.6);
  assert.equal(audio.playCalls,plays+1);
@@ -434,6 +816,199 @@ test('one player survives navigation and switches only on play or transcript act
  assert.equal(playerHost.children.filter(child=>child.tag==='audio').length,1);
  assert.equal(playerHost.children.find(child=>child.tag==='audio'),audio);
  assert.equal(page.card().children.some(child=>child.textContent==='Слушать этот урок'&&!child.hidden),false);
+});
+
+test('library play resumes partial episodes, row navigation stays paused, and completion clears progress',async()=>{
+ const page=await globalPlayerPage(),{audio}=page;
+ page.episodes.a.duration_ms=5000;page.episodes.b.duration_ms=5000;
+ page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
+ await page.navigate('');
+ let row=page.host.children[2].children[0];
+ assert.match(row.children[1].getAttribute('aria-label'),/^Продолжить:/);
+ assert.equal(row.children[2].getAttribute('aria-valuenow'),'2');
+ assert.equal(row.children[2].children[0].style.width,'40%');
+ assert.equal(row.children[0].tag,'button');assert.equal(row.children[1].tag,'button');
+ row.children[1].onclick();await page.navigate('#a');audio.emit('loadedmetadata');
+ assert.equal(audio.paused,false);assert.equal(audio.currentTime,2);
+ page.window.emit('pagehide');assert.equal(audio.paused,false);
+ audio.ended=true;audio.currentTime=5;audio.emit('ended');
+ await page.navigate('');
+ row=page.host.children[2].children[0];
+ assert.equal(row.children.some(child=>child.className==='episode-progress'),false);
+ assert.match(row.children[1].getAttribute('aria-label'),/^Слушать:/);
+ row.children[0].onclick();await page.navigate('#a');audio.ended=false;audio.emit('loadedmetadata');
+ assert.equal(audio.paused,true);assert.equal(audio.currentTime,0);
+});
+
+test('new playable revisions have no old progress and pending library play cannot leak across navigation',async()=>{
+ const page=await globalPlayerPage(),{audio}=page;
+ page.episodes.a.duration_ms=5000;
+ page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
+ await page.navigate('');
+ page.episodes.a.active_revision=2;await page.navigate('');
+ const row=page.host.children[2].children[0];
+ assert.equal(row.children.some(child=>child.className==='episode-progress'),false);
+ row.children[1].onclick();page.setMode('deferred');await page.navigate('#a');
+ const release=page.takePending();page.setMode('ok');await page.navigate('#b');
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(audio.src,'/b');assert.equal(audio.paused,true);
+ await page.navigate('#a');audio.emit('loadedmetadata');assert.equal(audio.currentTime,0);assert.equal(audio.paused,true);
+});
+
+test('reading controls match the prepared lesson and disappear on the library',async()=>{
+ const page=await globalPlayerPage(),{audio,playerHost,window}=page;
+ page.episodes.a.active_script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
+ await page.navigate('#a');
+ const controls=playerHost.children.find(child=>child.className==='player-controls');
+ const [seek,actions,menu,followLabel]=controls.children;
+ const follow=followLabel.children[0],settings=menu.children[1],speed=settings.children[0],furigana=settings.children[1];
+ assert.equal(playerHost.hidden,false);
+ assert.equal(seek.hidden,false);assert.equal(actions.hidden,false);
+ assert.equal(speed.hidden,false);assert.equal(furigana.hidden,false);
+ assert.equal(follow.getAttribute('role'),'switch');
+ assert.equal(follow.getAttribute('aria-label'),'Автопрокрутка');
+ assert.equal(followLabel.children[2].getAttribute('aria-hidden'),'true');
+ assert.equal(furigana.children[0].getAttribute('role'),'switch');
+ const speedSelect=speed.children[0];
+ speedSelect.value='1.5';speedSelect.onchange();
+ assert.equal(audio.playbackRate,1.5);
+ assert.equal(audio.src,'/a');
+ page.listen();audio.emit('loadedmetadata');
+ assert.equal(follow.disabled,false);assert.equal(follow.checked,true);
+ assert.equal(speed.hidden,false);
+ window.emit('wheel');
+ assert.equal(follow.checked,false);
+ follow.checked=true;follow.emit('change');
+ assert.equal(follow.checked,true);
+ await page.navigate('#b');
+ assert.equal(audio.src,'/b');assert.equal(audio.paused,true);
+ assert.equal(furigana.hidden,true);
+ await page.navigate('');
+ assert.equal(playerHost.hidden,true);assert.equal(followLabel.hidden,true);
+ assert.equal(speed.hidden,true);
+});
+
+test('settings menu closes on an outside pointer without blocking the action',async()=>{
+ const page=await globalPlayerPage(),{playerHost,window}=page;
+ const menu=playerHost.children.find(child=>child.className==='player-controls').children[2];
+ const settings=menu.children[1],speed=settings.children[0].children[0];
+ menu.open=true;
+ window.emit('pointerdown',{target:speed});
+ assert.equal(menu.open,true);
+ let prevented=false;
+ window.emit('pointerdown',{target:page.card(),preventDefault(){prevented=true}});
+ assert.equal(menu.open,false);
+ assert.equal(prevented,false);
+ menu.open=true;
+ window.emit('pointerdown',{target:menu.children[0]});
+ assert.equal(menu.open,true);
+});
+
+test('player dock controls seek and playback without stealing keys from interactive elements',async()=>{
+ const page=await globalPlayerPage(),{audio,playerHost,window}=page;
+ page.listen();audio.emit('loadedmetadata');
+ const controls=playerHost.children.find(child=>child.className==='player-controls');
+ const [elapsed,seek,duration]=controls.children[0].children;
+ const [back,play,forward]=controls.children[1].children;
+ assert.equal(playerHost.hidden,false);
+ assert.equal(playerHost.children[0].getAttribute('href'),'#a');
+ assert.equal(play.getAttribute('aria-label'),'Пауза');
+ assert.equal(play.getAttribute('data-playing'),'true');
+ assert.equal(back.getAttribute('aria-label'),'Назад на 15 секунд');
+ assert.equal(forward.getAttribute('aria-label'),'Вперёд на 15 секунд');
+ assert.equal(seek.disabled,false);
+ assert.equal(duration.textContent,'0:05');
+ audio.currentTime=2;audio.emit('timeupdate');
+ assert.equal(elapsed.textContent,'0:02');
+ assert.equal(seek.getAttribute('aria-valuetext'),'0:02 из 0:05');
+ seek.value='3';seek.oninput();
+ assert.equal(audio.currentTime,3);
+ forward.onclick();assert.equal(audio.currentTime,5);
+ back.onclick();assert.equal(audio.currentTime,0);
+ play.onclick();assert.equal(audio.paused,true);
+ assert.equal(play.getAttribute('aria-label'),'Воспроизвести');
+ assert.equal(play.getAttribute('data-playing'),'false');
+ let prevented=false;
+ window.emit('keydown',{key:' ',target:{tagName:'BODY'},preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(audio.paused,false);
+ prevented=false;
+ window.emit('keydown',{key:'ArrowRight',target:{tagName:'INPUT'},preventDefault(){prevented=true}});
+ assert.equal(prevented,false);assert.equal(audio.currentTime,0);
+ window.emit('keydown',{key:'ArrowRight',target:{tagName:'BODY'},preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(audio.currentTime,5);
+ await page.navigate('');
+ assert.equal(playerHost.hidden,true);
+ assert.equal(audio.paused,true);
+});
+
+test('playback errors clear on confirmed playback without hiding storage warnings',async()=>{
+ const page=await globalPlayerPage(),{audio,playerHost}=page;
+ audio.play=()=>Promise.reject(Object.assign(new Error('blocked'),{name:'NotAllowedError'}));
+ page.listen();
+ await new Promise(resolve=>setImmediate(resolve));
+ const notice=playerHost.children.find(child=>child.tag==='p');
+ assert.match(notice.textContent,/браузер/i);
+ assert.equal(page.card().children.find(child=>child.textContent==='Обновить урок').hidden,true);
+ audio.emit('playing');
+ assert.match(notice.textContent,/браузер/i);
+ audio.paused=false;audio.emit('playing');
+ assert.equal(notice.textContent,'');
+ assert.equal(page.card().children.some(child=>child.textContent==='Слушать этот урок'),false);
+ const storageNotice=playerHost.children.filter(child=>child.tag==='p')[1];
+ page.window.localStorage.setItem=()=>{throw Error('storage blocked')};
+ const speed=playerHost.children.find(child=>child.className==='player-controls').children[2].children[1].children[0].children[0];
+ speed.value='1.5';speed.onchange();
+ assert.match(storageNotice.textContent,/сохранить настройки/);
+ audio.paused=true;audio.play=()=>Promise.reject(Error('failed'));
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(notice.textContent,/Не удалось воспроизвести/);
+ assert.match(storageNotice.textContent,/сохранить настройки/);
+ audio.paused=false;audio.emit('playing');
+ assert.equal(notice.textContent,'');
+ assert.match(storageNotice.textContent,/сохранить настройки/);
+});
+
+test('an earlier play rejection cannot override newer playback, pause or a source switch',async()=>{
+ for(const action of ['play','playing','pause','switch']){
+  const page=await globalPlayerPage(),{audio,playerHost}=page;
+  let rejectFirst;
+  audio.play=()=>new Promise((resolve,reject)=>{rejectFirst=reject});
+  page.listen();
+  const rejectOld=rejectFirst;
+  const controls=playerHost.children.find(child=>child.className==='player-controls');
+  const play=controls.children[1].children[1];
+  if(action==='play'){audio.play=()=>Promise.resolve();play.onclick()}
+  else if(action==='playing'){audio.paused=false;audio.emit('playing')}
+  else if(action==='pause'){audio.paused=false;play.onclick()}
+  else{await page.navigate('#b');audio.play=()=>Promise.resolve();page.listen()}
+  rejectOld(Object.assign(new Error('interrupted'),{name:'AbortError'}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(playerHost.children.find(child=>child.tag==='p').textContent??'','');
+ }
+});
+
+test('a current interrupted play request remains visible as a failure',async()=>{
+ const page=await globalPlayerPage(),{audio,playerHost}=page;
+ audio.play=()=>Promise.reject(Object.assign(new Error('interrupted'),{name:'AbortError'}));
+ page.listen();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(playerHost.children.find(child=>child.tag==='p').textContent,/Не удалось воспроизвести/);
+});
+
+test('transcript playback reports real failures and clears them after playback starts',async()=>{
+ const page=await globalPlayerPage(),{audio}=page;
+ page.listen();audio.emit('loadedmetadata');
+ const transcript=page.card().children.find(child=>child.className==='transcript');
+ const playbackNotice=page.playerHost.children.find(child=>child.tag==='p');
+ audio.play=()=>Promise.reject(Object.assign(new Error('blocked'),{name:'NotAllowedError'}));
+ transcript.children[1].children[0].emit('click');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(playbackNotice.textContent,/браузер/i);
+ audio.emit('loadedmetadata');
+ assert.match(playbackNotice.textContent,/браузер/i);
+ audio.emit('playing');
+ assert.equal(playbackNotice.textContent,'');
 });
 
 test('invalid playable identity is reported even before a global player is active',async()=>{
@@ -448,15 +1023,15 @@ test('invalid playable identity is reported even before a global player is activ
  assert.equal(page.audio.playCalls,0);
 });
 
-test('only confirmed authentication loss stops playback and deletes saved positions',async()=>{
+test('navigation stops playback but only authentication loss deletes saved positions',async()=>{
  const page=await globalPlayerPage(),{audio,values,mediaSession,playerHost}=page;
  page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
  const controls=playerHost.children.find(child=>child.className==='player-controls');
- const speed=controls.children[2].children[0];speed.value='1.5';speed.onchange();
+ const speed=controls.children[2].children[1].children[0].children[0];speed.value='1.5';speed.onchange();
  values.set('hibiki.furiganaVisible','false');
  page.setMode('network');await page.navigate('');
- assert.equal(audio.src,'/a');
- assert.equal(audio.paused,false);
+ assert.equal(audio.src,'');
+ assert.equal(audio.paused,true);
  assert.ok(values.has('hibiki.playbackPositions'));
  page.setMode('auth');await page.navigate('#b');
  assert.equal(audio.src,'');
@@ -500,7 +1075,7 @@ test('confirmed sign-out clears other tabs once, rejects stale responses, and pe
  const first=await globalPlayerPage(shared),second=await globalPlayerPage(shared);
  first.listen();first.audio.emit('loadedmetadata');first.audio.currentTime=2;first.audio.emit('timeupdate');
  await second.navigate('#b');second.listen();second.audio.emit('loadedmetadata');second.audio.currentTime=3;second.audio.emit('timeupdate');
- const speed=first.playerHost.children.find(child=>child.className==='player-controls').children[2].children[0];
+ const speed=first.playerHost.children.find(child=>child.className==='player-controls').children[2].children[1].children[0].children[0];
  speed.value='1.5';speed.onchange();shared.values.set('hibiki.furiganaVisible','false');
  first.setMode('network');await first.navigate('');
  assert.equal(shared.signals,0);
@@ -550,7 +1125,7 @@ for(const mode of ['deferred-auth','deferred-forbidden'])test(`a late ${mode} ca
  page.setMode('ok');await page.navigate('#a');
  page.releasePending();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(page.audio.src,'/a');
- assert.equal(page.audio.paused,false);
+ assert.equal(page.audio.paused,true);
  assert.ok(shared.values.has('hibiki.playbackPositions'));
  assert.equal(shared.signals,0);
 });
@@ -563,7 +1138,7 @@ test('authenticated response headers defeat an older 401 while the response body
  page.setMode('deferred-body');await page.navigate('#a');
  const releaseBody=page.takePending();
  release401();await new Promise(resolve=>setImmediate(resolve));
- assert.equal(page.audio.src,'/a');
+ assert.equal(page.audio.src,'');
  assert.equal(shared.signals,0);
  releaseBody();await new Promise(resolve=>setImmediate(resolve));
  assert.ok(page.card());
@@ -609,6 +1184,7 @@ test('pre-metadata transcript intent is cancelled by pause, navigation or source
  for(const cancel of ['pause','navigation','source-switch','mismatch']){
   const page=await globalPlayerPage(),audio=page.audio;
   audio.duration=NaN;audio.readyState=0;
+  await page.navigate('#a');
   page.listen();
   const transcript=page.card().children.find(child=>child.className==='transcript');
   assert.equal(transcript.children[1].children[1].disabled,false);
@@ -1043,12 +1619,47 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  location.hash='#episode-b';
  hashchange();
  await new Promise(resolve=>setImmediate(resolve));
- host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
  assert.equal(mediaSession.metadata.title,'Episode B');
  resolveFirst();
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(mediaSession.metadata.title,'Episode B');
- assert.equal(host.children[1].children[0].textContent,'Episode B');
+ assert.equal(host.children.find(child=>child.tag==='article').children[0].children[0].textContent,'Episode B');
+});
+
+for(const activeAudio of [false,true]) test(`queued status stays accurate during polling ${activeAudio?'with':'without'} previous audio`,async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(name,value){this.attributes[name]=value}
+  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
+ }
+ const host=new Element('section'),timers=new Map();
+ let nextTimer=0,episodeStatus='queued';
+ const detail=()=>({id:'episode-a',revision:2,status:episodeStatus,active_revision:activeAudio?1:null,
+  title:'Episode A',categories:[],audioUrl:activeAudio?'/audio-v1':null,script:{utterances:[]}});
+ runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
+  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
+   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
+    document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
+    window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
+    fetch:async()=>({ok:true,json:async()=>detail()}),
+    setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
+    clearTimeout(id){timers.delete(id)},
+    helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
+   });
+ await new Promise(resolve=>setImmediate(resolve));
+ const card=host.children.find(child=>child.tag==='article');
+ const status=card.children.find(child=>child.className==='status');
+ const suffix=activeAudio?' · предыдущая версия доступна':'';
+ assert.equal(status.textContent,'В очереди'+suffix);
+ let poll=[...timers.values()][0];timers.clear();await poll();
+ assert.equal(status.textContent,'В очереди'+suffix);
+ episodeStatus='running';
+ poll=[...timers.values()][0];timers.clear();await poll();
+ assert.equal(status.textContent,'Озвучивается'+suffix);
 });
 
 test('running detail without a job starts UI polling without replacing active audio',async()=>{
@@ -1058,6 +1669,7 @@ test('running detail without a job starts UI polling without replacing active au
   replaceChildren(...children){this.children=children}
   setAttribute(name,value){this.attributes[name]=value}
   addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
+  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
  }
  const host=new Element('section');
  let hashchange;
@@ -1130,23 +1742,23 @@ test('initial render exposes the first playable revision without autoplay',async
     helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
- assert.equal(host.children[1].children.some(child=>child.tag==='audio'),false);
+ assert.equal(host.children.find(child=>child.tag==='article').children.some(child=>child.tag==='audio'),false);
  const poll=[...timers.values()][0];
  timers.clear();
  await poll();
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1];
+ const card=host.children.find(child=>child.tag==='article');
  const player=playerHost.children.find(child=>child.tag==='audio');
- assert.equal(player.src,'');
+ assert.equal(player.src,'/audio-v2');
  assert.equal(player.playCalls,0);
  assert.equal(player.paused,true);
- assert.equal(card.children[0].textContent,'Episode rev2');
- assert.equal(mediaSession.metadata,null);
+ assert.equal(card.children[0].children[0].textContent,'Episode rev2');
+ assert.equal(mediaSession.metadata.title,'Episode rev2');
  assert.match(card.children.find(child=>child.className==='meta').textContent,/0:06/);
  assert.match(card.children.find(child=>child.className==='transcript').children[1].children[0].textContent,/準備完了/);
  assert.equal(card.children.some(child=>child.tag==='button'&&child.textContent==='Обновить статус'),false);
  assert.equal(calls,3);
- card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  assert.equal(player.src,'/audio-v2');
  assert.equal(mediaSession.metadata.title,'Episode rev2');
 });
@@ -1195,15 +1807,15 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  timers.clear();
  await poll();
  await new Promise(resolve=>setImmediate(resolve));
- let card=host.children[1];
+ let card=host.children.find(child=>child.tag==='article');
  const refreshStatus=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить статус');
  assert.ok(refreshStatus);
  assert.equal(card.children.some(child=>child.tag==='audio'),false);
  await refreshStatus.onclick();
  await new Promise(resolve=>setImmediate(resolve));
- card=host.children[1];
- assert.equal(players.length,0);
- assert.ok(card.children.some(child=>child.textContent==='Слушать этот урок'));
+ card=host.children.find(child=>child.tag==='article');
+ assert.equal(players.length,1);
+ assert.equal(playerHost.children.find(child=>child.tag==='audio').src,'/audio-v2');
 });
 
 test('revision changes show an explicit refresh action instead of replacing episode audio',async()=>{
@@ -1237,10 +1849,10 @@ test('revision changes show an explicit refresh action instead of replacing epis
     fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
- host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  audioElement.emit('error');
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1];
+ const card=host.children.find(child=>child.tag==='article');
  const notice=playerHost.children.find(child=>child.tag==='p');
  const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.match(notice.textContent,/новая версия/i);
@@ -1295,8 +1907,8 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1];
- card.children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ const card=host.children.find(child=>child.tag==='article');
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  const oldPlayer=players[0];
  assert.equal(oldPlayer.src,'/audio-v2');
  oldPlayer.currentTime=42;
@@ -1304,6 +1916,8 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  oldPlayer.paused=false;
  const initialTranscript=card.children.find(child=>child.className==='transcript');
  assert.match(initialTranscript.children[1].children[0].textContent,/古い版/);
+ const progress=card.children.find(child=>child.className==='render-progress');
+ assert.equal(progress.hidden,false);
  const poll=[...timers.values()][0];
  timers.clear();
  await poll();
@@ -1311,6 +1925,7 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.match(notice.textContent,/новая версия/i);
  assert.equal(refresh.hidden,false);
+ assert.equal(progress.hidden,readyAudioAvailable);
  oldPlayer.emit('loadedmetadata');
  assert.equal(refresh.hidden,false);
  assert.equal(oldPlayer.src,'/audio-v2');
@@ -1319,12 +1934,11 @@ for(const readyAudioAvailable of [true,false]) test(`queued revision activation 
  assert.equal(card.children.find(child=>child.className==='transcript'),initialTranscript);
  if(!readyAudioAvailable)return;
  await refresh.onclick();
- assert.equal(oldPlayer.src,'/audio-v2');
- assert.equal(oldPlayer.currentTime,42);
- assert.equal(oldPlayer.paused,false);
- host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
  assert.equal(oldPlayer.src,'/audio-v3');
- assert.match(host.children[1].children.find(child=>child.className==='transcript').children[1].children[0].textContent,/新しい版/);
+ assert.equal(oldPlayer.currentTime,0);
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
+ assert.equal(oldPlayer.src,'/audio-v3');
+ assert.match(host.children.find(child=>child.tag==='article').children.find(child=>child.className==='transcript').children[1].children[0].textContent,/新しい版/);
 });
 
 test('ready active revision does not offer a redundant refresh action',async()=>{
@@ -1362,8 +1976,9 @@ test('ready active revision does not offer a redundant refresh action',async()=>
  const poll=[...timers.values()][0];
  timers.clear();
  await poll();
- const refresh=host.children[1].children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
+ const refresh=host.children.find(child=>child.tag==='article').children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.equal(refresh.hidden,true);
+ assert.equal(host.children.find(child=>child.tag==='article').children.some(child=>child.className==='render-progress'),false);
 });
 
 for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwrites new player intent or autoplays ${leaveBeforeMetadata?'after leaving':'before metadata'}`,async()=>{
@@ -1404,7 +2019,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
     fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
- host.children[1].children.find(child=>child.textContent==='Слушать этот урок').onclick();
+ playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  const original=players[0];
  assert.ok(original,JSON.stringify(host.children.map(child=>child.textContent)));
  original.currentTime=63;
@@ -1413,7 +2028,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
  original.emit('play');
  original.emit('error');
  await new Promise(resolve=>setImmediate(resolve));
- const card=host.children[1];
+ const card=host.children.find(child=>child.tag==='article');
  const retry=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
  assert.equal(retry.hidden,false);
  await retry.onclick();
@@ -1456,32 +2071,33 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
   },addEventListener(){}
  };
  let response;
- const host=new Element('section');
+ const host=new Element('section'),playerHost=new Element('section');
  const script=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  const helpers={formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds};
  const render=async()=>{
+  playerHost.replaceChildren();
   runInNewContext(script,{
-   document:{querySelector:()=>host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
+   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
    window,location:{hash:'#episode'},fetch:async()=>({ok:true,json:async()=>response}),
    setTimeout:()=>1,clearTimeout(){},helpers
   });
   await new Promise(resolve=>setImmediate(resolve));
-  return host.children.find(child=>child.className==='card');
+  return {card:host.children.find(child=>child.tag==='article'),toggle:playerHost.children.find(child=>child.className==='player-controls').children[2].children[1].children[1]};
  };
  const source='日本語 <img src=x onerror=alert(1)>';
  response={id:'episode',title:'Episode',description:'',categories:[],status:'ready',revision:1,active_revision:1,audioUrl:null,
   script:{utterances:[{id:'ja',locale:'ja-JP',text:source,readingAnnotations:[{start:0,end:3,surface:'日本語',kana:'にほんご'}]}]}};
- let card=await render();
+ let {card,toggle}=await render();
  let transcript=card.children.find(child=>child.className==='transcript');
- let toggle=transcript.children[0].children.find(child=>child.tag==='button');
  const japanese=transcript.children[1].children[0];
  const ruby=japanese.children.find(child=>child.tag==='ruby');
  assert.equal(transcript.getAttribute('data-furigana-visible'),'true');
- assert.equal(toggle.textContent,'Скрыть фуригану');
- assert.equal(toggle.getAttribute('aria-pressed'),'true');
+ assert.equal(toggle.textContent,'Фуригана');
+ assert.equal(toggle.children[0].checked,true);
+ assert.equal(toggle.children[0].getAttribute('role'),'switch');
  assert.equal(ruby.children[0].tag,'rb');
  assert.equal(ruby.children[0].textContent,'日本語');
  assert.equal(ruby.children[1].tag,'rt');
@@ -1489,22 +2105,20 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  assert.equal(japanese.children.some(child=>child.tag==='img'),false);
  assert.equal(japanese.children.at(-1).textContent,' <img src=x onerror=alert(1)>');
  assert.equal(response.script.utterances[0].text,source);
- toggle.onclick();
+ toggle.children[0].checked=false;toggle.children[0].onchange();
  assert.equal(transcript.getAttribute('data-furigana-visible'),'false');
- assert.equal(toggle.getAttribute('aria-pressed'),'false');
- assert.equal(toggle.textContent,'Показать фуригану');
+ assert.equal(toggle.children[0].checked,false);
  assert.equal(values.get('hibiki.furiganaVisible'),'false');
 
- card=await render();
+ ({card,toggle}=await render());
  transcript=card.children.find(child=>child.className==='transcript');
- toggle=transcript.children[0].children.find(child=>child.tag==='button');
  assert.equal(transcript.getAttribute('data-furigana-visible'),'false');
- assert.equal(toggle.textContent,'Показать фуригану');
+ assert.equal(toggle.children[0].checked,false);
 
  response={...response,script:{utterances:[{id:'plain',locale:'ja-JP',text:'古いスクリプト。'}]}};
- card=await render();
+ ({card,toggle}=await render());
  transcript=card.children.find(child=>child.className==='transcript');
- assert.equal(transcript.children[0].children.some(child=>child.tag==='button'),false);
+ assert.equal(toggle.hidden,true);
  assert.equal(transcript.children[1].children[0].textContent,'古いスクリプト。');
 
  const canonical='😀日本語を学ぶ。';
@@ -1522,7 +2136,7 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  ];
  for(const readingAnnotations of malformed){
   response={...response,script:{utterances:[{id:'bad',locale:'ja-JP',text:canonical,readingAnnotations}]}};
-  card=await render();
+  ({card}=await render());
   assert.ok(card,'invalid annotations do not prevent episode display');
   transcript=card.children.find(child=>child.className==='transcript');
   assert.equal(transcript.children[1].children[0].textContent,canonical);

@@ -4,12 +4,13 @@ export function formatDuration(ms) {
   const seconds = Math.round(Number(ms) / 1000);
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
 }
-export function formatGeneratedAt(value) {
+export function formatGeneratedAt(value, {compact=false} = {}) {
   if (!value) return '';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
   return new Intl.DateTimeFormat('ru-RU', {
-    day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'
+    day:'2-digit', month:'short', year:'numeric',
+    ...(!compact && {hour:'2-digit', minute:'2-digit'})
   }).format(date);
 }
 export function mergeRenderProgress(current,incoming) {
@@ -198,19 +199,21 @@ export function transcriptAtTime(timeline,seconds) {
   return timeline.segments.find(segment=>frame>=segment.startFrame&&frame<segment.endFrame)?.utteranceId??null;
 }
 
-export function configureTranscriptNavigation({audio,timeline,buttons,window,resume,onFailure,onReady=()=>{},onPendingActivate}) {
-  let following=true,activeId=null,valid=true,ready=false;
+export function configureTranscriptNavigation({audio,timeline,buttons,window,follow,initialFollowing=true,onFollowingChange=()=>{},onFailure,onReady=()=>{},onPlaybackConfirmed=()=>{},onPendingActivate,visibleBottom=()=>window.innerHeight}) {
+  let following=initialFollowing,activeId=null,valid=true,ready=false,active=true,playRequest=0;
+  follow.checked=following;
+  follow.disabled=true;
   for(const button of buttons.values())button.disabled=typeof onPendingActivate!=='function';
   const listeners=[];
   const listen=(target,type,handler)=>{
     target.addEventListener(type,handler);
     listeners.push(()=>target.removeEventListener(type,handler));
   };
-  const followCurrent=()=>{
+  const followCurrent=(force=false)=>{
     const button=buttons.get(activeId);
-    if(button&&following&&!audio.paused){
+    if(button&&following&&(force||!audio.paused)){
       const rect=button.getBoundingClientRect();
-      if(rect.top<0||rect.bottom>window.innerHeight)button.scrollIntoView({block:'nearest',behavior:'auto'});
+      if(rect.top<0||rect.bottom>visibleBottom())button.scrollIntoView({block:'nearest',behavior:'auto'});
     }
   };
   const highlight=()=>{
@@ -224,16 +227,18 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
       followCurrent();
     }
   };
-  const suspend=()=>{
+  const suspend=event=>{
+    if(event?.target?.closest?.('#player'))return;
     if(!valid||!ready||!following)return;
     following=false;
-    resume.hidden=false;
+    follow.checked=false;
+    onFollowingChange(false);
   };
   const disableTiming=()=>{
     valid=false;
     ready=false;
     for(const button of buttons.values())button.disabled=true;
-    resume.hidden=true;
+    follow.disabled=true;
     highlight();
     onFailure('timing-unavailable');
   };
@@ -244,12 +249,14 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
       disableTiming();
     }else if(valid){
       ready=true;
+      follow.disabled=false;
       for(const button of buttons.values())button.disabled=false;
       onReady();
       highlight();
     }
   };
   const onKey=event=>{
+    if(event.defaultPrevented)return;
     if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(event.key)&&
       !['INPUT','TEXTAREA','SELECT'].includes(event.target?.tagName)&&
       !(event.key===' '&&event.target?.tagName==='BUTTON'))suspend();
@@ -264,36 +271,42 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,res
   listen(audio,'timeupdate',highlight);
   listen(audio,'seeking',highlight);
   listen(audio,'play',()=>{highlight();followCurrent()});
+  listen(audio,'playing',()=>{if(!audio.paused&&!audio.ended){playRequest++;onPlaybackConfirmed()}});
+  listen(audio,'pause',()=>{playRequest++});
   listen(audio,'loadedmetadata',()=>{
     if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(Number.isFinite(audio.duration))checkDuration();
     else disableTiming();
   });
-  listen(resume,'click',()=>{
-    following=true;
-    resume.hidden=true;
+  listen(follow,'change',()=>{
+    following=follow.checked;
+    onFollowingChange(following);
     highlight();
-    followCurrent();
+    if(following)followCurrent(true);
   });
   for(const segment of timeline.segments){
     const button=buttons.get(segment.utteranceId);
     listen(button,'click',()=>{
       if(!valid)return;
-      if(!ready){onPendingActivate?.(segment.startFrame/timeline.sampleRate);return}
+      if(typeof onPendingActivate==='function'){onPendingActivate(segment.startFrame/timeline.sampleRate);return}
+      if(!ready)return;
       try{
         audio.currentTime=segment.startFrame/timeline.sampleRate;
         highlight();
+        const request=++playRequest;
         const playback=audio.play();
-        playback?.catch?.(()=>onFailure('playback-failed'));
-      }catch{
-        onFailure('playback-failed');
+        playback?.catch?.(error=>{if(active&&request===playRequest)onFailure(playbackFailureReason(error))});
+      }catch(error){
+        onFailure(playbackFailureReason(error));
       }
     });
   }
   checkDuration();
   highlight();
-  return {clear(){for(const remove of listeners)remove()}};
+  return {clear(){active=false;playRequest++;for(const remove of listeners)remove()}};
 }
+
+const playbackFailureReason=error=>error?.name==='NotAllowedError'?'playback-blocked':'playback-failed';
 
 export function configureMediaSession({navigator,MediaMetadata,audio,episode,readDetail,onFailure,onPlayRequest=()=>false,onPauseRequest=()=>{},artworkUrl='/hibiki-artwork.svg?v=2'}={}) {
   const mediaSession=navigator?.mediaSession;
@@ -306,6 +319,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   let lastPosition=Number.isFinite(audio.currentTime)?audio.currentTime:0;
   const actionHandlers={};
   let restoreListener=null;
+  let playRequest=0;
 
   if(mediaSession && typeof MediaMetadata==='function'){
     try{
@@ -351,21 +365,25 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     const position=recovery?.position??(Number.isFinite(audio.currentTime)?audio.currentTime:lastPosition);
     seekTo(position+(offset||0));
   };
+  const requestPlay=()=>{
+    if(!active||onPlayRequest())return;
+    if(recovery){recovery.shouldPlay=true;return}
+    const request=++playRequest;
+    const fail=error=>{if(active&&request===playRequest)notifyFailure(playbackFailureReason(error))};
+    try{audio.play?.()?.catch?.(fail)}
+    catch(error){fail(error)}
+  };
+  const requestPause=()=>{
+    if(!active)return;
+    playRequest++;
+    onPauseRequest();
+    if(recovery)recovery.shouldPlay=false;
+    audio.pause?.();
+  };
   if(mediaSession && typeof mediaSession.setActionHandler==='function'){
     Object.assign(actionHandlers,{
-      play:()=>{
-        if(!active)return;
-        if(onPlayRequest())return;
-        if(recovery){recovery.shouldPlay=true;return}
-        try{audio.play?.()?.catch?.(()=>notifyFailure('playback-failed'))}
-        catch{notifyFailure('playback-failed')}
-      },
-      pause:()=>{
-        if(!active)return;
-        onPauseRequest();
-        if(recovery)recovery.shouldPlay=false;
-        audio.pause?.();
-      },
+      play:requestPlay,
+      pause:requestPause,
       seekbackward:details=>seek(-(details?.seekOffset||15)),
       seekforward:details=>seek(details?.seekOffset||15),
       seekto:details=>seekTo(details?.seekTime)
@@ -381,6 +399,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     if(!recovery&&Number.isFinite(audio.currentTime))lastPosition=audio.currentTime;
     setPlaybackPosition();
   };
+  const onPlaying=()=>{if(!audio.paused&&!audio.ended)playRequest++};
   const onPause=()=>{
     if(!active)return;
     if(recovery?.internalPause)recovery.internalPause=false;
@@ -412,6 +431,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   const notifyFailure=reason=>{if(active&&typeof onFailure==='function')onFailure(reason)};
   const onError=async()=>{
     if(!active||renewing)return;
+    playRequest++;
     if(renewalAttempted){
       if(recovery){
         lastPosition=recovery.position;
@@ -470,7 +490,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
         recovery=null;
         lastPosition=pendingRecovery.position;
         setPlaybackPosition();
-        if(shouldPlay)audio.play?.()?.catch?.(()=>notifyFailure('playback-failed'));
+        if(shouldPlay)requestPlay();
       };
       pendingRecovery.restoreListener=restoreListener;
       audio.addEventListener('loadedmetadata',restoreListener,{once:true});
@@ -495,6 +515,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
     }
   };
   audio.addEventListener('play',onPlay);
+  audio.addEventListener('playing',onPlaying);
   audio.addEventListener('pause',onPause);
   audio.addEventListener('seeking',onSeeking);
   audio.addEventListener('timeupdate',onTimeUpdate);
@@ -504,10 +525,12 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
   return {
     seekBy:seek,
     seekTo,
+    requestPlay,requestPause,
     getPosition(){return recovery?.position??audio.currentTime},
     clear({pause=true}={}){
       if(!active)return;
       active=false;
+      playRequest++;
       for(const action of Object.keys(actionHandlers)){
         try{mediaSession.setActionHandler(action,null)}catch{}
       }
@@ -515,7 +538,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
       setPlaybackState('none');
       try{mediaSession?.setPositionState?.()}catch{}
       for(const [event,handler] of [
-        ['play',onPlay],['pause',onPause],['seeking',onSeeking],
+        ['play',onPlay],['playing',onPlaying],['pause',onPause],['seeking',onSeeking],
         ['timeupdate',onTimeUpdate],['loadedmetadata',onLoaded],['ratechange',onRateChange],['error',onError]
       ])audio.removeEventListener(event,handler);
       if(restoreListener)audio.removeEventListener('loadedmetadata',restoreListener);
@@ -532,8 +555,8 @@ const positionStorageKey='hibiki.playbackPositions';
 const speedStorageKey='hibiki.playbackSpeed';
 export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
 
-export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{}}) {
-  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false;
+export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{},onPlaybackConfirmed=()=>{}}) {
+  let active=null,media=null,pendingPosition=null,pendingTranscript=null,completed=false,failed=false,failureReason=null;
   const withStorage=(operation,fallback)=>{
     try{return operation(storage())}
     catch{onFailure('storage-unavailable');return fallback}
@@ -558,6 +581,15 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     if(position===null)delete values[key(episode)];
     else values[key(episode)]=position;
     withStorage(store=>store.setItem(positionStorageKey,JSON.stringify(values)),undefined);
+  };
+  const forgetEpisode=episode=>{
+    if(active?.id===episode?.id)clear();
+    const values=positions();
+    if(!values)return false;
+    for(const storedKey of Object.keys(values)){
+      try{if(JSON.parse(storedKey)?.[0]===episode?.id)delete values[storedKey]}catch{}
+    }
+    return withStorage(store=>{store.setItem(positionStorageKey,JSON.stringify(values));return true},false);
   };
   const save=()=>{
     if(!active||pendingPosition!==null||completed)return;
@@ -584,14 +616,17 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const bounded=position=>Number.isFinite(audio.duration)&&audio.duration>0
     ?Math.min(Math.max(position,0),audio.duration):Math.max(position,0);
   const mediaFailure=reason=>{
-    if(['renewal-failed','revision-changed','playback-failed'].includes(reason))failed=true;
+    if(['renewal-failed','revision-changed','playback-failed','playback-blocked'].includes(reason)){failed=true;failureReason=reason}
     onFailure(reason);
     if(active)onChange(active);
   };
-  const play=()=>{
-    const playing=active;
-    try{audio.play()?.catch?.(()=>{if(active===playing)mediaFailure('playback-failed')})}
-    catch{mediaFailure('playback-failed')}
+  const play=()=>media?.requestPlay();
+  const onPlaying=()=>{
+    if(!active||audio.paused||audio.ended)return;
+    const wasFailed=failed&&failureReason!=='revision-changed';
+    if(wasFailed){failed=false;failureReason=null}
+    onPlaybackConfirmed();
+    if(wasFailed)onChange(active);
   };
   const onLoaded=()=>{
     if(audio.readyState!==undefined&&audio.readyState<1)return;
@@ -624,6 +659,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     save();
   };
   audio.addEventListener('loadedmetadata',onLoaded);
+  audio.addEventListener('playing',onPlaying);
   audio.addEventListener('seeking',onSeeking);
   audio.addEventListener('timeupdate',save);
   audio.addEventListener('pause',onPause);
@@ -642,7 +678,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
       if(timeline&&Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
         onFailure('timing-unavailable');return;
       }
-      if(position!==undefined)media.seekTo(position);
+      if(position!==undefined){pendingPosition=null;media.seekTo(position)}
       if(shouldPlay)play();
       return;
     }
@@ -651,7 +687,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     // Resetting the media element stops the old source without queuing an internal pause.
     media?.clear({pause:false});
     active=episode;
-    completed=false;failed=false;
+    completed=false;failed=false;failureReason=null;
     pendingPosition=position??savedPosition(episode);
     pendingTranscript=timeline&&shouldPlay?timeline:null;
     media=configureMediaSession({navigator,MediaMetadata,audio,episode,
@@ -667,6 +703,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     if(!forgetPositions)save();
     active=null;
     failed=false;
+    failureReason=null;
     pendingPosition=null;
     pendingTranscript=null;
     media?.clear();
@@ -675,10 +712,13 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     onChange(null);
   };
   return {
-    activate,clear,setSpeed,save,cancelPendingTranscript,
+    activate,clear,forgetEpisode,setSpeed,save,cancelPendingTranscript,savedPosition,
     get active(){return active},
     get failed(){return failed},
     get speed(){return speed},
-    seekBy(offset){media?.seekBy(offset)}
+    play(){media?.requestPlay()},
+    pause(){media?.requestPause()},
+    seekBy(offset){media?.seekBy(offset)},
+    seekTo(position){media?.seekTo(position)}
   };
 }

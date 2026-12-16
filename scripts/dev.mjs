@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import lesson from '../examples/first-lesson.mjs';
+import { createDevReload } from './dev-reload.mjs';
+import { listLibraryPage } from '../src/catalog.mjs';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const durationMs = 6000;
@@ -32,7 +34,8 @@ const mockTimeline = {
   })
 };
 
-export function createDevServer({ htmlPath, uiPath } = {}) {
+export function createDevServer({ htmlPath, uiPath, artworkPath } = {}) {
+  const reload = createDevReload({ htmlPath, uiPath, artworkPath });
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control','no-store');
     function send(status, type, body) {
@@ -44,14 +47,36 @@ export function createDevServer({ htmlPath, uiPath } = {}) {
     if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'Local UI is read-only' });
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
-      try { return send(200, 'text/html; charset=utf-8', await readFile(htmlPath ?? new URL('../index.html', import.meta.url))); }
+      try { return send(200, 'text/html; charset=utf-8', await reload.html()); }
       catch { return json(500, { error: 'Unable to read index.html' }); }
     }
+    if (url.pathname === '/__dev/version' || url.pathname === '/__dev/reload.js') {
+      try {
+        return send(200, url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8',
+          url.pathname.endsWith('.js') ? await reload.client() : await reload.version());
+      } catch {
+        return json(500, { error: 'Local reload monitoring unavailable' });
+      }
+    }
     if (url.pathname === '/ui.mjs') return send(200, 'text/javascript; charset=utf-8', await readFile(uiPath ?? new URL('../ui.mjs', import.meta.url)));
-    if (url.pathname === '/hibiki-artwork.svg') return send(200, 'image/svg+xml', await readFile(new URL('../hibiki-artwork.svg', import.meta.url)));
+    if (url.pathname === '/hibiki-artwork.svg') return send(200, 'image/svg+xml', await readFile(artworkPath ?? new URL('../hibiki-artwork.svg', import.meta.url)));
     if (url.pathname === '/api/library') {
       const requested = url.searchParams.get('id');
-      if (!requested) return json(200, { episodes: [metadata] });
+      if (!requested) {
+        const search = url.searchParams.get('search') ?? '';
+        const category = url.searchParams.get('category') ?? '';
+        const sort = url.searchParams.get('sort') ?? 'newest';
+        if (search.length > 160 || category.length > 80 || !['newest', 'oldest', 'title'].includes(sort)) return json(400, { error: 'Invalid search' });
+        const matches = (metadata.title + ' ' + metadata.description).toLocaleLowerCase().includes(search.toLocaleLowerCase()) &&
+          (!category || metadata.categories.includes(category));
+        try {
+          const page = await listLibraryPage({ list: async ({ offset, limit }) => (matches ? [metadata] : []).slice(offset, offset + limit) },
+            { offset: url.searchParams.get('offset') ?? 0 });
+          return json(200, { ...page, categories: metadata.categories.map(category => ({ category, episodes: 1 })) });
+        } catch {
+          return json(400, { error: 'Invalid library offset' });
+        }
+      }
       if (requested !== id) return json(404, { error: 'Episode unavailable' });
       return json(200, { ...metadata, script: lesson, audio_timeline: mockTimeline, audio_timeline_revision:1, audioUrl: '/mock-audio.wav' });
     }

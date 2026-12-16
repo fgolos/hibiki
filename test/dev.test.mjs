@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { createDevServer } from '../scripts/dev.mjs';
 
-async function withServer(run) {
-  const server = createDevServer();
+async function withServer(run, options) {
+  const server = createDevServer(options);
   // Node's fetch blocks certain ports even when the OS assigns them to a local test server.
   let address;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -30,7 +34,23 @@ test('default local server stays offline, read-only, and serves only its mock ep
     assert.equal(list.status, 200);
     const data = await list.json();
     assert.equal(data.episodes.length, 1);
+    assert.equal(data.nextOffset, null);
+    const later = await (await fetch(base + '/api/library?offset=50')).json();
+    assert.deepEqual(later.episodes, []);
+    assert.equal(later.nextOffset, null);
+    assert.equal((await fetch(base + '/api/library?offset=bad')).status, 400);
     assert.equal(data.episodes[0].title.startsWith('LOCAL MOCK'), true);
+    const search = await fetch(base + '/api/library?search=local%20mock');
+    assert.equal((await search.json()).episodes.length, 1);
+    const noMatches = await fetch(base + '/api/library?search=not%20in%20the%20library');
+    assert.deepEqual((await noMatches.json()).episodes, []);
+    assert.equal((await fetch(base + '/api/library?search=' + 'x'.repeat(161))).status, 400);
+    const category = data.categories[0].category;
+    const matchingCategory = await (await fetch(base + '/api/library?search=local%20mock&category=' + encodeURIComponent(category))).json();
+    assert.equal(matchingCategory.episodes.length, 1);
+    const missingCategory = await (await fetch(base + '/api/library?category=missing-category')).json();
+    assert.equal(missingCategory.episodes.length, 0);
+    assert.deepEqual(missingCategory.categories, data.categories);
 
     const detail = await fetch(base + '/api/library?id=00000000-0000-4000-8000-000000000001');
     assert.equal(detail.status, 200);
@@ -60,3 +80,67 @@ test('default local server stays offline, read-only, and serves only its mock ep
     assert.equal(write.status, 405);
   });
 });
+
+test('local reload detects UI edits without modifying the served source', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hibiki-reload-'));
+    const htmlPath = join(directory, 'index.html'), uiPath = join(directory, 'ui.mjs'), artworkPath = join(directory, 'art.svg');
+    try {
+      const original = '<body>fixture</body>';
+      await Promise.all([writeFile(htmlPath, original), writeFile(uiPath, 'first'), writeFile(artworkPath, 'art')]);
+      await withServer(async base => {
+        const html = await (await fetch(base)).text();
+        const version = html.match(/\/__dev\/reload\.js\?v=([a-f0-9]{64})/)[1];
+        assert.equal(await (await fetch(base + '/__dev/version')).text(), version);
+        const client = await (await fetch(base + '/__dev/reload.js')).text();
+        const timers = [];
+        let reloads = 0;
+        runInNewContext(client, {
+          document: { currentScript: { src: `${base}/__dev/reload.js?v=${version}` } },
+          URL, fetch: path => fetch(base + path), location: { reload() { reloads++; } },
+          setTimeout: fn => timers.push(fn), console
+        });
+        await timers.shift()();
+        assert.equal(reloads, 0);
+        assert.equal(await readFile(htmlPath, 'utf8'), original);
+        await writeFile(uiPath, 'second');
+        await timers.shift()();
+        assert.equal(reloads, 1);
+        assert.notEqual(await (await fetch(base + '/__dev/version')).text(), version);
+        const next = await (await fetch(base + '/__dev/version')).text();
+        await writeFile(htmlPath, '<body>updated</body>');
+        assert.notEqual(await (await fetch(base + '/__dev/version')).text(), next);
+        assert.equal((await fetch(base + '/__dev/version', { method: 'POST' })).status, 405);
+        await rm(uiPath);
+        assert.equal((await fetch(base + '/__dev/version')).status, 500);
+      }, { htmlPath, uiPath, artworkPath });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+test('reload client retries errors and reloads only when the UI version changes', async () => {
+    const source = await readFile(new URL('../scripts/dev-reload-client.js', import.meta.url), 'utf8');
+    const initial = 'a'.repeat(64), changed = 'b'.repeat(64);
+    const timers = [], warnings = [], infos = [];
+    let version = initial, fails = false, reloads = 0;
+    runInNewContext(source, {
+      document: { currentScript: { src: `http://localhost/__dev/reload.js?v=${initial}` } },
+      URL, location: { reload() { reloads++; } },
+      fetch: async () => fails ? { ok: false, status: 500 } : { ok: true, text: async () => version },
+      setTimeout: fn => timers.push(fn),
+      console: { warn: (...args) => warnings.push(args), info: (...args) => infos.push(args) }
+    });
+    await timers.shift()();
+    assert.equal(reloads, 0);
+    fails = true;
+    await timers.shift()();
+    await timers.shift()();
+    assert.equal(warnings.length, 1);
+    fails = false;
+    await timers.shift()();
+    assert.equal(infos.length, 1);
+    version = changed;
+    await timers.shift()();
+    assert.equal(reloads, 1);
+    assert.equal(timers.length, 0);
+  });
