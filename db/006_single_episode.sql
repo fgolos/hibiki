@@ -71,6 +71,7 @@ ALTER TABLE episodes
   ADD COLUMN audio_sha256 text CHECK (audio_sha256 IS NULL OR audio_sha256 ~ '^[0-9a-f]{64}$'),
   ADD COLUMN audio_timeline jsonb CHECK (audio_timeline IS NULL OR jsonb_typeof(audio_timeline)='object'),
   ADD COLUMN generated_at timestamptz,
+  ADD COLUMN legacy_resume_key text,
   ADD COLUMN error_code text,
   ADD COLUMN legacy_retained boolean NOT NULL DEFAULT false,
   ADD CONSTRAINT episode_script_required CHECK (status='recovery_required' OR script IS NOT NULL),
@@ -92,6 +93,9 @@ UPDATE episodes e SET script=r.script, status='ready', audio_key=r.audio_key,
 FROM legacy_episode_revisions r, pg_temp.hibiki_verified_artifacts v
 WHERE r.episode_id=e.id AND r.revision=e.legacy_active_revision
   AND r.status='ready' AND v.episode_id=e.id;
+
+UPDATE episodes e SET legacy_resume_key='["'||e.id::text||'",'||e.legacy_active_revision::text||']'
+WHERE e.status='ready' AND e.legacy_active_revision IS NOT NULL;
 
 CREATE TABLE render_jobs (
   id uuid CONSTRAINT current_render_jobs_pk PRIMARY KEY,
@@ -123,7 +127,10 @@ CREATE UNIQUE INDEX current_render_jobs_one_unresolved ON render_jobs ((true))
 CREATE FUNCTION protect_published_episode_content() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.status='ready' AND (NEW.status<>'ready' OR NEW.script IS DISTINCT FROM OLD.script
-    OR NEW.audio_timeline IS DISTINCT FROM OLD.audio_timeline) THEN
+    OR NEW.audio_timeline IS DISTINCT FROM OLD.audio_timeline
+    OR NEW.audio_key IS DISTINCT FROM OLD.audio_key
+    OR NEW.audio_sha256 IS DISTINCT FROM OLD.audio_sha256
+    OR NEW.duration_ms IS DISTINCT FROM OLD.duration_ms) THEN
     RAISE EXCEPTION 'Published episode content is immutable';
   END IF;
   RETURN NEW;

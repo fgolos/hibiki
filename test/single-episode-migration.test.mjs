@@ -49,6 +49,7 @@ test('migration copies only the verified active ready row and quarantines unpubl
     assert.equal(Number(active.duration_ms),1234);
     assert.equal(active.audio_sha256,digest);
     assert.deepEqual(active.audio_timeline,{version:1,audioSha256:digest,segments:[]});
+    assert.equal(active.legacy_resume_key,JSON.stringify([ready,1]));
     assert.equal(new Date(active.created_at).toISOString(),'2026-01-01T00:00:00.000Z');
     assert.equal(new Date(active.updated_at).toISOString(),'2026-01-02T00:00:00.000Z');
     assert.equal(new Date(active.generated_at).toISOString(),'2026-01-05T00:00:00.000Z');
@@ -59,6 +60,9 @@ test('migration copies only the verified active ready row and quarantines unpubl
     await assert.rejects(db.query(`UPDATE episodes SET script='{"version":1}' WHERE id=$1`,[ready]),/immutable/);
     await assert.rejects(db.query(`UPDATE episodes SET status='failed' WHERE id=$1`,[ready]),/immutable/);
     await assert.rejects(db.query(`UPDATE episodes SET audio_timeline=NULL WHERE id=$1`,[ready]),/immutable/);
+    await assert.rejects(db.query(`UPDATE episodes SET audio_key='episodes/changed/00000000-0000-4000-8000-000000000001.wav' WHERE id=$1`,[ready]),/immutable/);
+    await assert.rejects(db.query(`UPDATE episodes SET audio_sha256='${'b'.repeat(64)}' WHERE id=$1`,[ready]),/immutable/);
+    await assert.rejects(db.query(`UPDATE episodes SET duration_ms=1235 WHERE id=$1`,[ready]),/immutable/);
   }finally{await db.close()}
 });
 

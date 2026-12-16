@@ -199,6 +199,9 @@ test('real PostgreSQL lifecycle interleavings on an isolated local target',{skip
     VALUES ($1::uuid,'Fixture',$1::text,$2::jsonb,'ready',$3,1000,$4,now())`,
     [id,JSON.stringify(script),`episodes/${id}/${randomUUID()}.wav`,'a'.repeat(64)]);
    await assert.rejects(admin.query(`UPDATE episodes SET script='{}'::jsonb WHERE id=$1`,[id]),/immutable/);
+    await assert.rejects(admin.query(`UPDATE episodes SET audio_key='episodes/${id}/${randomUUID()}.wav' WHERE id=$1`,[id]),/immutable/);
+    await assert.rejects(admin.query(`UPDATE episodes SET audio_sha256=$2 WHERE id=$1`,[id,'b'.repeat(64)]),/immutable/);
+    await assert.rejects(admin.query(`UPDATE episodes SET duration_ms=2000 WHERE id=$1`,[id]),/immutable/);
    await admin.query(`UPDATE episodes SET title='Renamed' WHERE id=$1`,[id]);
    assert.equal((await admin.query('SELECT title FROM episodes WHERE id=$1',[id])).rows[0].title,'Renamed');
   });

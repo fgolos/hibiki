@@ -1204,16 +1204,32 @@ for(const ordering of ['synchronous','queued'])test(`${ordering} source reset ev
  assert.equal(saved["b"],17);
 });
 
-test('resume migration selects only the historical active position and preserves old entries',()=>{
+test('resume migration is verified and cannot restore a completed legacy position after reopening',()=>{
  const legacy=JSON.stringify(['a',2]),newer=JSON.stringify(['a',3]);
  const values=new Map([['hibiki.playbackPositions',JSON.stringify({[legacy]:17,[newer]:42})]]);
  const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- player.activate({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a',legacy_resume_key:legacy});
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a',legacy_resume_key:legacy};
+ player.activate(episode);
  audio.duration=100;audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,17);
- assert.deepEqual(JSON.parse(values.get('hibiki.playbackPositions')),{[legacy]:17,[newer]:42,a:17});
+ const migrationKey=JSON.stringify(['a','legacy-resume-imported']);
+ assert.deepEqual(JSON.parse(values.get('hibiki.playbackPositions')),{[legacy]:17,[newer]:42,a:17,[migrationKey]:true});
+ audio.currentTime=100;audio.ended=true;audio.emit('ended');
+ let saved=JSON.parse(values.get('hibiki.playbackPositions'));
+ assert.equal(Object.hasOwn(saved,'a'),false);
+ assert.equal(saved[legacy],17);
+ assert.equal(saved[migrationKey],true);
+ player.clear();
+ audio.ended=false;
+ player.activate(episode,{shouldPlay:false});
+ audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,0);
+ saved=JSON.parse(values.get('hibiki.playbackPositions'));
+ assert.equal(saved[legacy],17);
+ assert.equal(saved[migrationKey],true);
+ assert.equal(Object.hasOwn(saved,'a'),false);
 });
 
 test('same-episode transcript activation waits for valid metadata',()=>{

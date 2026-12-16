@@ -45,8 +45,7 @@ export function catalog(sql) {
         SELECT e.id,e.title,e.description,e.categories,e.created_at,
                CASE WHEN j.stage='unknown' THEN 'unknown' ELSE e.status END AS status,
                e.duration_ms,e.generated_at,
-               CASE WHEN e.status='ready' AND e.legacy_active_revision IS NOT NULL
-                 THEN '["'||e.id::text||'",'||e.legacy_active_revision::text||']' END AS legacy_resume_key
+               e.legacy_resume_key
         FROM episodes e LEFT JOIN render_jobs j ON j.episode_id=e.id
         WHERE e.deleted_at IS NULL
           AND (${search} = '' OR position(lower(${search}) in lower(e.title || ' ' || e.description)) > 0)
@@ -65,8 +64,7 @@ export function catalog(sql) {
         SELECT e.id,e.title,e.description,e.categories,e.created_at,e.updated_at,e.script,e.script_token,
           CASE WHEN j.stage='unknown' THEN 'unknown' ELSE e.status END AS status,
           e.error_code,e.audio_key,e.duration_ms,e.audio_sha256,e.audio_timeline,e.generated_at,
-          CASE WHEN e.status='ready' AND e.legacy_active_revision IS NOT NULL
-            THEN '["'||e.id::text||'",'||e.legacy_active_revision::text||']' END AS legacy_resume_key,
+          e.legacy_resume_key,
           CASE WHEN j.id IS NOT NULL THEN jsonb_build_object(
             'job_id',j.id,'status',j.status,'stage',j.stage,
             'completed_fragments',j.completed_fragments,'fragment_count',j.fragment_count,

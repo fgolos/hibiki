@@ -13,12 +13,12 @@ const audio=`episodes/${id}/${job}.wav`;
 const keys=[audio,`render-parts/${id}/${job}/0.wav`,`render-parts/${id}/${job}/0.json`,
   `render-evidence/${id}/${job}/0.bin`,`render-evidence/${id}/${job}/0.json`];
 
-async function setup({running=false,retained=false}={}){
+async function setup({running=false,retained=false,audioKey=audio}={}){
  const fixture=await setupSingleEpisodeDb(),{sql}=fixture;
  const status=running?'running':'ready';
  await sql`INSERT INTO episodes(id,title,idempotency_key,script,status,audio_key,duration_ms,audio_sha256,generated_at,legacy_retained)
    VALUES (${id}::uuid,'Lesson','delete-fixture',${JSON.stringify(script)}::jsonb,${status},
-     ${running?null:audio},${running?null:1000},${running?null:'a'.repeat(64)},${running?null:new Date().toISOString()},${retained})`;
+     ${running?null:audioKey},${running?null:1000},${running?null:'a'.repeat(64)},${running?null:new Date().toISOString()},${retained})`;
  await sql`INSERT INTO render_jobs(id,episode_id,script_hash,plan_fingerprint,profile,fragment_count,batch_count,transport,status,stage,cleanup_pending)
    VALUES (${job}::uuid,${id}::uuid,'hash','plan','profile',1,1,'speech-sdk',${status},${running?'synthesizing':'ready'},true)`;
  return fixture;
@@ -86,9 +86,8 @@ test('retained legacy data blocks deletion until independently verified cleanup 
 });
 
 test('invalid published object metadata fails before hiding the episode',async()=>{
- const {db,sql}=await setup();let calls=0;
+ const {db,sql}=await setup({audioKey:'unexpected/key.wav'});let calls=0;
  try{
-  await sql`UPDATE episodes SET audio_key='unexpected/key.wav' WHERE id=${id}::uuid`;
   await assert.rejects(permanentlyDeleteEpisode(sql,{async delete(){calls++}},{id,expectedTitle:'Lesson'}),/metadata is invalid/);
   assert.equal(calls,0);
   assert.equal((await sql`SELECT deleted_at FROM episodes WHERE id=${id}::uuid`)[0].deleted_at,null);

@@ -523,6 +523,7 @@ export function configureMediaSession({navigator,MediaMetadata,audio,episode,rea
 
 const positionStorageKey='hibiki.playbackPositions';
 const speedStorageKey='hibiki.playbackSpeed';
+const legacyPositionImportedKey=episode=>JSON.stringify([episode.id,'legacy-resume-imported']);
 export const playbackSpeeds=Object.freeze([0.75,1,1.25,1.5,2]);
 
 export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,readDetail,onChange=()=>{},onFailure=()=>{},onPlaybackConfirmed=()=>{}}) {
@@ -543,15 +544,27 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
     const values=positions();
     if(!values)return 0;
     let value=values[key(episode)];
-    if(value===undefined&&typeof episode.legacy_resume_key==='string'){
+    const migrationKey=legacyPositionImportedKey(episode);
+    if(value===undefined&&values[migrationKey]!==true&&typeof episode.legacy_resume_key==='string'){
       let legacy;
       try{legacy=JSON.parse(episode.legacy_resume_key)}catch{onFailure('storage-unavailable');return 0}
       if(Array.isArray(legacy)&&legacy.length===2&&legacy[0]===episode.id&&
         Number.isSafeInteger(legacy[1])&&legacy[1]>0){
         value=values[episode.legacy_resume_key];
-        if(Number.isFinite(value)&&value>=0){
-          values[key(episode)]=value;
-          withStorage(store=>store.setItem(positionStorageKey,JSON.stringify(values)),undefined);
+        if(value===undefined||(Number.isFinite(value)&&value>=0)){
+          if(value!==undefined)values[key(episode)]=value;
+          values[migrationKey]=true;
+          const verified=withStorage(store=>{
+            store.setItem(positionStorageKey,JSON.stringify(values));
+            const persisted=JSON.parse(store.getItem(positionStorageKey));
+            if(persisted?.[migrationKey]!==true||
+              (value!==undefined&&persisted?.[key(episode)]!==value))throw new Error('Resume migration was not persisted');
+            return true;
+          },false);
+          if(!verified){
+            delete values[migrationKey];
+            if(value!==undefined)delete values[key(episode)];
+          }
         }
       }
     }
@@ -562,7 +575,10 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const writePosition=(episode,position)=>{
     const values=positions();
     if(!values)return;
-    if(position===null)delete values[key(episode)];
+    if(position===null){
+      delete values[key(episode)];
+      if(typeof episode.legacy_resume_key==='string')values[legacyPositionImportedKey(episode)]=true;
+    }
     else values[key(episode)]=position;
     withStorage(store=>store.setItem(positionStorageKey,JSON.stringify(values)),undefined);
   };

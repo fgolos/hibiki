@@ -88,6 +88,9 @@ and migration must share that session.
 5. Before unfreezing, compare every episode against the protected inventory:
    ID, idempotency key, metadata, creation/update/generation timestamps, exact
    script and timeline JSON, audio key, frame-derived duration and SHA-256.
+   Verify `legacy_resume_key` preserves the exact active-playable browser
+   position key for ready episodes; the application must not query
+   `legacy_active_revision`.
    Reconcile ready and quarantine counts and retained legacy rows. Verify
    references and bytes again through approved read-only access. Confirm the
    coordinated app build understands the new schema, authenticated MCP and
@@ -111,7 +114,10 @@ Legacy schema removal and object cleanup are separate, explicitly approved
 operations after the validation window. Derive and review a precise manifest,
 verify references and object identity immediately before bounded idempotent
 deletes, and retain the export and failure record. Never delete by prefix or
-combine object deletion with database migration.
+combine object deletion with database migration. The `legacy_resume_key`
+compatibility value is copied onto the episode during migration, so removing
+`legacy_active_revision` and the retained revision tables does not break
+playback-position import.
 
 While migrated episodes retain legacy data, permanent deletion must be rejected
 before any database or storage mutation, with an actionable explanation. No

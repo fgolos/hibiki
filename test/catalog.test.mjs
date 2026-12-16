@@ -41,6 +41,8 @@ test('list and detail read the single episode and current job',async()=>{
     assert.match(query,/e\.duration_ms/);
     assert.match(query,/e\.generated_at/);
     assert.doesNotMatch(query,/episode_revisions/);
+    assert.doesNotMatch(query,/legacy_active_revision/);
+    assert.match(query,/e\.legacy_resume_key/);
   }
   assert.match(calls[1],/e\.audio_timeline/);
   assert.match(calls[1],/jsonb_build_object/);
@@ -86,13 +88,13 @@ test('sorting is deterministic and applied before pagination with combined filte
   const db=new PGlite();
   try{
     await db.exec(`
-      CREATE TABLE episodes(id uuid PRIMARY KEY,title text,description text,categories text[],created_at timestamptz,legacy_active_revision int,deleted_at timestamptz,status text DEFAULT 'ready',duration_ms int DEFAULT 1000,generated_at timestamptz);
+      CREATE TABLE episodes(id uuid PRIMARY KEY,title text,description text,categories text[],created_at timestamptz,legacy_resume_key text,deleted_at timestamptz,status text DEFAULT 'ready',duration_ms int DEFAULT 1000,generated_at timestamptz);
       CREATE TABLE render_jobs(episode_id uuid,stage text);
       INSERT INTO episodes VALUES
-        ('00000000-0000-4000-8000-000000000001','Zebra','practice',ARRAY['Grammar'],'2026-01-01',1,NULL,'ready',1000,'2026-01-01'),
-        ('00000000-0000-4000-8000-000000000002','Alpha','practice',ARRAY['Grammar'],'2026-02-01',1,NULL,'ready',1000,'2026-02-01'),
-        ('00000000-0000-4000-8000-000000000003','Alpha','practice',ARRAY['Grammar'],'2026-02-01',1,NULL,'ready',1000,'2026-02-01'),
-        ('00000000-0000-4000-8000-000000000004','Other','practice',ARRAY['Other'],'2026-03-01',1,NULL,'ready',1000,'2026-03-01');
+        ('00000000-0000-4000-8000-000000000001','Zebra','practice',ARRAY['Grammar'],'2026-01-01',NULL,NULL,'ready',1000,'2026-01-01'),
+        ('00000000-0000-4000-8000-000000000002','Alpha','practice',ARRAY['Grammar'],'2026-02-01',NULL,NULL,'ready',1000,'2026-02-01'),
+        ('00000000-0000-4000-8000-000000000003','Alpha','practice',ARRAY['Grammar'],'2026-02-01',NULL,NULL,'ready',1000,'2026-02-01'),
+        ('00000000-0000-4000-8000-000000000004','Other','practice',ARRAY['Other'],'2026-03-01',NULL,NULL,'ready',1000,'2026-03-01');
     `);
     const c=catalog(async(parts,...values)=>{
       const query=parts.reduce((text,part,index)=>text+(index?'$'+index:'')+part,'');
