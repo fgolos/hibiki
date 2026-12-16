@@ -1,0 +1,296 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createServer, request } from 'node:http';
+import { createLocalHandler } from '../scripts/local-web.mjs';
+import { acquireLocalLock, localPaths, readLocalState, writeLocalState } from '../scripts/local-database.mjs';
+import { assertSourceUnchanged, sourceConfig, stageAudio } from '../scripts/local-mirror.mjs';
+import { manifestFingerprint, readSnapshotManifest, snapshotAssetsFromDatabase, verifyAudio } from '../scripts/local-snapshot.mjs';
+import { createLocalAudioStore } from '../src/local-storage.mjs';
+import { renderSimulatedTts } from '../src/local-tts.mjs';
+import { pcmWav, readWav } from '../src/wav.mjs';
+import { transcriptAtTime, transcriptTimeline } from '../ui.mjs';
+
+const id = '00000000-0000-4000-8000-000000000001';
+const digest = 'a'.repeat(64);
+
+function localRequest(url, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const requestHeaders = { connection: 'close', ...headers };
+    if (body !== undefined) requestHeaders['content-length'] = Buffer.byteLength(body);
+    const req = request(url, { method, headers: requestHeaders }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve(new Response(Buffer.concat(chunks), {
+        status: res.statusCode, headers: res.headers
+      })));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+async function withOfflineServer(run) {
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-web-'));
+  const audioRoot = join(directory, 'audio');
+  const store = createLocalAudioStore(audioRoot);
+  const key = `episodes/${id}/audio.wav`;
+  const bytes = pcmWav(Buffer.alloc(48000), 24000, 1);
+  const audioDigest = createHash('sha256').update(bytes).digest('hex');
+  await store.put(key, bytes);
+  const calls = [];
+  const backend = {
+    mode: 'offline',
+    async list() { return { episodes: [], nextOffset: null }; },
+    async listCategories() { return []; },
+    async get(value) {
+      return value === id ? {
+        id, title: 'Local lesson', status: 'ready', audio_key: key,
+        audio_sha256: audioDigest, duration_ms: 1000
+      } : null;
+    },
+    async getDeleted() { return null; },
+    audioPath: episode => store.filePath(episode.audio_key),
+    async updateMetadata(body) { calls.push(['patch', body]); return { id, title: body.title }; },
+    async deleteEpisode(body) { calls.push(['delete', body]); return { id, deleted: true }; },
+    async createEpisode(body) { calls.push(['create', body]); return { id, status: 'draft' }; },
+    async simulateRender(body) { calls.push(['render', body]); return { id, status: 'ready', simulated: true }; }
+  };
+  let upstreamCalls = 0;
+  let handler;
+  const server = createServer((req, res) => handler(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const address = '192.168.1.20';
+  const host = `${address}:${port}`;
+  const headers = { host };
+  handler = createLocalHandler({
+    address, port, backend,
+    fetchImpl: async () => { upstreamCalls++; throw new Error('offline mode must not fetch'); }
+  });
+  try {
+    await run({ base: `http://127.0.0.1:${port}`, host, port, headers, calls, audioDigest,
+      upstreamCalls: () => upstreamCalls });
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test('offline local HTTP enables guarded writes and serves verified local audio ranges', async () => {
+  await withOfflineServer(async ({ base, host, headers, calls, audioDigest, upstreamCalls }) => {
+    const listing = await (await localRequest(`${base}/api/library`, { headers })).json();
+    assert.equal(listing.localDevelopment, true);
+    const detail = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
+    assert.equal(detail.metadataWritable, true);
+    assert.equal(detail.localDevelopment, true);
+    assert.equal(detail.audio_key, undefined);
+    assert.equal(detail.audioUrl, `/api/audio?id=${id}&sha256=${audioDigest}`);
+
+    const audio = await localRequest(base + detail.audioUrl, {
+      headers: { ...headers, range: 'bytes=44-51' }
+    });
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get('content-range'), 'bytes 44-51/48044');
+    assert.equal((await audio.arrayBuffer()).byteLength, 8);
+    const invalid = await localRequest(base + detail.audioUrl, {
+      headers: { ...headers, range: 'bytes=999999-' }
+    });
+    assert.equal(invalid.status, 416);
+    const head = await localRequest(base + detail.audioUrl, { method: 'HEAD', headers });
+    assert.equal(head.status, 200);
+    assert.equal(Number(head.headers.get('content-length')), 48044);
+    assert.equal(upstreamCalls(), 0);
+
+    const body = JSON.stringify({ id, title: 'Edited locally' });
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body
+    })).status, 403);
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'PATCH', headers: { ...headers, origin: 'https://other.example', 'content-type': 'application/json' }, body
+    })).status, 403);
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'PATCH', headers: { ...headers, origin: `https://${host}`, 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }, body
+    })).status, 403);
+
+    const origin = `https://${host}`;
+    const writeHeaders = { ...headers, origin, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' };
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'PATCH', headers: writeHeaders, body
+    })).status, 200);
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'POST', headers: writeHeaders,
+      body: JSON.stringify({ script: {}, idempotency_key: 'fixture' })
+    })).status, 201);
+    assert.equal((await localRequest(base + '/api/local/render', {
+      method: 'POST', headers: writeHeaders, body: JSON.stringify({ id })
+    })).status, 200);
+    const deleted = await localRequest(base + '/api/library', {
+      method: 'DELETE', headers: writeHeaders,
+      body: JSON.stringify({ id, expected_title: 'Local lesson' })
+    });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(calls.map(call => call[0]), ['patch', 'create', 'render', 'delete']);
+    assert.equal(upstreamCalls(), 0);
+  });
+});
+
+test('loopback local URL accepts writes only with its own origin', async () => {
+  await withOfflineServer(async ({ base, port, calls }) => {
+    const origin = `https://127.0.0.1:${port}`;
+    const response = await localRequest(base + '/api/library', {
+      method: 'PATCH',
+      headers: { host: `127.0.0.1:${port}`, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ id, title: 'Loopback edit' })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('local audio storage keeps mutable work separate from the verified cache', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-store-'));
+  try {
+    const key = 'private/remote/object.wav';
+    const bytes = pcmWav(Buffer.alloc(48000), 24000, 1);
+    const verified = createLocalAudioStore(join(directory, 'verified'));
+    const working = createLocalAudioStore(join(directory, 'working'));
+    await verified.put(key, bytes);
+    await working.put(key, bytes);
+    assert.doesNotMatch(working.filePath(key), /private|remote|object/);
+    await working.delete(key);
+    assert.deepEqual(await verified.get(key), bytes);
+    await assert.rejects(working.get(key), { code: 'ENOENT' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('simulated TTS returns valid local-only WAV audio', async () => {
+  const script = { utterances: [
+    { id: 'cue', expectedAnswerId: 'answer', pauseAfterMs: 100, responseCueBeforePause: true },
+    { id: 'answer', pauseAfterMs: 200 },
+    { id: 'next' }
+  ] };
+  const output = await renderSimulatedTts(script);
+  const wav = readWav(output.bytes);
+  assert.equal(wav.channels, 1);
+  assert.equal(wav.rate, 24000);
+  assert.equal(output.durationMs, 1556);
+  assert.deepEqual(output.warnings, ['simulated_tts']);
+  const episode = {
+    id, status: 'ready', audioUrl: '/local-audio',
+    audio_sha256: output.timeline.audioSha256,
+    script, audio_timeline: output.timeline
+  };
+  const timeline = transcriptTimeline(episode);
+  assert.equal(timeline.answerSpans.length, 1);
+  assert.equal(transcriptAtTime(timeline, timeline.segments[0].startFrame / 24000), 'cue');
+  assert.equal(transcriptAtTime(timeline, timeline.segments[1].startFrame / 24000), 'answer');
+  assert.equal(timeline.segments[0].endFrame - timeline.segments[0].speechEndFrame, 3744);
+});
+
+test('DEV refresh requires the dedicated direct read-only role connection', () => {
+  const env = {
+    AWS_ENDPOINT_URL_S3: 'https://br-flat-hat-bgr0jn4f.storage.c-9.eu-central-1.aws.neon.tech',
+    HIBIKI_AUDIO_BUCKET: 'hibiki-audio'
+  };
+  const direct = 'postgresql://hibiki_copilot_reader:fixture@ep-quiet-violet-bgbtdp7z.c-9.eu-central-1.aws.neon.tech/hibiki?sslmode=require';
+  assert.equal(sourceConfig({ ...env, HIBIKI_READONLY_DATABASE_URL: direct }).user, 'hibiki_copilot_reader');
+  assert.throws(() => sourceConfig(env), /HIBIKI_READONLY_DATABASE_URL/);
+  assert.throws(() => sourceConfig({
+    ...env, HIBIKI_READONLY_DATABASE_URL:
+      direct.replace('hibiki_copilot_reader', 'hibiki_owner')
+  }), /requires the hibiki_copilot_reader role/);
+  assert.throws(() => sourceConfig({
+    ...env, HIBIKI_READONLY_DATABASE_URL:
+      direct.replace('.c-9.eu-central-1', '-pooler.c-9.eu-central-1')
+  }), /direct, non-pooled/);
+});
+
+test('DEV refresh gives audio downloads a bounded bulk-transfer timeout', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-refresh-audio-'));
+  const bytes = pcmWav(Buffer.alloc(48000), 24000, 1);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const asset = { key: 'synthetic/audio.wav', keyHash: 'synthetic-audio', sha256, durationMs: 1000 };
+  let request;
+  try {
+    const stats = await stageAudio([asset], null, join(directory, 'snapshot'), join(directory, 'working'), {}, {
+      async get(key, options) {
+        request = { key, options };
+        return bytes;
+      }
+    });
+    assert.equal(request.key, asset.key);
+    assert.equal(request.options.timeoutMs, 5 * 60 * 1000);
+    assert.deepEqual(stats, { downloadedAssets: 1, reusedAssets: 0, downloadedBytes: bytes.length });
+    assert.deepEqual(await readFile(join(directory, 'working', 'audio', 'synthetic-audio.bin')), bytes);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('snapshot fingerprints detect source changes and audio inventories are validated', async () => {
+  const before = { episodes: [{ id, title: 'Lesson' }], jobs: [] };
+  assert.doesNotThrow(() => assertSourceUnchanged(before, structuredClone(before)));
+  assert.throws(() => assertSourceUnchanged(before, {
+    episodes: [{ id, title: 'Edited during refresh' }], jobs: []
+  }), /changed during refresh/);
+  assert.notEqual(manifestFingerprint(before), manifestFingerprint({ episodes: [], jobs: [] }));
+
+  const row = {
+    id, status: 'ready', audio_key: 'episodes/audio.wav',
+    audio_sha256: digest, duration_ms: 1000,
+    audio_timeline: { audioSha256: digest }
+  };
+  assert.equal(snapshotAssetsFromDatabase({ episodes: [row], jobs: [] }).length, 1);
+  assert.throws(() => snapshotAssetsFromDatabase({
+    episodes: [{ ...row, audio_timeline: { audioSha256: 'b'.repeat(64) } }], jobs: []
+  }), /timeline checksum/);
+  await assert.rejects(verifyAudio(Buffer.alloc(44), {
+    sha256: digest, durationMs: 1000
+  }), /checksum/);
+});
+
+test('local reset reads only local snapshot inputs and operation lock excludes concurrent work', async () => {
+  const source = await readFile(new URL('../scripts/local-reset.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /@neondatabase|audioStorage|AWS_ENDPOINT_URL_S3/);
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-lock-'));
+  const paths = localPaths({ LOCALAPPDATA: directory });
+  try {
+    const release = await acquireLocalLock(paths, 'test');
+    await assert.rejects(acquireLocalLock(paths, 'second operation'), /already in progress/);
+    await release();
+    const next = await acquireLocalLock(paths, 'next');
+    await next();
+
+    const state = { version: 1, snapshotId: 'a'.repeat(32), workingId: 'b'.repeat(32) };
+    await writeLocalState(paths, state);
+    assert.deepEqual(await readLocalState(paths), state);
+    const updated = { ...state, workingId: 'c'.repeat(32) };
+    await writeLocalState(paths, updated);
+    assert.deepEqual(await readLocalState(paths), updated);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('verified snapshot manifest rejects invalid or tampered entries', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-snapshot-'));
+  try {
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({
+      version: 1, fingerprint: digest,
+      assets: [{ keyHash: digest, sha256: digest, durationMs: 1000 }]
+    }));
+    assert.equal((await readSnapshotManifest(directory)).assets.length, 1);
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({
+      version: 1, fingerprint: digest,
+      assets: [{ keyHash: 'invalid', sha256: digest, durationMs: 1000 }]
+    }));
+    await assert.rejects(readSnapshotManifest(directory), /audio manifest is invalid/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
