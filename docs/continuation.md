@@ -4,13 +4,13 @@
 
 ## Current state: issue #57 offline local development (2026-12-16)
 
-- Implementation is on `fgolos/issue-57-offline-local-dev`, based on current `main` after PR #58. Issue #57 is open; no commit or PR has been created yet.
+- Implementation is committed as `be89843` on `fgolos/issue-57-offline-local-dev`, based on current `main` after PR #58. Review PR [#59](https://github.com/fgolos/hibiki/pull/59) is open against `main` and closes issue #57 when merged.
 - Implemented the three local modes and data commands: `dev` fixture, `dev:real` read-only DEV, `dev:local` local PostgreSQL/audio/simulated TTS, `local:refresh` read-only DEV staging with checksum-based audio reuse, and cloud-independent `local:reset`.
 - Obtained the direct connection with the authenticated Neon CLI for the explicitly verified DEV branch and existing `hibiki_copilot_reader`; the identity/read-only checks passed, and the URL is stored only in ignored `.env.preview.local`. No credentials were printed or staged.
 - Live refresh verified 34 audio assets: first refresh downloaded 34 (248.6 MiB; about 248.7 MiB including the compressed database dump), and an unchanged refresh downloaded 0 and reused all 34 (about 62.7 KiB for the database dump). This exposed and fixed per-object timeout and timestamp-time-zone issues; the final snapshots matched and verified.
 - With cloud environment variables removed, the refreshed app served both loopback and trusted-LAN HTTPS URLs, the real local library and byte-range audio, and full LAN create/edit/delete plus simulated TTS/audio. Offline reset then restored the last verified snapshot: 37 episodes and 34 checksum/duration-verified audio assets; disposable local test rows were absent.
 - Full `npm test` passed 296/297 with one opt-in real PostgreSQL lifecycle test skipped. Independent security review found no vulnerabilities. Physical iPhone Safari certificate trust and owner UAT remain pending. Production, migrations, remote mutations and real TTS remain untouched.
-- DEV web Preview remains https://hibiki-dev-fgolos.vercel.app/ and MCP remains https://hibiki-mcp-fgolos.vercel.app/mcp. Next: final polish, update #57, commit/push and open the review PR with the owner UAT checklist.
+- `npm run dev:local` is running for owner UAT; it prints the current loopback and trusted-LAN URLs and public CA certificate path. DEV web Preview remains https://hibiki-dev-fgolos.vercel.app/ and MCP remains https://hibiki-mcp-fgolos.vercel.app/mcp. GitHub reports no workflow runs/checks for the PR branch yet. Next: complete the iPhone Safari UAT checklist in PR #59; do not merge without owner review.
 
 ## Completed roadmap stage 2 checkpoint (2026-12-16)
 
