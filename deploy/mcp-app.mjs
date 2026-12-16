@@ -12,7 +12,7 @@ app.use((error,_req,res,next)=>{
   if(error.type==='entity.parse.failed')return res.status(400).json({error:'Invalid request'});
   next(error);
 });
-const mcp=makeHandler({startLongRender:(id,revision,batches)=>start(longRender,[id,revision,batches])});
+const mcp=makeHandler({startLongRender:(id,jobId,batches)=>start(longRender,[id,jobId,batches])});
 app.all('/mcp',mcp);
 for(const [path,route] of [
   ['/authorize','authorize'],['/token','token'],

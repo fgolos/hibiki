@@ -2,7 +2,14 @@
 
 **Last updated: 2026-12-16.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current DEV rollout (2026-12-16)
+## Issue #52 preparation (2026-12-16)
+
+- Roadmap #54 stage 1 is complete: PR #56 is merged and its queued-progress fix is deployed; live DEV audio deletion passed acceptance. This supersedes older rollout status below. The protected web Preview is https://hibiki-dev-fgolos.vercel.app/ and the isolated MCP Preview remains https://hibiki-mcp-fgolos.vercel.app/mcp.
+- Work is on `fgolos/issue-52-remove-revisions`, based on `7767bc66d0ae40079a7ebbd1ee1f05b68adc55c6`. The owner approved the implementation plan. Single-episode lifecycle, fenced render jobs, API/UI changes, [preflight](../scripts/revision-preflight.sql), [migration](../db/006_single_episode.sql), artifact validator and [cutover plan](revision-removal-cutover.md) are local and uncommitted; cutover is **not approved for execution**.
+- The full offline suite passed 286 tests, failed 0 and skipped the prepared real PostgreSQL concurrency harness. The fixture results do not prove real PostgreSQL interleavings. Coordinated Preview authentication, rendering, deletion and iPhone playback after migration remain unverified; no PR has been opened.
+- The owner chose to block deletion of migrated episodes while their legacy history is retained, before any database or storage mutation; new episodes remain deletable. Eligibility resumes only after separately approved legacy cleanup has completed and been verified. No hidden or queued deletions are introduced. No DEV preflight, migration, audio generation, deletion, deployment or Production access was performed. Next: owner review and explicit commit approval; separate approvals are required for later test infrastructure and DEV cutover.
+
+## Historical DEV rollout (2026-12-16; superseded above)
 
 - PR [#53](https://github.com/fgolos/hibiki/pull/53) merged at `0996f794412dbcb8895e247e094dfe79f76cb8aa`. The offline suite passed 265/265. Corrected isolated MCP `dpl_7bjuHRDh9QSJH3dbbZHtmECaGwTM` and protected web `dpl_9i8ZkUqdyK9ebCeY2VVCnAKqFFbz` are live at https://hibiki-mcp-fgolos.vercel.app/mcp and https://hibiki-dev-fgolos.vercel.app/. Hash verification matched 21 tracked MCP source/config files and all 12 web source files to the merged checkout; the two generated MCP deployment-config files were checked against the isolated staging output. Vercel Git metadata points to `fgolos/skills` and was not used as identity evidence. Authentication, route isolation, MCP read-only access and existing web playback were verified.
 - The final DEV read-only check found zero running/unknown jobs or revisions. With owner approval, removed the unsafe older web deployment and ten legacy MCP deployments; all 11 former endpoints returned 404. The temporary traffic freeze is lifted. No TTS, real episode deletion, migration or Production change occurred during rollout.

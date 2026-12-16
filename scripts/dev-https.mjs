@@ -101,22 +101,23 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
         const episode = await backend.get(id);
         if (!episode) return json(404, { error: 'Episode unavailable' });
         const { audio_key, ...data } = episode;
-        const audioUrl = audio_key ? `/api/audio?id=${encodeURIComponent(id)}&revision=${episode.active_revision}` : null;
+        const audioUrl = episode.status==='ready' && audio_key
+          ? `/api/audio?id=${encodeURIComponent(id)}&sha256=${episode.audio_sha256}` : null;
         return json(200, { ...data, audioUrl });
       } catch {
         return json(503, { error: 'DEV library unavailable' });
       }
     }
     if (url.pathname === '/api/audio') {
-      const revision = url.searchParams.get('revision');
-      if (!id || !uuid.test(id) || !/^[1-9]\d*$/.test(revision ?? ''))
+      const digest = url.searchParams.get('sha256');
+      if (!id || !uuid.test(id) || !/^[a-f0-9]{64}$/.test(digest ?? ''))
         return json(404, { error: 'Audio unavailable' });
       const controller = new AbortController();
       res.once('close', () => { if (!res.writableFinished) controller.abort(); });
       try {
         const episode = await backend.get(id);
         if (controller.signal.aborted) return;
-        if (!episode?.audio_key || String(episode.active_revision) !== revision)
+        if (episode?.status!=='ready' || !episode.audio_key || episode.audio_sha256!==digest)
           return json(404, { error: 'Audio unavailable; refresh the episode' });
         const signedUrl = await backend.audioUrl(episode);
         if (controller.signal.aborted) return;

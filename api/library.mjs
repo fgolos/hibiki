@@ -37,6 +37,7 @@ export function createLibraryHandler({env=process.env,connect=()=>neon(env.DATAB
       const message=error.message||'Не удалось удалить урок';
       if(message==='Episode not found or title changed')return res.status(409).json({error:'Урок изменился или недоступен. Обновите страницу.'});
       if(message==='Episode cannot be deleted while audio is rendering')return res.status(409).json({error:'Сначала дождитесь завершения озвучивания.'});
+      if(message==='Episode deletion paused: retained legacy data requires separately approved cleanup')return res.status(409).json({error:'Удаление временно недоступно: сохранённые старые данные нужно отдельно очистить и проверить.'});
       if(message==='Episode audio metadata is invalid; deletion paused')return res.status(409).json({error:'Урок содержит некорректные данные аудио. Удаление не начато.'});
       const pending=/Episode hidden|episode records remain/.test(message);
       return res.status(pending?502:500).json({error:pending?'Урок скрыт, но не все аудиофайлы удалены. Повторите удаление.':'Не удалось завершить удаление. Проверьте состояние урока перед повторной попыткой.',deletionPending:pending});
@@ -75,7 +76,7 @@ export function createLibraryHandler({env=process.env,connect=()=>neon(env.DATAB
       return res.status(404).json({error:'Not found'});
     }
     const {audio_key,...data}=episode;
-    const audioUrl=audio_key?await storage().url(audio_key,3600):null;
+    const audioUrl=episode.status==='ready'&&audio_key?await storage().url(audio_key,3600):null;
     return res.status(200).json({...data,audioUrl,metadataWritable:true});
   }catch{return res.status(400).json({error:'Unable to read library'});}
  };

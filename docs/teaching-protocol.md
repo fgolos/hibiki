@@ -71,7 +71,7 @@ Adaptive recall is deployed in DEV, and the owner accepted its timing in the ear
 1. Read the entire script in order as a lesson, not as JSON fields. Check continuity, completeness, suitability of examples, and whether the lesson works eyes-free.
 2. Check Japanese grammar, readings, deliberate translations and language of every utterance. Remove unneeded repeated translations, abrupt jumps, false contrasts and unexplained terms.
 3. Use standard Svetlana Neural for Russian and standard Nanami/Keita for Japanese. Svetlana uses default pace. Masha MAI is deferred due to repeated provider silence failures. Set Japanese pace deliberately (0.88 was accepted in the audition). No further voice experiments unless an actual learning need arises.
-4. Preserve the complete original script as a versioned draft. The user's request for audio authorizes ordinary authenticated DEV rendering; no additional grant or confirmation is required. Do not replace playable audio until the new version is ready. Never claim listened or accepted when only rendering was checked.
+4. Preserve the complete original script as an editable draft. The user's request for audio authorizes ordinary authenticated DEV rendering; no additional grant or confirmation is required. Once published, educational content is immutable; use a new episode ID for corrections. Never claim listened or accepted when only rendering was checked. The #52 behavior is not yet deployed.
 5. Record actual listening feedback and adapt these guidelines as the owner's preferences become clearer.
 
 ## Flexible formats

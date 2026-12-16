@@ -13,7 +13,7 @@ const metadata = {
   id, title: 'LOCAL MOCK — ' + lesson.title,
   description: 'Локальный пример для разработки интерфейса. Аудио — 6 секунд тишины, не настоящая озвучка.',
   categories: lesson.categories, status: 'ready',
-  revision: 1, active_revision: 1, duration_ms: durationMs, generated_at: "2026-12-08T09:04:00Z",
+  duration_ms: durationMs, generated_at: "2026-12-08T09:04:00Z",
 };
 const rate = 24000;
 const bytes = rate * durationMs / 1000 * 2;
@@ -33,6 +33,7 @@ const mockTimeline = {
     return {utteranceId:utterance.id,startFrame,speechEndFrame:endFrame,cueEndFrame:endFrame,endFrame};
   })
 };
+metadata.audio_sha256=mockTimeline.audioSha256;
 
 export function createDevServer({ htmlPath, uiPath, artworkPath } = {}) {
   const reload = createDevReload({ htmlPath, uiPath, artworkPath });
@@ -78,7 +79,7 @@ export function createDevServer({ htmlPath, uiPath, artworkPath } = {}) {
         }
       }
       if (requested !== id) return json(404, { error: 'Episode unavailable' });
-      return json(200, { ...metadata, script: lesson, audio_timeline: mockTimeline, audio_timeline_revision:1, audioUrl: '/mock-audio.wav' });
+      return json(200, { ...metadata, script: lesson, audio_timeline: mockTimeline, audioUrl: '/mock-audio.wav' });
     }
     if (url.pathname === '/mock-audio.wav') {
       const range=req.headers.range;

@@ -25,7 +25,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
  runInNewContext(script,{
   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
-  fetch:async()=>{if(calls++)throw Error('offline');return {ok:true,json:async()=>({id:'episode',active_revision:1,title:'Episode',categories:[],audioUrl:'/audio',script:{utterances:[]}})}},
+  fetch:async()=>{if(calls++)throw Error('offline');return {ok:true,json:async()=>({id:'episode',status:'ready',audio_sha256:'a'.repeat(64),title:'Episode',categories:[],audioUrl:'/audio',script:{utterances:[]}})}},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
@@ -46,7 +46,7 @@ test('ready audio duration rounds to seconds, including numeric strings',()=>{
   assert.ok(formatGeneratedAt('2026-12-08T09:04:00Z').includes('2026'));
 });
 test('render progress ignores stale or regressing snapshots',()=>{
- const first={revision:2,status:'running',stage:'synthesizing',completed_fragments:10,fragment_count:31,progress_version:4};
+ const first={job_id:'attempt',status:'running',stage:'synthesizing',completed_fragments:10,fragment_count:31,progress_version:4};
  const stale={...first,progress_version:3,completed_fragments:9};
  const regressing={...first,progress_version:5,completed_fragments:8};
  assert.deepEqual(mergeRenderProgress(first,stale),first);
@@ -56,27 +56,27 @@ test('render progress ignores stale or regressing snapshots',()=>{
  assert.equal(formatRenderProgress({...first,status:'ready',stage:'ready',completed_fragments:31}).percent,100);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'assembling'}).indeterminate,true);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'unknown'}).indeterminate,true);
- assert.equal(formatRenderProgress({revision:2,status:'queued',stage:'queued',completed_fragments:0,fragment_count:null}).indeterminate,true);
- assert.equal(formatRenderProgress({revision:2,status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:0}).indeterminate,true);
- assert.doesNotMatch(formatRenderProgress({revision:2,status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:null}).label,/0 из 0|0%/);
+ assert.equal(formatRenderProgress({job_id:'attempt',status:'queued',stage:'queued',completed_fragments:0,fragment_count:null}).indeterminate,true);
+ assert.equal(formatRenderProgress({job_id:'attempt',status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:0}).indeterminate,true);
+ assert.doesNotMatch(formatRenderProgress({job_id:'attempt',status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:null}).label,/0 из 0|0%/);
  const style={};
  setProgressBarWidth({style},37);
  assert.equal(style.width,'37%');
  setProgressBarWidth({style},150);
  assert.equal(style.width,'100%');
 });
-test('serial progress poller handles newer revisions, failures and leave-after-await',async()=>{
+test('serial progress poller stops after navigation and bounds repeated failures',async()=>{
  let resolveOld;
  let stoppedUpdates=0;
  let timer;
  const oldPoller=createRenderProgressPoller({
- episodeId:'episode-a',initialRevision:1,readDetail:()=>new Promise(resolve=>resolveOld=resolve),
+ episodeId:'episode-a',initialProgress:{job_id:'one',status:'running',stage:'synthesizing'},readDetail:()=>new Promise(resolve=>resolveOld=resolve),
  onUpdate:()=>{stoppedUpdates++},setTimer:fn=>{timer=fn;return 1},clearTimer(){},
  intervalMs:10
  });
  const oldRun=oldPoller.poll();
  oldPoller.stop();
- resolveOld({id:'episode-a',revision:2,status:'running',active_revision:1,render_progress:null});
+ resolveOld({id:'episode-a',status:'running',render_progress:null});
  await oldRun;
  assert.equal(stoppedUpdates,0);
 
@@ -84,51 +84,38 @@ test('serial progress poller handles newer revisions, failures and leave-after-a
  let errors=[];
  let scheduled;
  const running=createRenderProgressPoller({
- episodeId:'episode-a',initialRevision:1,readDetail:async()=>({id:'episode-a',revision:2,status:'running',active_revision:1}),
- onUpdate:(data,snapshot)=>updates.push([data.status,snapshot.revision,snapshot.stage]),
+ episodeId:'episode-a',initialProgress:{job_id:'one',status:'running',stage:'synthesizing'},
+ readDetail:async()=>({id:'episode-a',status:'running',render_progress:{job_id:'one',status:'running',stage:'synthesizing'}}),
+ onUpdate:(data,snapshot)=>updates.push([data.status,snapshot.job_id,snapshot.stage]),
  onPollError:error=>errors.push(error.message),
  setTimer:fn=>{scheduled=fn;return 2},clearTimer(){},intervalMs:10
  });
  await running.poll();
  running.stop();
- assert.deepEqual(updates,[['running',2,'synthesizing']]);
+ assert.deepEqual(updates,[['running','one','synthesizing']]);
 
+ let limited=false;
  const failing=createRenderProgressPoller({
- episodeId:'episode-a',initialRevision:1,readDetail:async()=>{throw Error('offline')},
+ episodeId:'episode-a',initialProgress:{job_id:'one',status:'running',stage:'synthesizing'},
+ readDetail:async()=>{throw Error('offline')},maxPolls:2,onPollLimit:()=>{limited=true},
  onPollError:error=>errors.push(error.message),
  setTimer:fn=>{scheduled=fn;return 3},clearTimer(){},intervalMs:10
  });
  await failing.poll();
- failing.stop();
+ await failing.poll();
  assert.ok(errors.includes('offline'));
+ assert.equal(limited,true);
 });
-test('ready episode watches bounded for a newer revision',async()=>{
- let updates=[];
- let limit=false;
- const running=createRenderProgressPoller({
-  episodeId:'episode-a',initialRevision:1,
-  initialProgress:{revision:1,status:'ready',stage:'ready',completed_fragments:31,fragment_count:31,progress_version:1},
-  readDetail:async()=>({id:'episode-a',revision:2,status:'running',active_revision:1,
-    render_progress:{revision:2,status:'running',stage:'synthesizing',completed_fragments:5,fragment_count:31,progress_version:2}}),
-  onUpdate:(data,snapshot)=>updates.push([snapshot.revision,snapshot.status,snapshot.stage]),
-  setTimer:()=>1,clearTimer(){},intervalMs:10,maxPolls:3
- });
- await running.poll();
- running.stop();
- assert.deepEqual(updates,[[2,'running','synthesizing']]);
-
- const ready=createRenderProgressPoller({
-  episodeId:'episode-a',initialRevision:1,
-  initialProgress:{revision:1,status:'ready',stage:'ready',completed_fragments:31,fragment_count:31,progress_version:1},
-  readDetail:async()=>({id:'episode-a',revision:1,status:'ready',active_revision:1,
-    render_progress:{revision:1,status:'ready',stage:'ready',completed_fragments:31,fragment_count:31,progress_version:2}}),
-  onPollLimit:()=>{limit=true},
-  setTimer:()=>1,clearTimer(){},intervalMs:10,maxPolls:2
- });
- await ready.poll();
- await ready.poll();
- assert.equal(limit,true);
- ready.stop();
+test('ready and unknown episodes never start polling',async()=>{
+ for(const [status,stage] of [['ready','ready'],['running','unknown'],['failed','failed']]){
+  let scheduled=0,reads=0;
+  const poller=createRenderProgressPoller({
+   episodeId:'episode-a',initialProgress:{job_id:'one',status,stage},
+   readDetail:async()=>{reads++},setTimer:()=>{scheduled++;return 1},clearTimer(){}
+  });
+  await poller.poll();
+  assert.equal(scheduled,0);assert.equal(reads,0);
+ }
 });
 test('merge only adjacent identical translations, keeping explanation and original script',()=>{
  const ja={id:'ja',locale:'ja-JP',text:'明日、日本へ行きます。',translation:'Завтра еду в Японию.'};
@@ -168,8 +155,8 @@ function timedEpisode(){
   {id:'ru',locale:'ru-RU',text:'Перевод. Объяснение.'},
   {id:'next',locale:'ja-JP',text:'次'}
  ];
- return {id:'episode',revision:2,active_revision:1,audio_timeline_revision:1,audioUrl:'/audio',
-  script:{utterances:[]},active_script:{utterances},
+ return {id:'episode',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/audio',
+  script:{utterances},
   audio_timeline:{version:1,sampleRate:100,totalFrames:500,audioSha256:'a'.repeat(64),segments:[
    {utteranceId:'ja',startFrame:10,speechEndFrame:100,cueEndFrame:110,endFrame:150},
    {utteranceId:'ru',startFrame:160,speechEndFrame:200,cueEndFrame:200,endFrame:200},
@@ -179,7 +166,7 @@ function timedEpisode(){
 test('timeline boundaries include cue and pause, but not gaps or the following utterance',()=>{
  const episode=timedEpisode(), timeline=transcriptTimeline(episode);
  assert.ok(timeline);
- assert.deepEqual(transcriptBlocks(episode.active_script.utterances)[0].utteranceIds,['ja','ru']);
+ assert.deepEqual(transcriptBlocks(episode.script.utterances)[0].utteranceIds,['ja','ru']);
  for(const [time,id] of [[0,null],[.1,'ja'],[1,'ja'],[1.1,'ja'],[1.499,'ja'],[1.5,null],[1.6,'ru'],[2,'next'],[3.5,null],[5,null]]){
   assert.equal(transcriptAtTime(timeline,time),id,`at ${time}`);
  }
@@ -188,9 +175,9 @@ test('timeline navigation rejects missing, malformed, incomplete or stale timing
  const mutations=[
   e=>{e.audio_timeline=null},
   e=>{e.audioUrl=null},
-  e=>{e.active_revision=3},
-  e=>{e.audio_timeline.revision=2},
-  e=>{e.active_script=null},
+  e=>{e.status='running'},
+  e=>{e.audio_timeline.episodeId='another'},
+  e=>{e.script=null},
   e=>{e.audio_timeline.audioSha256='bad'},
   e=>{e.audio_timeline.sampleRate=0},
   e=>{e.audio_timeline.segments.pop()},
@@ -198,7 +185,7 @@ test('timeline navigation rejects missing, malformed, incomplete or stale timing
   e=>{e.audio_timeline.segments[0].speechEndFrame=9},
   e=>{e.audio_timeline.segments[1].startFrame=149},
   e=>{e.audio_timeline.segments[2].endFrame=501},
-  e=>{e.active_script.utterances[1].id='ja'}
+  e=>{e.script.utterances[1].id='ja'}
  ];
  for(const mutate of mutations){const episode=timedEpisode();mutate(episode);assert.equal(transcriptTimeline(episode),null)}
 });
@@ -278,7 +265,7 @@ test('transcript following keeps the active line above the dock',()=>{
  navigation.clear();
 });
 
-test('grouped controls retain both IDs and keep the old timeline until explicit revision refresh',async()=>{
+test('grouped controls retain both IDs without watching a ready episode',async()=>{
  class Element {
   constructor(tag){this.tag=tag;this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=5}
   append(...children){this.children.push(...children)}
@@ -296,13 +283,8 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  }
  const host=new Element('section'),playerHost=new Element('section'),window=new Element('window'),timers=[];
  window.navigator={};window.innerHeight=500;window.document={documentElement:{},body:{}};
- const initial=timedEpisode();initial.title='Episode';initial.status='running';initial.categories=[];
- initial.active_script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
- initial.render_progress={revision:2,status:'running',stage:'synthesizing',progress_version:1};
- const latest=structuredClone(initial);latest.active_revision=2;latest.audio_timeline_revision=2;
- latest.status='ready';latest.audioUrl='/new-audio';latest.active_script=null;
- latest.script=structuredClone(initial.active_script);
- latest.render_progress={revision:2,status:'ready',stage:'ready',progress_version:2};
+ const initial=timedEpisode();initial.title='Episode';initial.categories=[];
+ initial.script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
  let calls=0;
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
@@ -310,7 +292,7 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
-  fetch:async()=>({ok:true,json:async()=>++calls===1?initial:latest}),
+  fetch:async()=>({ok:true,json:async()=>{calls++;return initial}}),
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
@@ -335,17 +317,12 @@ test('grouped controls retain both IDs and keep the old timeline until explicit 
  assert.equal(follow.checked,false);
  follow.checked=true;follow.emit('change');
  assert.equal(follow.checked,true);
- await timers.shift()();
+ assert.equal(timers.length,0);
+ assert.equal(calls,1);
  assert.equal(player.src,'/audio');
  assert.equal(player.currentTime,1.6);
  assert.equal(grouped.children[1].attributes['aria-current'],'true');
- const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
- assert.equal(refresh.hidden,false);
- await refresh.onclick();
- const newCard=host.children.find(child=>child.tag==='article');
- assert.equal(player.src,'/new-audio');
- playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- assert.equal(player.src,'/new-audio');
+ assert.equal(card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок').hidden,true);
 });
 
 class FakeAudio {
@@ -568,8 +545,8 @@ for(const mode of ['delete-deferred-success','delete-deferred-pending']){
   page.releasePending();await deleting;
   assert.equal(page.location.hash,'#b');assert.equal(page.audio.src,'/b');assert.equal(page.audio.paused,false);
   const positions=JSON.parse(page.values.get('hibiki.playbackPositions'));
-  assert.equal(Object.keys(positions).some(key=>JSON.parse(key)[0]==='a'),false);
-  assert.equal(Object.keys(positions).some(key=>JSON.parse(key)[0]==='b'),true);
+  assert.equal(Object.hasOwn(positions,'a'),false);
+  assert.equal(Object.hasOwn(positions,'b'),true);
   assert.equal(other.audio.paused,true);assert.equal(other.audio.src,'');
   assert.equal(unrelated.location.hash,'#b');assert.equal(unrelated.audio.src,'/b');assert.equal(unrelated.audio.paused,false);
   const signal=JSON.parse(page.values.get('hibiki.episodeDeleted'));
@@ -806,15 +783,15 @@ test('sorting combines with filters, survives navigation, and dismisses its menu
 test('compact library rows retain status and navigation without category pills',async()=>{
  const page=await globalPlayerPage();
  Object.assign(page.episodes.a,{generated_at:'2026-12-08T09:04:00Z',duration_ms:66550,categories:['Grammar']});
- Object.assign(page.episodes.b,{status:'failed',active_revision:1,generated_at:'2026-12-07T08:03:00Z',duration_ms:120000,categories:['Vocabulary']});
+ Object.assign(page.episodes.b,{status:'running',generated_at:null,duration_ms:null,created_at:'2026-12-07T08:03:00Z',categories:['Vocabulary']});
  await page.navigate('');
- const [ready,failed]=page.host.children[2].children.map(row=>row.children[0]);
+ const [ready,running]=page.host.children[2].children.map(row=>row.children[0]);
  assert.equal(ready.children[0].textContent,'Episode A');
  assert.equal(ready.children[1].textContent,`${formatGeneratedAt(page.episodes.a.generated_at)} · 1:07`);
  assert.match(ready.children[1].textContent,/\d{1,2}:\d{2}/);
  assert.equal(ready.children.length,2);
- assert.equal(failed.children[1].textContent,`${formatGeneratedAt(page.episodes.b.generated_at)} · 2:00 · Ошибка озвучивания · предыдущая версия доступна`);
- assert.equal(failed.children.some(child=>child.className==='tag'),false);
+ assert.equal(running.children[1].textContent,`${formatGeneratedAt(page.episodes.b.created_at)} · Озвучивается`);
+ assert.equal(running.children.some(child=>child.className==='tag'),false);
  ready.onclick();
  assert.equal(page.location.hash,'a');
  await page.navigate('#a');
@@ -823,7 +800,7 @@ test('compact library rows retain status and navigation without category pills',
 
 test('failed library episode without audio shows creation date and error together',async()=>{
  const page=await globalPlayerPage();
- Object.assign(page.episodes.b,{status:'failed',active_revision:null,generated_at:null,duration_ms:null,created_at:'2026-12-07T08:03:00Z'});
+ Object.assign(page.episodes.b,{status:'failed',generated_at:null,duration_ms:null,created_at:'2026-12-07T08:03:00Z'});
  await page.navigate('');
  const failed=page.host.children[2].children[1].children[0];
  assert.equal(failed.children[1].textContent,`${formatGeneratedAt(page.episodes.b.created_at)} · Ошибка озвучивания`);
@@ -832,8 +809,8 @@ test('failed library episode without audio shows creation date and error togethe
 
 test('playable episode header keeps navigation and categories without completed progress',async()=>{
  const page=await globalPlayerPage();
- Object.assign(page.episodes.a,{revision:1,categories:['Grammar','Lesson 26'],description:'Description',
-  render_progress:{revision:1,status:'ready',stage:'ready',progress_version:1}});
+ Object.assign(page.episodes.a,{categories:['Grammar','Lesson 26'],description:'Description',
+  render_progress:{job_id:'attempt',status:'ready',stage:'ready',progress_version:1}});
  await page.navigate('#a');
  const card=page.card();
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
@@ -902,24 +879,24 @@ test('library play resumes partial episodes, row navigation stays paused, and co
  assert.equal(audio.paused,true);assert.equal(audio.currentTime,0);
 });
 
-test('new playable revisions have no old progress and pending library play cannot leak across navigation',async()=>{
+test('episode progress persists and pending library play cannot leak across navigation',async()=>{
  const page=await globalPlayerPage(),{audio}=page;
  page.episodes.a.duration_ms=5000;
  page.listen();audio.emit('loadedmetadata');audio.currentTime=2;audio.emit('timeupdate');
  await page.navigate('');
- page.episodes.a.active_revision=2;await page.navigate('');
+ await page.navigate('');
  const row=page.host.children[2].children[0];
- assert.equal(row.children.some(child=>child.className==='episode-progress'),false);
+ assert.equal(row.children.some(child=>child.className==='episode-progress'),true);
  row.children[1].onclick();page.setMode('deferred');await page.navigate('#a');
  const release=page.takePending();page.setMode('ok');await page.navigate('#b');
  release();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(audio.src,'/b');assert.equal(audio.paused,true);
- await page.navigate('#a');audio.emit('loadedmetadata');assert.equal(audio.currentTime,0);assert.equal(audio.paused,true);
+ await page.navigate('#a');audio.emit('loadedmetadata');assert.equal(audio.currentTime,2);assert.equal(audio.paused,true);
 });
 
 test('reading controls match the prepared lesson and disappear on the library',async()=>{
  const page=await globalPlayerPage(),{audio,playerHost,window}=page;
- page.episodes.a.active_script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
+ page.episodes.a.script.utterances[0].readingAnnotations=[{start:0,end:3,surface:'日本語',kana:'にほんご'}];
  await page.navigate('#a');
  const controls=playerHost.children.find(child=>child.className==='player-controls');
  const [seek,actions,menu,followLabel]=controls.children;
@@ -1075,7 +1052,7 @@ test('transcript playback reports real failures and clears them after playback s
 
 test('invalid playable identity is reported even before a global player is active',async()=>{
  const page=await globalPlayerPage();
- page.episodes.b.active_revision=null;
+ page.episodes.b.audio_sha256=null;
  await page.navigate('#b');
  page.listen();
  const notice=page.card().children.find(child=>child.getAttribute?.('role')==='alert');
@@ -1207,24 +1184,36 @@ test('authenticated response headers defeat an older 401 while the response body
 });
 
 for(const ordering of ['synchronous','queued'])test(`${ordering} source reset events cannot overwrite saved positions during switching`,()=>{
- const values=new Map([['hibiki.playbackPositions',JSON.stringify({[JSON.stringify(['b',1])]:17})]]);
+ const values=new Map([['hibiki.playbackPositions',JSON.stringify({["b"]:17})]]);
  const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  audio.pause=function(){this.paused=true;if(ordering==='synchronous')this.emit('pause')};
  audio.load=function(){this.currentTime=0;this.duration=NaN;this.readyState=0;if(ordering==='synchronous'){this.emit('seeking');this.emit('timeupdate')}};
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- const a={id:'a',active_revision:1,audioUrl:'/a'},b={id:'b',active_revision:1,audioUrl:'/b'};
+ const a={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},b={id:'b',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/b'};
  player.activate(a);audio.duration=100;audio.emit('loadedmetadata');
  audio.currentTime=42;audio.emit('timeupdate');
  player.activate(b,{shouldPlay:false});
  audio.currentTime=0;audio.emit('pause');audio.emit('seeking');audio.emit('timeupdate');
  let saved=JSON.parse(values.get('hibiki.playbackPositions'));
- assert.equal(saved[JSON.stringify(['a',1])],42);
- assert.equal(saved[JSON.stringify(['b',1])],17);
+ assert.equal(saved["a"],42);
+ assert.equal(saved["b"],17);
  audio.duration=100;audio.readyState=1;audio.emit('loadedmetadata');audio.emit('timeupdate');
  assert.equal(audio.currentTime,17);
  saved=JSON.parse(values.get('hibiki.playbackPositions'));
- assert.equal(saved[JSON.stringify(['b',1])],17);
+ assert.equal(saved["b"],17);
+});
+
+test('resume migration selects only the historical active position and preserves old entries',()=>{
+ const legacy=JSON.stringify(['a',2]),newer=JSON.stringify(['a',3]);
+ const values=new Map([['hibiki.playbackPositions',JSON.stringify({[legacy]:17,[newer]:42})]]);
+ const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
+ const audio=new FakeAudio();
+ const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
+ player.activate({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a',legacy_resume_key:legacy});
+ audio.duration=100;audio.emit('loadedmetadata');
+ assert.equal(audio.currentTime,17);
+ assert.deepEqual(JSON.parse(values.get('hibiki.playbackPositions')),{[legacy]:17,[newer]:42,a:17});
 });
 
 test('same-episode transcript activation waits for valid metadata',()=>{
@@ -1232,7 +1221,7 @@ test('same-episode transcript activation waits for valid metadata',()=>{
  const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();audio.duration=NaN;
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null,onFailure:reason=>failures.push(reason)});
- const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
  player.activate(episode,{shouldPlay:false});
  player.activate(episode,{position:1.6,timeline});
  assert.equal(audio.playCalls,0);
@@ -1268,7 +1257,7 @@ test('a later explicit pause still cancels a pending transcript',async()=>{
  const audio=new FakeAudio();
  audio.pause=function(){this.pauseCalls++;this.paused=true};
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
  player.activate(episode);audio.emit('loadedmetadata');
  audio.readyState=0;audio.duration=NaN;
  player.activate(episode,{position:1.6,timeline});
@@ -1286,7 +1275,7 @@ for(const transition of ['same-source','source-switch'])test(`an immediate expli
  audio.pause=function(){this.pauseCalls++;this.paused=true};
  audio.play=function(){this.playCalls++;this.paused=false;this.emit('play');return Promise.resolve()};
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- const a={id:'a',active_revision:1,audioUrl:'/a'},b={id:'b',active_revision:1,audioUrl:'/b'},timeline=timedEpisode().audio_timeline;
+ const a={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},b={id:'b',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/b'},timeline=timedEpisode().audio_timeline;
  player.activate(a);audio.emit('loadedmetadata');
  audio.readyState=0;audio.duration=NaN;
  player.activate(transition==='same-source'?a:b,{position:1.6,timeline});
@@ -1301,7 +1290,7 @@ test('an already playing episode continues without a new play until transcript t
  const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
  player.activate(episode);audio.emit('loadedmetadata');
  audio.readyState=0;audio.duration=NaN;
  const plays=audio.playCalls;
@@ -1317,7 +1306,7 @@ test('a queued genuine pause arriving immediately cancels pending transcript pla
  const values=new Map(),storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null});
- const episode={id:'a',active_revision:1,audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},timeline=timedEpisode().audio_timeline;
  player.activate(episode);audio.emit('loadedmetadata');
  audio.readyState=0;audio.duration=NaN;
  player.activate(episode,{position:1.6,timeline});
@@ -1327,7 +1316,7 @@ test('a queued genuine pause arriving immediately cancels pending transcript pla
  assert.equal(audio.playCalls,plays);
 });
 
-test('global player retains one audio element and isolates saved positions by revision',()=>{
+test('global player retains one audio element and isolates saved positions by episode',()=>{
  const values=new Map();
  const storage=()=>({
   getItem:key=>values.get(key)??null,
@@ -1337,8 +1326,8 @@ test('global player retains one audio element and isolates saved positions by re
  const audio=new FakeAudio();
  const changes=[];
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>null,onChange:e=>changes.push(e?.id??null)});
- const a={id:'a',active_revision:1,title:'A',audioUrl:'/a'};
- const b={id:'b',active_revision:1,title:'B',audioUrl:'/b'};
+ const a={id:'a',status:'ready',audio_sha256:'a'.repeat(64),title:'A',audioUrl:'/a'};
+ const b={id:'b',status:'ready',audio_sha256:'a'.repeat(64),title:'B',audioUrl:'/b'};
  player.activate(a);
  audio.emit('loadedmetadata');
  audio.currentTime=42;audio.emit('timeupdate');
@@ -1353,9 +1342,9 @@ test('global player retains one audio element and isolates saved positions by re
  assert.equal(audio.currentTime,42);
  assert.equal(audio.paused,true);
  const playCalls=audio.playCalls;
- player.activate({...a,active_revision:2,audioUrl:'/a2'},{shouldPlay:false});
+ player.activate({...a,status:'ready',audio_sha256:'b'.repeat(64),audioUrl:'/a2'},{shouldPlay:false});
  audio.emit('loadedmetadata');
- assert.equal(audio.currentTime,0);
+ assert.equal(audio.currentTime,42);
  assert.equal(audio.playCalls,playCalls);
  assert.deepEqual(changes,['a','b','a','a']);
  audio.currentTime=31;audio.emit('timeupdate');
@@ -1364,7 +1353,7 @@ test('global player retains one audio element and isolates saved positions by re
  player.activate(b,{shouldPlay:false});
  audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,17);
- player.activate({...a,active_revision:2,audioUrl:'/a2'},{shouldPlay:false});
+ player.activate({...a,status:'ready',audio_sha256:'b'.repeat(64),audioUrl:'/a2'},{shouldPlay:false});
  audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,0);
 });
@@ -1380,7 +1369,7 @@ test('global player clamps skip controls, applies speed and clears only position
  const mediaSession={setActionHandler(){},setPositionState:state=>updates.push(state)};
  const player=configureGlobalPlayer({audio,navigator:{mediaSession},storage,readDetail:async()=>null});
  player.setSpeed(1.5);
- player.activate({id:'a',active_revision:1,audioUrl:'/a'},{shouldPlay:false});
+ player.activate({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},{shouldPlay:false});
  audio.emit('loadedmetadata');
  assert.equal(audio.playbackRate,1.5);
  audio.emit('ratechange');
@@ -1405,12 +1394,12 @@ test('transcript activation validates duration and never starts after an interve
  const mediaSession={setActionHandler:(action,handler)=>{handlers[action]=handler},setPositionState(){}};
  const player=configureGlobalPlayer({audio,navigator:{mediaSession},storage,readDetail:async()=>null,onFailure:reason=>failures.push(reason)});
  const timeline=timedEpisode().audio_timeline;
- player.activate({id:'a',active_revision:1,audioUrl:'/a'},{position:1.6,timeline});
+ player.activate({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'},{position:1.6,timeline});
  audio.emit('loadedmetadata');
  assert.equal(audio.playCalls,0);
  assert.deepEqual(failures,['timing-unavailable']);
  audio.duration=5;
- player.activate({id:'b',active_revision:1,audioUrl:'/b'},{position:1.6,timeline});
+ player.activate({id:'b',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/b'},{position:1.6,timeline});
  handlers.play();
  assert.equal(audio.playCalls,0);
  handlers.pause();
@@ -1423,13 +1412,13 @@ test('saving during audio URL renewal retains the recovery position',async()=>{
  const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  const player=configureGlobalPlayer({audio,navigator:{},storage,
-  readDetail:async()=>({id:'a',active_revision:1,audioUrl:'/renewed'})});
- player.activate({id:'a',active_revision:1,audioUrl:'/a'});
+  readDetail:async()=>({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'})});
+ player.activate({id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/a'});
  audio.emit('loadedmetadata');audio.currentTime=42;audio.emit('timeupdate');
  await audio.listeners.error[0].handler();
  audio.currentTime=0;audio.emit('timeupdate');
  const positions=JSON.parse(values.get('hibiki.playbackPositions'));
- assert.equal(positions[JSON.stringify(['a',1])],42);
+ assert.equal(positions["a"],42);
  audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,42);
 });
@@ -1439,7 +1428,7 @@ test('explicit play can retry a failed source with a refreshed URL',async()=>{
  const storage=()=>({getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
  const audio=new FakeAudio();
  const player=configureGlobalPlayer({audio,navigator:{},storage,readDetail:async()=>{throw Error('offline')}});
- const episode={id:'a',active_revision:1,audioUrl:'/expired'};
+ const episode={id:'a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/expired'};
  player.activate(episode);audio.emit('loadedmetadata');
  audio.currentTime=42;audio.emit('timeupdate');
  await audio.listeners.error[0].handler();
@@ -1483,8 +1472,8 @@ test('expired audio renewals preserve position and play intent',async()=>{
  let details=0;
  configureMediaSession({
   navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
-   episode:{id:'episode-a',active_revision:1,title:'Episode A'},
-   readDetail:async()=>{details++;return {id:'episode-a',active_revision:1,audioUrl:'/api/audio?id=episode-a'}}
+   episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),title:'Episode A'},
+   readDetail:async()=>{details++;return {id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/api/audio?id=episode-a'}}
  });
  await audio.listeners.error[0].handler();
  assert.equal(details,1);
@@ -1512,17 +1501,17 @@ test('expired audio renewal rejects stale episode detail',async()=>{
  assert.equal(audio.loadCalls,0);
 });
 
-test('active revision mismatch stops recovery and reports that the lesson changed',async()=>{
+test('audio hash mismatch stops recovery and reports that the artifact changed',async()=>{
  const failures=[];
  const audio=new FakeAudio();
  configureMediaSession({
-  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
-  readDetail:async()=>({id:'episode-a',active_revision:2,audioUrl:'/audio-v2'}),
+  navigator:{},audio,episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
+  readDetail:async()=>({id:'episode-a',status:'ready',audio_sha256:'b'.repeat(64),audioUrl:'/audio-v2'}),
   onFailure:reason=>failures.push(reason)
  });
  await audio.listeners.error[0].handler();
  assert.equal(audio.loadCalls,0);
- assert.deepEqual(failures,['revision-changed']);
+ assert.deepEqual(failures,['audio-changed']);
 });
 
 test('audio renewal remains available without Media Session or when metadata setup fails',async()=>{
@@ -1532,8 +1521,8 @@ test('audio renewal remains available without Media Session or when metadata set
  ]){
   const audio=new FakeAudio();
   configureMediaSession({
-   navigator,MediaMetadata,audio,episode:{id:'episode-a',active_revision:1},
-   readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+   navigator,MediaMetadata,audio,episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
+   readDetail:async()=>({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'})
   });
   await audio.listeners.error[0].handler();
   assert.equal(audio.src,'/renewed');
@@ -1548,7 +1537,7 @@ test('pause and seek during renewal update the eventual restore state',async()=>
  const audio=new FakeAudio();
  configureMediaSession({
   navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
-  episode:{id:'episode-a',active_revision:1},
+  episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
   readDetail:()=>new Promise(resolve=>{resolveDetail=resolve})
  });
  const renewal=audio.listeners.error[0].handler();
@@ -1556,7 +1545,7 @@ test('pause and seek during renewal update the eventual restore state',async()=>
  audio.emit('seeking');
  handlers.pause();
  audio.emit('pause');
- resolveDetail({id:'episode-a',active_revision:1,audioUrl:'/renewed'});
+ resolveDetail({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'});
  await renewal;
  audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,73);
@@ -1569,8 +1558,8 @@ test('play requested during renewal is honored after metadata arrives',async()=>
  const audio=new FakeAudio();
  configureMediaSession({
   navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
-  episode:{id:'episode-a',active_revision:1},
-  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+  episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
+  readDetail:async()=>({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'})
  });
  await audio.listeners.error[0].handler();
  audio.emit('pause');
@@ -1583,7 +1572,7 @@ test('failed renewal reads are handled and reported without an unhandled rejecti
  const failures=[];
  const audio=new FakeAudio();
  configureMediaSession({
-  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
+  navigator:{},audio,episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
   readDetail:async()=>{throw Error('offline')},
   onFailure:reason=>failures.push(reason)
  });
@@ -1597,8 +1586,8 @@ test('a failed replacement is bounded and removes its pending restore callback',
  const failures=[];
  const audio=new FakeAudio();
  configureMediaSession({
-  navigator:{},audio,episode:{id:'episode-a',active_revision:1},
-  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'}),
+  navigator:{},audio,episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
+  readDetail:async()=>({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'}),
   onFailure:reason=>failures.push(reason)
  });
  await audio.listeners.error[0].handler();
@@ -1619,12 +1608,12 @@ test('clear releases audio, resets position and cancels pending recovery callbac
  const audio=new FakeAudio();
  const controller=configureMediaSession({
   navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
-  episode:{id:'episode-a',active_revision:1},
+  episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
   readDetail:()=>new Promise(resolve=>{resolveDetail=resolve})
  });
  const renewal=audio.listeners.error[0].handler();
  controller.clear();
- resolveDetail({id:'episode-a',active_revision:1,audioUrl:'/renewed'});
+ resolveDetail({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'});
  await renewal;
  audio.emit('loadedmetadata');
  assert.equal(audio.pauseCalls,1);
@@ -1640,8 +1629,8 @@ test('clear while replacement metadata is pending removes its restore callback',
  const audio=new FakeAudio();
  const controller=configureMediaSession({
   navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},audio,
-  episode:{id:'episode-a',active_revision:1},
-  readDetail:async()=>({id:'episode-a',active_revision:1,audioUrl:'/renewed'})
+  episode:{id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64)},
+  readDetail:async()=>({id:'episode-a',status:'ready',audio_sha256:'a'.repeat(64),audioUrl:'/renewed'})
  });
  await audio.listeners.error[0].handler();
  controller.clear();
@@ -1666,8 +1655,8 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  let hashchange;
  const location={hash:'#episode-a'};
  const fetch=async path=>{
-  if(path.includes('episode-a'))return new Promise(resolve=>{resolveFirst=()=>resolve({ok:true,json:async()=>({id:'episode-a',title:'Episode A',active_revision:1,categories:[],audioUrl:'/a',script:{utterances:[]}})})});
-  return {ok:true,json:async()=>({id:'episode-b',title:'Episode B',active_revision:3,categories:[],audioUrl:'/b',script:{utterances:[]}})};
+  if(path.includes('episode-a'))return new Promise(resolve=>{resolveFirst=()=>resolve({ok:true,json:async()=>({id:'episode-a',title:'Episode A',status:'ready',audio_sha256:'a'.repeat(64),categories:[],audioUrl:'/a',script:{utterances:[]}})})});
+  return {ok:true,json:async()=>({id:'episode-b',title:'Episode B',status:'ready',audio_sha256:'b'.repeat(64),categories:[],audioUrl:'/b',script:{utterances:[]}})};
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
@@ -1688,7 +1677,7 @@ test('a slower episode response cannot replace newer Media Session artwork metad
  assert.equal(host.children.find(child=>child.tag==='article').children[0].children[0].textContent,'Episode B');
 });
 
-for(const activeAudio of [false,true]) test(`queued status stays accurate during polling ${activeAudio?'with':'without'} previous audio`,async()=>{
+test('queued status stays accurate during polling',async()=>{
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.style={}}
   append(...children){this.children.push(...children)}
@@ -1699,9 +1688,9 @@ for(const activeAudio of [false,true]) test(`queued status stays accurate during
  }
  const host=new Element('section'),timers=new Map();
  let nextTimer=0,episodeStatus='queued';
- const detail=()=>({id:'episode-a',revision:2,status:episodeStatus,active_revision:activeAudio?1:null,
-  title:'Episode A',categories:[],audioUrl:activeAudio?'/audio-v1':null,script:{utterances:[]},
-  render_progress:episodeStatus==='running'?{revision:2,status:'running',stage:'synthesizing',completed_fragments:10,fragment_count:31,progress_version:1}:null});
+ const detail=()=>({id:'episode-a',status:episodeStatus,title:'Episode A',categories:[],audioUrl:null,script:{utterances:[]},
+  render_progress:{job_id:'attempt',status:episodeStatus,stage:episodeStatus==='running'?'synthesizing':'queued',
+    completed_fragments:episodeStatus==='running'?10:0,fragment_count:episodeStatus==='running'?31:null,progress_version:1}});
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
@@ -1717,24 +1706,23 @@ for(const activeAudio of [false,true]) test(`queued status stays accurate during
  const card=host.children.find(child=>child.tag==='article');
  const status=card.children.find(child=>child.className==='status');
  const progress=card.children.find(child=>child.className==='render-progress');
- const suffix=activeAudio?' · предыдущая версия доступна':'';
- assert.equal(status.textContent,'В очереди'+suffix);
+ assert.equal(status.textContent,'В очереди');
  const initialBar=progress.children.find(child=>child.className==='progress-track').children[0];
  assert.equal(progress.children[0].textContent,'Ожидание начала озвучивания…');
  assert.equal(progress.attributes['data-indeterminate'],'true');
  assert.equal(initialBar.hidden,true);
  let poll=[...timers.values()][0];timers.clear();await poll();
- assert.equal(status.textContent,'В очереди'+suffix);
+ assert.equal(status.textContent,'В очереди');
  episodeStatus='running';
  poll=[...timers.values()][0];timers.clear();await poll();
- assert.equal(status.textContent,'Озвучивается'+suffix);
+ assert.equal(status.textContent,'Озвучивается');
  const measuredProgress=progress.children.find(child=>child.className==='progress-track').children[0];
  assert.equal(progress.attributes['data-indeterminate'],'false');
  assert.equal(measuredProgress.hidden,false);
  assert.equal(measuredProgress.style.width,'32%');
 });
 
-test('running detail without a job starts UI polling without replacing active audio',async()=>{
+test('running detail without a job offers manual status refresh',async()=>{
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
   append(...children){this.children.push(...children)}
@@ -1754,23 +1742,21 @@ test('running detail without a job starts UI polling without replacing active au
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler},setTimeout(){},clearTimeout(){}},
     setTimeout(){},clearTimeout(){},location,
     fetch:async()=>({ok:true,json:async()=>({
-      id:'episode-a',revision:2,status:'running',active_revision:1,title:'Episode A',
-      categories:[],audioUrl:'/audio-v1',script:{utterances:[]}
+      id:'episode-a',status:'running',title:'Episode A',
+      categories:[],audioUrl:null,script:{utterances:[]}
     })}),
     helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
    });
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
  assert.ok(card);
- const progress=card.children.find(child=>child.className==='render-progress');
- assert.ok(progress);
- assert.match(progress.children[0].textContent,/Озвучивание|Определение/);
+ assert.ok(card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить статус'));
  location.hash='';
  hashchange();
  await new Promise(resolve=>setImmediate(resolve));
 });
 
-test('initial render exposes the first playable revision without autoplay',async()=>{
+test('initial render exposes the playable episode without autoplay',async()=>{
  const players=[];
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.playCalls=0}
@@ -1793,13 +1779,12 @@ test('initial render exposes the first playable revision without autoplay',async
   calls++;
   const ready=calls>1;
   return {ok:true,json:async()=>({
-   id:'episode-a',title:ready?'Episode rev2':'Episode rev1',revision:2,status:ready?'ready':'running',
-   active_revision:ready?2:null,categories:[],audioUrl:ready?'/audio-v2':null,
+   id:'episode-a',title:'Episode',status:ready?'ready':'running',audio_sha256:'a'.repeat(64),
+   categories:[],audioUrl:ready?'/audio-v2':null,
    duration_ms:ready?6000:null,generated_at:ready?'2026-12-14T12:00:00Z':null,
-   render_progress:{revision:2,status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
+   render_progress:{job_id:'attempt',status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
     completed_fragments:ready?3:1,fragment_count:3,progress_version:ready?2:1},
-   active_script:{utterances:[{locale:'ja-JP',text:'準備完了'}]},
-   script:{utterances:[{locale:'ja-JP',text:ready?'準備完了':'準備中'}]}
+   script:{utterances:[{locale:'ja-JP',text:'準備完了'}]}
   })};
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
@@ -1824,15 +1809,15 @@ test('initial render exposes the first playable revision without autoplay',async
  assert.equal(player.src,'/audio-v2');
  assert.equal(player.playCalls,0);
  assert.equal(player.paused,true);
- assert.equal(card.children[0].children[0].textContent,'Episode rev2');
- assert.equal(mediaSession.metadata.title,'Episode rev2');
+ assert.equal(card.children[0].children[0].textContent,'Episode');
+ assert.equal(mediaSession.metadata.title,'Episode');
  assert.match(card.children.find(child=>child.className==='meta').textContent,/0:06/);
  assert.match(card.children.find(child=>child.className==='transcript').children[1].children[0].textContent,/準備完了/);
  assert.equal(card.children.some(child=>child.tag==='button'&&child.textContent==='Обновить статус'),false);
  assert.equal(calls,3);
  playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  assert.equal(player.src,'/audio-v2');
- assert.equal(mediaSession.metadata.title,'Episode rev2');
+ assert.equal(mediaSession.metadata.title,'Episode');
 });
 
 test('ready without an audio URL stays manually refreshable until audio is available',async()=>{
@@ -1857,9 +1842,9 @@ test('ready without an audio URL stays manually refreshable until audio is avail
   const ready=calls>1;
   const audioAvailable=calls>2;
   return {ok:true,json:async()=>({
-   id:'episode-a',title:'Episode A',revision:2,status:ready?'ready':'running',
-   active_revision:ready?2:null,categories:[],audioUrl:audioAvailable?'/audio-v2':null,
-   render_progress:{revision:2,status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
+   id:'episode-a',title:'Episode A',status:ready?'ready':'running',audio_sha256:'a'.repeat(64),
+   categories:[],audioUrl:audioAvailable?'/audio-v2':null,
+   render_progress:{job_id:'attempt',status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
     completed_fragments:ready?3:1,fragment_count:3,progress_version:ready?2:1},
    script:{utterances:[]}
   })};
@@ -1890,169 +1875,6 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  assert.equal(playerHost.children.find(child=>child.tag==='audio').src,'/audio-v2');
 });
 
-test('revision changes show an explicit refresh action instead of replacing episode audio',async()=>{
- let audioElement;
- class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=12;this.duration=100}
-  append(...children){this.children.push(...children)}
-  replaceChildren(...children){this.children=children}
-  setAttribute(name,value){this.attributes[name]=value}
-  getAttribute(name){return this.attributes[name]}
-  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
-  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
-  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
-  set src(value){this._src=value;if(this.tag==='audio')audioElement=this}
-  get src(){return this._src||''}
-  play(){return Promise.resolve()}
- }
- const host=new Element('section'),playerHost=new Element('section');
- let calls=0;
- const fetch=async()=>({ok:true,json:async()=>({
-  id:'episode-a',title:'Episode A',active_revision:++calls===1?1:2,
-  categories:[],audioUrl:calls===1?'/audio-v1':'/audio-v2',script:{utterances:[]}
- })});
- runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
-  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
-    window:{navigator:{},addEventListener(){}},
-    location:{hash:'#episode-a'},
-    fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
-   });
- await new Promise(resolve=>setImmediate(resolve));
- playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- audioElement.emit('error');
- await new Promise(resolve=>setImmediate(resolve));
- const card=host.children.find(child=>child.tag==='article');
- const notice=playerHost.children.find(child=>child.tag==='p');
- const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
- assert.match(notice.textContent,/новая версия/i);
- assert.equal(refresh.hidden,false);
- assert.equal(audioElement.src,'/audio-v1');
-});
-
-for(const readyAudioAvailable of [true,false]) test(`queued revision activation keeps its refresh notice ${readyAudioAvailable?'with':'without'} the new audio URL`,async()=>{
- const players=[];
- class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false;this.paused=true;this.currentTime=0;this.duration=100;this.playCalls=0}
-  append(...children){this.children.push(...children)}
-  replaceChildren(...children){this.children=children}
-  setAttribute(name,value){this.attributes[name]=value}
-  getAttribute(name){return this.attributes[name]}
-  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
-  removeEventListener(event,handler){this.listeners[event]=(this.listeners[event]||[]).filter(item=>item!==handler)}
-  emit(event){for(const handler of [...(this.listeners[event]||[])])handler()}
-  set src(value){this._src=value;if(this.tag==='audio')players.push(this)}
-  get src(){return this._src||''}
-  removeAttribute(name){if(name==='src')this._src=''}
-  load(){}
-  pause(){this.paused=true}
-  play(){this.paused=false;this.playCalls++;return Promise.resolve()}
- }
- const host=new Element('section'),playerHost=new Element('section');
- const timers=new Map();
- let nextTimer=0;
- const location={hash:'#episode-a'};
- const fetch=async()=>{
-  const call=fetch.calls++;
-  const ready=call>0;
-  return {ok:true,json:async()=>({
-   id:'episode-a',title:'Episode A',revision:3,status:ready?'ready':'running',
-   active_revision:ready?3:2,categories:[],audioUrl:ready?(readyAudioAvailable?'/audio-v3':null):'/audio-v2',
-   render_progress:{revision:3,status:ready?'ready':'running',stage:ready?'ready':'synthesizing',
-    completed_fragments:ready?31:30,fragment_count:31,progress_version:ready?2:1},
-   active_script:{utterances:[{locale:'ja-JP',text:ready?'新しい版':'古い版'}]},
-   script:{utterances:[{locale:'ja-JP',text:'古い版'}]}
-  })};
- };
- fetch.calls=0;
- const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
-  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
- runInNewContext(html,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
-  window:{navigator:{},addEventListener(){}},location,fetch,
-  setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
-  clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
- });
- await new Promise(resolve=>setImmediate(resolve));
- const card=host.children.find(child=>child.tag==='article');
- playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- const oldPlayer=players[0];
- assert.equal(oldPlayer.src,'/audio-v2');
- oldPlayer.currentTime=42;
- oldPlayer.emit('seeking');
- oldPlayer.paused=false;
- const initialTranscript=card.children.find(child=>child.className==='transcript');
- assert.match(initialTranscript.children[1].children[0].textContent,/古い版/);
- const progress=card.children.find(child=>child.className==='render-progress');
- assert.equal(progress.hidden,false);
- const poll=[...timers.values()][0];
- timers.clear();
- await poll();
- const notice=card.children.find(child=>child.tag==='div'&&child.className==='status');
- const refresh=card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
- assert.match(notice.textContent,/новая версия/i);
- assert.equal(refresh.hidden,false);
- assert.equal(progress.hidden,readyAudioAvailable);
- oldPlayer.emit('loadedmetadata');
- assert.equal(refresh.hidden,false);
- assert.equal(oldPlayer.src,'/audio-v2');
- assert.equal(oldPlayer.currentTime,42);
- assert.equal(oldPlayer.paused,false);
- assert.equal(card.children.find(child=>child.className==='transcript'),initialTranscript);
- if(!readyAudioAvailable)return;
- await refresh.onclick();
- assert.equal(oldPlayer.src,'/audio-v3');
- assert.equal(oldPlayer.currentTime,0);
- playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- assert.equal(oldPlayer.src,'/audio-v3');
- assert.match(host.children.find(child=>child.tag==='article').children.find(child=>child.className==='transcript').children[1].children[0].textContent,/新しい版/);
-});
-
-test('ready active revision does not offer a redundant refresh action',async()=>{
- class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.hidden=false}
-  append(...children){this.children.push(...children)}
-  replaceChildren(...children){this.children=children}
-  setAttribute(name,value){this.attributes[name]=value}
-  getAttribute(name){return this.attributes[name]}
-  addEventListener(event,handler){(this.listeners[event]??=[]).push(handler)}
-  set src(value){this._src=value}
-  get src(){return this._src||''}
- }
- const host=new Element('section');
- const timers=new Map();
- let nextTimer=0;
- const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
-  .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-  .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
-   'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
- runInNewContext(html,{
-  document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
-  window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
-  fetch:async()=>({ok:true,json:async()=>({
-   id:'episode-a',title:'Episode A',revision:2,active_revision:2,status:'ready',
-   categories:[],audioUrl:'/audio-v2',
-   render_progress:{revision:2,status:'ready',stage:'ready',completed_fragments:31,fragment_count:31,progress_version:2},
-   script:{utterances:[]}
-  })}),
-  setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
-  clearTimeout(id){timers.delete(id)},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
- });
- await new Promise(resolve=>setImmediate(resolve));
- const poll=[...timers.values()][0];
- timers.clear();
- await poll();
- const refresh=host.children.find(child=>child.tag==='article').children.find(child=>child.tag==='button'&&child.textContent==='Обновить урок');
- assert.equal(refresh.hidden,true);
- assert.equal(host.children.find(child=>child.tag==='article').children.some(child=>child.className==='render-progress'),false);
-});
-
 for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwrites new player intent or autoplays ${leaveBeforeMetadata?'after leaving':'before metadata'}`,async()=>{
  const players=[];
  class Element {
@@ -2079,7 +1901,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
   if(!path.includes('?id='))return {ok:true,json:async()=>({episodes:[]})};
   calls++;
   if(calls===2)return {ok:false,json:async()=>({error:'offline'})};
-  return {ok:true,json:async()=>({id:'episode-a',title:'Episode A',active_revision:1,categories:[],audioUrl:`/audio-${calls}`,script:{utterances:[]}})};
+  return {ok:true,json:async()=>({id:'episode-a',title:'Episode A',status:'ready',audio_sha256:'a'.repeat(64),categories:[],audioUrl:`/audio-${calls}`,script:{utterances:[]}})};
  };
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
@@ -2160,7 +1982,7 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
   return {card:host.children.find(child=>child.tag==='article'),toggle:playerHost.children.find(child=>child.className==='player-controls').children[2].children[1].children[1]};
  };
  const source='日本語 <img src=x onerror=alert(1)>';
- response={id:'episode',title:'Episode',description:'',categories:[],status:'ready',revision:1,active_revision:1,audioUrl:null,
+ response={id:'episode',title:'Episode',description:'',categories:[],status:'ready',audioUrl:null,
   script:{utterances:[{id:'ja',locale:'ja-JP',text:source,readingAnnotations:[{start:0,end:3,surface:'日本語',kana:'にほんご'}]}]}};
  let {card,toggle}=await render();
  let transcript=card.children.find(child=>child.className==='transcript');

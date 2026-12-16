@@ -7,6 +7,7 @@ import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChalle
 import {renderAzure} from '../src/azure-tts.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
 import {validateScript} from '../src/script.mjs';
+import {setupSingleEpisodeDb} from './fixtures/single-episode-db.mjs';
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const config=authConfig(env);
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
@@ -74,7 +75,8 @@ test('real SDK handshake lists 9 annotated tools; read-only token cannot create 
     assert.equal(tools.find(t=>t.name==='delete_episode').annotations.destructiveHint,true);
     const r=await client.callTool({name:'list_episodes',arguments:{}});assert.equal(JSON.parse(r.content[0].text)[0].id,id);
     const denied=await client.callTool({name:'create_episode',arguments:{script,idempotency_key:'test'}});assert.equal(denied.isError,true);assert.equal(calls,0);
-    const render=await client.callTool({name:'render_episode',arguments:{id,revision:1}});assert.equal(render.isError,true);assert.equal(calls,0);
+    const render=await client.callTool({name:'render_episode',arguments:{id}});assert.equal(render.isError,true);assert.equal(calls,0);
+    const edit=await client.callTool({name:'update_script',arguments:{id,expected_script_token:id,script}});assert.equal(edit.isError,true);assert.equal(calls,0);
   }finally{await close();}
 });
 test('write token sends original structured utterances and stable key',async()=>{
@@ -86,11 +88,23 @@ test('write token sends original structured utterances and stable key',async()=>
   ]};
   try{const r=await client.callTool({name:'create_episode',arguments:{script:scriptWithCue,idempotency_key:'test'}});assert.deepEqual(JSON.parse(r.content[0].text),{script:scriptWithCue,idempotency_key:'test'});}finally{await close();}
 });
-test('MCP discovers readingAnnotations and preserves display and speech annotations through create and revise storage',async()=>{
+test('MCP reports retained legacy data and uncertain claims as actionable errors',async()=>{
+ const {client,close}=await connected(READ+' '+WRITE,{
+  delete_episode:async()=>{throw Error('Episode deletion paused: retained legacy data requires separately approved cleanup');},
+  render_episode:async()=>{throw Error('Render claim outcome unknown; manual investigation required');}
+ });
+ try{
+  const deletion=await client.callTool({name:'delete_episode',arguments:{id,confirm_title:'Test'}});
+  assert.equal(deletion.isError,true);assert.match(deletion.content[0].text,/separately approved cleanup/);
+  const render=await client.callTool({name:'render_episode',arguments:{id}});
+  assert.equal(render.isError,true);assert.match(render.content[0].text,/claim outcome unknown/);
+ }finally{await close()}
+});
+test('MCP discovers readingAnnotations and preserves display and speech annotations through create and draft editing',async()=>{
   const calls=[];
   const sql=async(strings,...values)=>{
     calls.push({query:strings.join(' '),values});
-    return [{id,revision:calls.length,status:'queued'}];
+    return [{id,script_token:id,status:'draft'}];
   };
   const {client,close}=await connected(READ+' '+WRITE,libraryOps(sql,{origin:'https://example.test'}));
   const annotated={...script,utterances:[
@@ -102,15 +116,15 @@ test('MCP discovers readingAnnotations and preserves display and speech annotati
   try{
     assert.deepEqual(validateScript(annotated),[]);
     const {tools}=await client.listTools();
-    for(const name of ['create_episode','revise_episode']){
+    for(const name of ['create_episode','update_script']){
       const tool=tools.find(item=>item.name===name);
       assert.ok(tool);
-      assert.match(tool.description,/readingAnnotations.*display furigana/);
+      assert.match(tool.description,/readingAnnotations.*furigana/);
       assert.ok(tool.inputSchema.properties.script.properties.utterances.items.properties.readingAnnotations);
     }
     for(const [name,args] of [
       ['create_episode',{script:annotated,idempotency_key:'test'}],
-      ['revise_episode',{script:annotated,id,expected_revision:1}]
+      ['update_script',{script:annotated,id,expected_script_token:id}]
     ]){
       const result=await client.callTool({name,arguments:args});
       assert.equal(result.isError,undefined);
@@ -125,7 +139,7 @@ test('MCP discovers readingAnnotations and preserves display and speech annotati
     invalid.utterances[0].readingAnnotations[0].kana='not-kana';
     for(const [name,args] of [
       ['create_episode',{script:invalid,idempotency_key:'invalid-test'}],
-      ['revise_episode',{script:invalid,id,expected_revision:2}]
+      ['update_script',{script:invalid,id,expected_script_token:id}]
     ]){
       const result=await client.callTool({name,arguments:args});
       assert.equal(result.isError,true);
@@ -138,7 +152,7 @@ test('adaptive timing render requirement is reported explicitly',async()=>{
     prepare_render:async()=>{throw Error('Adaptive recall timing requires Speech SDK bookmark timelines');}
   });
   try{
-    const result=await client.callTool({name:'prepare_render',arguments:{id,revision:1,transport:'rest'}});
+    const result=await client.callTool({name:'prepare_render',arguments:{id,transport:'rest'}});
     assert.equal(result.isError,true);
     assert.match(result.content[0].text,/Adaptive recall timing requires Speech SDK bookmark timelines/);
   }finally{await close();}
@@ -147,11 +161,15 @@ test('render disabled before database or provider access',async()=>{
   const ops=libraryOps(()=>{throw Error('SQL should not be called');},{origin:'https://example.test',env:{}});
   await assert.rejects(ops.render_episode({id,revision:1}),/Rendering disabled/);
 });
-test('render failure never issues active revision update',async()=>{
-  const calls=[];const sql=async(strings,...vals)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
-  sql.transaction=()=>{throw Error('unexpected transaction');};
-  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:async()=>{throw Error('provider failed');}});
-  const r=await ops.render_episode({id,revision:2});assert.equal(r.status,'failed');assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
+test('ambiguous provider failure leaves the episode unpublished and locks the job',async()=>{
+  const {db,sql,objects,store}=await setupSingleEpisodeDb();
+  try{
+    const ops=libraryOps(sql,{origin:'https://example.test',env,storage:store,render:async()=>{throw Error('provider failed');}});
+    const episode=await ops.create_episode({script,idempotency_key:'unknown-provider'});
+    await assert.rejects(ops.render_episode({id:episode.id}),/outcome unknown/);
+    const detail=await ops.get_episode({id:episode.id});
+    assert.equal(detail.status,'unknown');assert.equal(detail.audio_sha256,null);assert.equal(objects.size,0);
+  }finally{await db.close()}
 });
 
 test('OAuth consent form permits same-origin browser POST, retains nonce and origin checks',async()=>{
@@ -197,66 +215,51 @@ test('OAuth consent form permits same-origin browser POST, retains nonce and ori
   }
 });
 
-test('rendering is preview-only and failed revisions cannot be retried',async()=>{
-  const sql=async()=>[{id,revision:2,status:'failed',script,active_revision:1}];
+test('rendering is preview-only and failed attempts require explicit retry',async()=>{
+  const sql=async()=>[{id,status:'failed',script}];
   const noRender=async()=>{throw Error('must not synthesize');};
   const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:noRender});
-  await assert.rejects(ops.render_episode({id,revision:1}),/Revision conflict/);
-  assert.equal((await ops.render_episode({id,revision:2})).status,'failed');
-  await assert.rejects(libraryOps(sql,{env:{VERCEL_ENV:'production'}}).render_episode({id,revision:2}),/Rendering disabled/);
+  await assert.rejects(ops.render_episode({id}),/explicit retry/);
+  await assert.rejects(libraryOps(sql,{env:{VERCEL_ENV:'production'}}).render_episode({id}),/Rendering disabled/);
 });
 
-test('invalid speech plan does not claim or synthesize a revision',async()=>{
+test('invalid speech plan does not claim or synthesize a job',async()=>{
  let calls=0;
- const sql=async()=>{calls++;return [{id,revision:2,status:'queued',script:{...script,utterances:[{id:'a',locale:'ru-RU',text:'Привет 日本語'}]},active_revision:1}];};
+ const sql=async()=>{calls++;return [{id,status:'draft',script:{...script,utterances:[{id:'a',locale:'ru-RU',text:'Привет 日本語'}]}}];};
  const ops=libraryOps(sql,{env:{VERCEL_ENV:'preview'},render:async()=>{throw Error('unexpected render');}});
- await assert.rejects(ops.render_episode({id,revision:2}),/unsupported script/);assert.equal(calls,1);
+ await assert.rejects(ops.render_episode({id}),/must not contain Japanese/);assert.equal(calls,1);
 });
-test('one claim succeeds; new revision stores audio before activating it',async()=>{
- let status='queued',active=1,renders=0;const events=[];
- const sql=(strings,...vals)=>{
-   const query=strings.join(' ');
-   if(query.includes('SELECT e.id, e.title'))return Promise.resolve([{id,revision:2,status,script,active_revision:active}]);
-   if(query.includes("SET status='running'")){if(status!=='queued')return Promise.resolve([]);status='running';events.push('claim');return Promise.resolve([{revision:2}]);}
-   if(query.includes("SET status='ready'")){assert.equal(events.at(-1),'store');events.push('ready');status='ready';return Promise.resolve([]);}
-   if(query.includes('SET active_revision')){assert.equal(status,'ready');active=2;events.push('activate');return Promise.resolve([]);}
-   throw Error('Unexpected query');
- };
- sql.transaction=async queries=>Promise.all(queries);
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},
- render:async()=>{renders++;assert.equal(active,1);return {bytes:Buffer.alloc(44),durationMs:1000};},
- storage:()=>({put:async()=>{assert.equal(active,1);events.push('store');}})});
- const [a,b]=await Promise.all([ops.render_episode({id,revision:2}),ops.render_episode({id,revision:2})]);
- assert.equal(renders,1);assert.equal(active,2);assert.equal(a.status,'ready');assert.ok(['running','ready'].includes(b.status));
- assert.deepEqual(events,['claim','store','ready','activate']);
+test('real adapter quality failure is recorded without uploading audio',async()=>{
+ const {db,sql}=await setupSingleEpisodeDb();
+ try{
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},wait:async()=>{},
+   render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>Buffer.alloc(10)}),g),
+   storage:()=>{throw Error('unexpected upload');}});
+  const episode=await ops.create_episode({script,idempotency_key:'quality-failure'});
+  const result=await ops.render_episode({id:episode.id});
+  assert.equal(result.status,'failed');assert.equal(result.code,'audio_invalid');
+  const detail=await ops.get_episode({id:episode.id});assert.equal(detail.status,'failed');assert.equal(detail.audio_sha256,null);
+ }finally{await db.close()}
 });
-test('real adapter quality failure is recorded without uploading or changing active audio',async()=>{
- const calls=[];const sql=async(strings)=>{calls.push(strings.join(' '));return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
- sql.transaction=()=>{throw Error('unexpected transaction');};
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
- render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>Buffer.alloc(10)}),g),
- storage:()=>{throw Error('unexpected upload');}});
- const result=await ops.render_episode({id,revision:2});
- assert.equal(result.status,'failed');assert.equal(result.code,'audio_invalid');
- assert.ok(calls.at(-1).includes("status='failed'"));assert.ok(!calls.some(s=>s.includes('SET active_revision')));
-});
-test('later silent clip after a valid one fails the whole revision: no partial upload, old revision stays active',async()=>{
+test('later silent clip after a valid one fails the whole job without partial upload',async()=>{
  const pcm=(ms,quietFromMs=Infinity)=>{const n=ms*24,b=Buffer.alloc(44+n*2);
   b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
   b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);
   for(let i=0;i<n&&i/24<quietFromMs;i++)b.writeInt16LE(i%2?3000:-3000,44+i*2);return b;};
- const calls=[];const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
- sql.transaction=()=>{throw Error('unexpected transaction');};
+ const {db,sql}=await setupSingleEpisodeDb();
  let requests=0;
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},
- render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,20)}),g,{now:()=>0,wait:async()=>{}}),
- storage:()=>{throw Error('unexpected upload');}});
- const r=await ops.render_episode({id,revision:2});
- assert.equal(requests,2);assert.equal(r.status,'failed');
- assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:8980,longestQuietStartMs:20,quietPercent:100});
- assert.ok(calls.at(-1).sql.includes("status='failed'")&&calls.at(-1).sql.includes("status='running'"));
- assert.ok(calls.at(-1).vals.includes('audio_too_short_f2'));
- assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')||c.sql.includes("SET status='ready'")));
+ try{
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview',AZURE_SPEECH_REGION:'test',AZURE_SPEECH_KEY:'fake'},wait:async()=>{},
+   render:(s,e,_req,g)=>renderAzure(s,e,async()=>({ok:true,arrayBuffer:async()=>++requests===1?pcm(1000):pcm(9000,20)}),g,{now:()=>0,wait:async()=>{}}),
+   storage:()=>{throw Error('unexpected upload');}});
+  const episode=await ops.create_episode({script,idempotency_key:'silent-clip'});
+  const r=await ops.render_episode({id:episode.id});
+  assert.equal(requests,2);assert.equal(r.status,'failed');
+  assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:9000,longestQuietMs:8980,longestQuietStartMs:20,quietPercent:100});
+  const detail=await ops.get_episode({id:episode.id});
+  assert.equal(detail.status,'failed');assert.equal(detail.audio_sha256,null);
+  assert.deepEqual(detail.render_progress.diagnostic,r.diagnostic);
+ }finally{await db.close()}
 });
 
 test('MCP rejects oversized or batched requests and oversized collections before Zod',()=>{
@@ -269,14 +272,14 @@ test('MCP rejects oversized or batched requests and oversized collections before
 });
 
 test('clip failure records ordinal and returns only safe numeric diagnostic fields',async()=>{
- const calls=[];
- const sql=async(strings,...vals)=>{calls.push({sql:strings.join(' '),vals});return calls.length===1?[{id,revision:2,status:'queued',script,active_revision:1}]:[{revision:2}];};
- sql.transaction=()=>{throw Error('unexpected transaction');};
- const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48,private:'not exposed'}});}});
- const r=await ops.render_episode({id,revision:2});
- assert.equal(r.status,'failed');assert.equal(r.code,'audio_excess_silence');
- assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});
- assert.ok(calls.at(-1).vals.includes('audio_excess_silence_f2'));
- assert.ok(!calls.some(c=>c.sql.includes('SET active_revision')));
- assert.doesNotMatch(JSON.stringify(r),/private/);
+ const {db,sql}=await setupSingleEpisodeDb();
+ try{
+  const ops=libraryOps(sql,{origin:'https://example.test',env:{VERCEL_ENV:'preview'},wait:async()=>{},render:async()=>{throw Object.assign(Error('private provider response'),{statusCode:'audio_excess_silence',fragmentIndex:2,audioMetrics:{durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48,private:'not exposed'}});}});
+  const episode=await ops.create_episode({script,idempotency_key:'safe-diagnostics'});
+  const r=await ops.render_episode({id:episode.id});
+  assert.equal(r.status,'failed');assert.equal(r.code,'audio_excess_silence');
+  assert.deepEqual(r.diagnostic,{fragmentIndex:2,durationMs:10000,longestQuietMs:4800,longestQuietStartMs:2000,quietPercent:48});
+  assert.deepEqual((await ops.get_episode({id:episode.id})).render_progress.diagnostic,r.diagnostic);
+  assert.doesNotMatch(JSON.stringify(r),/private/);
+ }finally{await db.close()}
 });
