@@ -29,6 +29,7 @@ export function createLocalBackend(sql, audioRoot) {
     list: options => listLibraryPage(c, options),
     listCategories: () => c.listCategories(),
     get: id => c.get(id),
+    getRenderProgress: id => c.getRenderProgress(id),
     async getDeleted(id) {
       const rows = await sql`SELECT title FROM episodes WHERE id=${id}::uuid AND deleted_at IS NOT NULL`;
       return rows[0] ?? null;

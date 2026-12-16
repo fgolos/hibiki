@@ -2,7 +2,18 @@
 
 **Last updated: 2026-12-16.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current state: issue #57 offline local development (2026-12-16)
+## Current state: roadmap #54 stage 4 (2026-12-16)
+
+- Focused implementation issue [#60](https://github.com/fgolos/hibiki/issues/60) is a sub-issue of roadmap [#54](https://github.com/fgolos/hibiki/issues/54). The implementation and local measurements are complete on `stage4-db-payloads`; review/UAT are pending. Nothing was deployed, and stage 4 remains open until acceptance.
+- Web catalog pages now omit description/category values that the list UI does not use; database-side search still checks descriptions, and MCP list results retain both fields. Episode detail and `get_episode` remain unchanged. Render polling uses a progress-only projection and fetches full detail once the episode becomes ready.
+- Local PostgreSQL measurement used the same 37-episode working library before and after (34 ready). Sizes below are approximate UTF-8 bytes from `JSON.stringify` of PostgreSQL driver rows, not wire-protocol measurements. A temporary render/job scenario used the largest stored script and was rolled back; the library still contained 37 episodes and 34 ready episodes afterward.
+  - Web library page: 19,286 -> 12,223 bytes for 37 rows (-36.6%), one query both times. MCP list remains 19,286 bytes and one query; categories remain 524 bytes and one query.
+  - Full episode detail: 26,071 bytes and one query. Ten active status polls: 261,880 -> 3,850 bytes (-98.5%), with ten queries both times.
+  - 156 render progress writes: 18,046 -> 2,340 bytes (-87.0%), with 156 queries both times. Six batch-completion writes: 150 -> 90 bytes, with six queries both times.
+  - Render finalization still returns about 25.2 KB including the script required to verify the plan and assemble the audio. The catalog MCP fields, detail payload and necessary render-worker data were intentionally retained.
+- No remote Hibiki database/storage access, migrations, TTS, MP3 conversion or storage migration was performed.
+
+## Completed stage 3: issue #57 offline local development (2026-12-16)
 
 - Stage 3 ([#57](https://github.com/fgolos/hibiki/issues/57)) passed owner iPhone UAT and independent review. PR [#59](https://github.com/fgolos/hibiki/pull/59) merged at `8c1e4c39dd874223604dee6ea1af5d59b0246343`; #57 is closed.
 - Implemented the three local modes and data commands: `dev` fixture, `dev:real` read-only DEV, `dev:local` local PostgreSQL/audio/simulated TTS, `local:refresh` read-only DEV staging with checksum-based audio reuse, and cloud-independent `local:reset`.

@@ -2,7 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { createLocalHandler, validateDevelopmentTargets } from '../scripts/dev-https.mjs';
+import { createBackend, createLocalHandler, validateDevelopmentTargets } from '../scripts/dev-https.mjs';
 import { listLibraryPage } from '../src/catalog.mjs';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -29,6 +29,10 @@ async function withServer(run, list, fetchImpl) {
     async listCategories() { return [{ category: 'Grammar', episodes: 1 }]; },
     async list(options) { calls.push(options); return list ? list(options) : { episodes: [{ id, title: 'fixture' }], nextOffset: null }; },
     async get(value) { calls.push('get'); return value === id ? { id, status:'ready', audio_sha256:'a'.repeat(64), audio_key: 'private-key' } : null; },
+    async getRenderProgress(value) {
+      calls.push('progress');
+      return value === id ? { id, status: 'running', render_progress: { job_id: id, status: 'running', stage: 'synthesizing' } } : null;
+    },
     async audioUrl() { return 'https://storage.invalid/synthetic'; }
   };
   let handler;
@@ -107,14 +111,18 @@ test('real-data pages forward search, category, sort and offset to the catalog',
       assert.equal((await localRequest(base + '/api/library?offset=-1', { headers })).status, 503);
     }, options => listLibraryPage(catalog, options));
     assert.deepEqual(calls, [
-      { search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 0 },
-      { search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 50 },
-      { search: 'missing', category: '', sort: 'newest', limit: 51, offset: 0 }
+      { includeDescriptionAndCategories: false, search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 0 },
+      { includeDescriptionAndCategories: false, search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 50 },
+      { includeDescriptionAndCategories: false, search: 'missing', category: '', sort: 'newest', limit: 51, offset: 0 }
     ]);
 });
 
 test('real audio is proxied without exposing storage keys and pinned to its digest', async () => {
   await withServer(async ({ base, headers, calls }) => {
+    const progress = await (await localRequest(`${base}/api/library?id=${id}&progress=1`, { headers })).json();
+    assert.deepEqual(progress, {
+      id, status: 'running', render_progress: { job_id: id, status: 'running', stage: 'synthesizing' }
+    });
     const episode = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
     assert.equal(episode.audio_key, undefined);
     assert.equal(episode.audioUrl, `/api/audio?id=${id}&sha256=${'a'.repeat(64)}`);
@@ -150,6 +158,18 @@ test('DEV target validation rejects other databases, branches and storage', () =
   assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: 'postgresql://fixture@other.example/hibiki' }));
   assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: env.DATABASE_URL.replace('/hibiki', '/other') }));
   assert.throws(() => validateDevelopmentTargets({ ...env, AWS_ENDPOINT_URL_S3: 'https://other.example' }));
+});
+
+test('real-data backend exposes render progress without connecting', () => {
+  const backend = createBackend({
+    DATABASE_URL: 'postgresql://offline@ep-quiet-violet-bgbtdp7z.c-9.eu-central-1.aws.neon.tech/hibiki',
+    AWS_ENDPOINT_URL_S3: 'https://br-flat-hat-bgr0jn4f.storage.c-9.eu-central-1.aws.neon.tech',
+    AWS_REGION: 'eu-central-1',
+    AWS_ACCESS_KEY_ID: 'offline-test',
+    AWS_SECRET_ACCESS_KEY: 'offline-test',
+    HIBIKI_AUDIO_BUCKET: 'hibiki-audio'
+  });
+  assert.equal(typeof backend.getRenderProgress, 'function');
 });
 
 test('Wi-Fi detection selects one active private address and rejects ambiguity', { skip: process.platform !== 'win32' }, () => {
