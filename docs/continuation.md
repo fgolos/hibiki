@@ -9,7 +9,7 @@
 - `npm test` passed 308 tests, failed 0, skipped 1 (the opt-in real PostgreSQL lifecycle test). `git diff --check` passed, the README JSON example passes `validateScript`, and the PowerShell launcher parses with credential isolation at script scope.
 - LOCAL started successfully at loopback and trusted-LAN HTTPS. The API reported 37 existing episodes and `LOCAL`; a temporary draft was created, its script and metadata were edited, then it was deleted and its detail endpoint returned 404. The server was stopped. No real playback or Azure synthesis was performed; `.env.local.local` is absent, so the authorized real-Azure test was unavailable.
 - No Neon access, CLOUD live test, deployment, Production access, migration or credential-value inspection occurred. CLOUD remains covered only by local test doubles. The independent security review found no vulnerabilities. Correctness review found a stale-lock cleanup race; token-named lock entries and a deterministic regression test now ensure cleanup cannot remove a replacement renderer's lock. Actual iPhone Safari behavior and the changed modes' owner UAT remain unverified.
-- README includes launch, JSON import, safety and owner UAT instructions. The change remains uncommitted; PR creation is pending owner review and explicit commit/push approval.
+- README includes launch, JSON import, safety and owner UAT instructions. Commit `084372e9d1a7dd8b3bf3520ba0e38095bb2a5afe` is on open-for-review PR [#63](https://github.com/fgolos/hibiki/pull/63), targeting `main` and closing #62. No merge or deployment occurred; owner UAT remains pending.
 
 ### Verified DEV baseline (2026-12-17)
 
