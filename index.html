@@ -431,7 +431,7 @@ function loseAuthentication(broadcast){
  if(broadcast){try{window.localStorage.setItem(signOutSignalKey,Date.now()+'-'+Math.random())}catch{storageFailed=true}}
  err('Вход завершён. Войдите снова, чтобы открыть библиотеку.'+(storageFailed?' Не удалось удалить сохранённые позиции или уведомить другие вкладки.':''));
 }
-async function read(id,search='',category='',sort='newest',offset=0){let epoch=authEpoch;const request=++requestSequence;const filters=[search?'search='+encodeURIComponent(search):'',category?'category='+encodeURIComponent(category):'',sort!=='newest'?'sort='+encodeURIComponent(sort):'',offset?'offset='+offset:''].filter(Boolean).join('&');const query=id?'?id='+encodeURIComponent(id):filters?'?'+filters:'';const r=await fetch('/api/library'+query,{cache:'no-store'});
+async function read(id,search='',category='',sort='newest',offset=0,{progressOnly=false}={}){let epoch=authEpoch;const request=++requestSequence;const filters=[search?'search='+encodeURIComponent(search):'',category?'category='+encodeURIComponent(category):'',sort!=='newest'?'sort='+encodeURIComponent(sort):'',offset?'offset='+offset:''].filter(Boolean).join('&');const query=id?'?id='+encodeURIComponent(id)+(progressOnly?'&progress=1':''):filters?'?'+filters:'';const r=await fetch('/api/library'+query,{cache:'no-store'});
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 let redirectedToSignIn=false;
 if(r.redirected&&r.url){const url=new URL(r.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
@@ -604,7 +604,7 @@ function err(message){host.replaceChildren(el('p',message||'Не удалось 
 function stopProgressPolling(){progressPoller?.stop();progressPoller=null;progressEpisode='';progressSnapshot=null;progressHost=null;progressStatus=null;progressCard=null}
 function applyRenderProgress(snapshot){if(!progressHost)return;const formatted=formatRenderProgress(snapshot);progressHost.replaceChildren(el('div',formatted.label,'status'));const track=el('div',undefined,'progress-track');const bar=el('div',undefined,'progress-bar');bar.hidden=formatted.indeterminate;if(!formatted.indeterminate&&Number.isFinite(formatted.percent)){setProgressBarWidth(bar,formatted.percent);progressHost.setAttribute('aria-valuenow',String(formatted.percent));}else{progressHost.setAttribute('aria-valuenow','');}progressHost.setAttribute('data-indeterminate',formatted.indeterminate?'true':'false');track.append(bar);progressHost.append(track)}
 function startProgressPolling(id,initial,statusLine){progressEpisode=id;progressSnapshot=initial;progressStatus=statusLine;progressPoller=createRenderProgressPoller({
- episodeId:id,initialProgress:initial,readDetail:()=>read(id),
+ episodeId:id,initialProgress:initial,readDetail:()=>read(id,'','','newest',0,{progressOnly:true}),
  setTimer:(callback,delay)=>typeof setTimeout==='function'?setTimeout(callback,delay):null,
  clearTimer:timer=>typeof clearTimeout==='function'?clearTimeout(timer):undefined,
  onUpdate:(latest,snapshot)=>{
@@ -612,10 +612,10 @@ function startProgressPolling(id,initial,statusLine){progressEpisode=id;progress
   progressSnapshot=snapshot??progressSnapshot;
   if(progressSnapshot&&(progressSnapshot.status==='running'||progressSnapshot.stage==='synthesizing'||progressSnapshot.stage==='assembling'||progressSnapshot.stage==='uploading'||progressSnapshot.stage==='activating'||progressSnapshot.stage==='queued')&&!progressHost&&progressCard){progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');progressCard.append(progressHost)}
   applyRenderProgress(progressSnapshot);
-  const readyPlayable=latest.status==='ready'&&Boolean(latest.audioUrl);
-  if(progressHost)progressHost.hidden=readyPlayable;
+  const ready=latest.status==='ready';
+  if(progressHost)progressHost.hidden=ready;
   if(progressStatus)progressStatus.textContent=status(latest);
-  if(readyPlayable){void refresh();return}
+  if(ready){void refresh();return}
  },
  onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Состояние озвучивания временно недоступно';if(progressHost){progressHost.hidden=false;progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))}},
  onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Проверка состояния завершена · обновите урок при необходимости'},

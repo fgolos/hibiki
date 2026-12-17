@@ -220,7 +220,8 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
           return sendJson(res, 200, { ...page, categories, ...(offline ? { localDevelopment: true } : {}) });
         }
         if (!uuid.test(id)) return sendJson(res, 404, { error: 'Episode unavailable' });
-        const episode = await backend.get(id);
+        const progressOnly = url.searchParams.get('progress') === '1';
+        const episode = progressOnly ? await backend.getRenderProgress(id) : await backend.get(id);
         if (!episode) {
           if (offline) {
             const deleted = await backend.getDeleted(id);
@@ -230,6 +231,8 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
           }
           return sendJson(res, 404, { error: 'Episode unavailable' });
         }
+        if (progressOnly)
+          return sendJson(res, 200, { ...episode, ...(offline ? { localDevelopment: true } : {}) });
         const { audio_key, ...data } = episode;
         const audioUrl = episode.status === 'ready' && audio_key
           ? `/api/audio?id=${encodeURIComponent(id)}&sha256=${episode.audio_sha256}` : null;

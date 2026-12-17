@@ -1704,16 +1704,21 @@ test('queued status stays accurate during polling',async()=>{
  }
  const host=new Element('section'),timers=new Map();
  let nextTimer=0,episodeStatus='queued';
- const detail=()=>({id:'episode-a',status:episodeStatus,title:'Episode A',categories:[],audioUrl:null,script:{utterances:[]},
-  render_progress:{job_id:'attempt',status:episodeStatus,stage:episodeStatus==='running'?'synthesizing':'queued',
-    completed_fragments:episodeStatus==='running'?10:0,fragment_count:episodeStatus==='running'?31:null,progress_version:1}});
+ const requests=[];
+ const detail=progressOnly=>progressOnly
+  ?{id:'episode-a',status:episodeStatus,render_progress:{job_id:'attempt',status:episodeStatus,
+    stage:episodeStatus==='running'?'synthesizing':episodeStatus,completed_fragments:episodeStatus==='running'?10:0,
+    fragment_count:episodeStatus==='running'?31:null,progress_version:1}}
+  :{id:'episode-a',status:episodeStatus,title:'Episode A',categories:[],audioUrl:null,script:{utterances:[]},
+    render_progress:{job_id:'attempt',status:episodeStatus,stage:episodeStatus==='running'?'synthesizing':'queued',
+      completed_fragments:episodeStatus==='running'?10:0,fragment_count:episodeStatus==='running'?31:null,progress_version:1}};
  runInNewContext((await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
     document:{querySelector:()=>host,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},
-    fetch:async()=>({ok:true,json:async()=>detail()}),
+    fetch:async path=>{requests.push(path);return {ok:true,json:async()=>detail(path.includes('progress=1'))}},
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
     helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -1729,6 +1734,7 @@ test('queued status stays accurate during polling',async()=>{
  assert.equal(initialBar.hidden,true);
  let poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'В очереди');
+ assert.equal(requests.at(-1),'/api/library?id=episode-a&progress=1');
  episodeStatus='running';
  poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'Озвучивается');
@@ -1736,6 +1742,11 @@ test('queued status stays accurate during polling',async()=>{
  assert.equal(progress.attributes['data-indeterminate'],'false');
  assert.equal(measuredProgress.hidden,false);
  assert.equal(measuredProgress.style.width,'32%');
+ episodeStatus='ready';
+ poll=[...timers.values()][0];timers.clear();await poll();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests.at(-2),'/api/library?id=episode-a&progress=1');
+ assert.equal(requests.at(-1),'/api/library?id=episode-a');
 });
 
 test('running detail without a job offers manual status refresh',async()=>{
@@ -1856,7 +1867,7 @@ test('ready without an audio URL stays manually refreshable until audio is avail
  const fetch=async()=>{
   calls++;
   const ready=calls>1;
-  const audioAvailable=calls>2;
+  const audioAvailable=calls>3;
   return {ok:true,json:async()=>({
    id:'episode-a',title:'Episode A',status:ready?'ready':'running',audio_sha256:'a'.repeat(64),
    categories:[],audioUrl:audioAvailable?'/audio-v2':null,

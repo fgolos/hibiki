@@ -38,6 +38,7 @@ export function createBackend(env) {
     list: options => listLibraryPage(c, options),
     listCategories: () => c.listCategories(),
     get: id => c.get(id),
+    getRenderProgress: id => c.getRenderProgress(id),
     audioUrl: episode => storage.url(episode.audio_key, 300)
   };
 }

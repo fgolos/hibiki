@@ -51,3 +51,22 @@ test('metadata update is atomic, preserves audio and rejects stale edits',async(
     assert.deepEqual(row,{title:'Updated',description:'Description',categories:['Grammar'],audio_key:'keep-audio'});
   }finally{await db.close()}
 });
+
+test('render progress request returns only its lightweight projection',async()=>{
+  const progress={id,status:'running',render_progress:{
+    job_id:id,status:'running',stage:'synthesizing',completed_fragments:4,fragment_count:12,
+    progress_version:5,updated_at:'2026-12-16T00:00:00.000Z'
+  }};
+  const queries=[];
+  const connect=()=>async(parts,...values)=>{
+    const query=parts.reduce((text,part,index)=>text+(index?'$'+index:'')+part,'');
+    queries.push(query);
+    return [progress];
+  };
+  const res=response();
+  await createLibraryHandler({env,connect})({method:'GET',headers:{},query:{id,progress:'1'}},res);
+  assert.equal(res.code,200);
+  assert.deepEqual(res.body,progress);
+  assert.equal(queries.length,1);
+  assert.doesNotMatch(queries[0],/e\.script|e\.audio_timeline/);
+});

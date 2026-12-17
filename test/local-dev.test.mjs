@@ -42,6 +42,7 @@ async function withOfflineServer(run) {
   const audioDigest = createHash('sha256').update(bytes).digest('hex');
   await store.put(key, bytes);
   const calls = [];
+  let progressReads = 0;
   const backend = {
     mode: 'offline',
     async list() { return { episodes: [], nextOffset: null }; },
@@ -50,6 +51,13 @@ async function withOfflineServer(run) {
       return value === id ? {
         id, title: 'Local lesson', status: 'ready', audio_key: key,
         audio_sha256: audioDigest, duration_ms: 1000
+      } : null;
+    },
+    async getRenderProgress(value) {
+      progressReads++;
+      return value === id ? {
+        id, status: 'running',
+        render_progress: { job_id: id, status: 'running', stage: 'synthesizing', completed_fragments: 1, fragment_count: 2 }
       } : null;
     },
     async getDeleted() { return null; },
@@ -73,6 +81,7 @@ async function withOfflineServer(run) {
   });
   try {
     await run({ base: `http://127.0.0.1:${port}`, host, port, headers, calls, audioDigest,
+      progressReads: () => progressReads,
       upstreamCalls: () => upstreamCalls });
   } finally {
     server.closeAllConnections();
@@ -82,7 +91,7 @@ async function withOfflineServer(run) {
 }
 
 test('offline local HTTP enables guarded writes and serves verified local audio ranges', async () => {
-  await withOfflineServer(async ({ base, host, headers, calls, audioDigest, upstreamCalls }) => {
+  await withOfflineServer(async ({ base, host, headers, calls, audioDigest, progressReads, upstreamCalls }) => {
     const listing = await (await localRequest(`${base}/api/library`, { headers })).json();
     assert.equal(listing.localDevelopment, true);
     const detail = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
@@ -90,6 +99,14 @@ test('offline local HTTP enables guarded writes and serves verified local audio 
     assert.equal(detail.localDevelopment, true);
     assert.equal(detail.audio_key, undefined);
     assert.equal(detail.audioUrl, `/api/audio?id=${id}&sha256=${audioDigest}`);
+
+    const progress = await (await localRequest(`${base}/api/library?id=${id}&progress=1`, { headers })).json();
+    assert.deepEqual(progress, {
+      id, status: 'running',
+      render_progress: { job_id: id, status: 'running', stage: 'synthesizing', completed_fragments: 1, fragment_count: 2 },
+      localDevelopment: true
+    });
+    assert.equal(progressReads(), 1);
 
     const audio = await localRequest(base + detail.audioUrl, {
       headers: { ...headers, range: 'bytes=44-51' }

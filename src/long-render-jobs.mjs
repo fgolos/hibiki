@@ -43,7 +43,7 @@ export async function updateRenderProgress(sql,id,jobId,completedFragments,stage
       progress_version=j.progress_version+1,updated_at=now()
     WHERE j.episode_id=${id}::uuid AND j.id=${jobId}::uuid AND j.status='running' AND j.stage<>'unknown'
       AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=j.episode_id AND e.deleted_at IS NULL AND e.status='running')
-    RETURNING progress_version,completed_fragments,fragment_count,stage,status`;
+    RETURNING 1 AS updated`;
   if(!rows.length)throw Error('Render progress could not be recorded');
   return rows[0];
 }
@@ -93,7 +93,7 @@ export async function completeRenderBatch(sql,id,jobId,index,durationMs,maxDurat
     WHERE j.episode_id=${id}::uuid AND j.id=${jobId}::uuid AND j.status='running' AND j.stage<>'unknown'
       AND j.started_batch=${index} AND j.completed_batches=${index} AND j.duration_ms+${durationMs}<=${maxDurationMs}
       AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=j.episode_id AND e.deleted_at IS NULL AND e.status='running')
-    RETURNING completed_batches`;
+    RETURNING 1 AS updated`;
   if(!rows.length)throw Error('Render batch unavailable or duration limit exceeded');
 }
 

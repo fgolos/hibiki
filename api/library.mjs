@@ -69,12 +69,14 @@ export function createLibraryHandler({env=process.env,connect=()=>neon(env.DATAB
       ]);
       return res.status(200).json({...page,categories});
     }
-    const episode=await c.get(id);
+    const progressOnly=req.query?.progress==='1';
+    const episode=progressOnly?await c.getRenderProgress(id):await c.get(id);
     if(!episode){
       const hidden=await connect()`SELECT title FROM episodes WHERE id=${id}::uuid AND deleted_at IS NOT NULL`;
       if(hidden.length)return res.status(200).json({id,title:hidden[0].title,deletionPending:true,metadataWritable:true});
       return res.status(404).json({error:'Not found'});
     }
+    if(progressOnly)return res.status(200).json(episode);
     const {audio_key,...data}=episode;
     const audioUrl=episode.status==='ready'&&audio_key?await storage().url(audio_key,3600):null;
     return res.status(200).json({...data,audioUrl,metadataWritable:true});

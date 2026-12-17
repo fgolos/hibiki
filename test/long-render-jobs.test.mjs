@@ -127,7 +127,8 @@ test('render progress is job scoped and monotonic through reload',async()=>{
   const earlier=detail.render_progress.progress_version;
   await sql`UPDATE render_jobs SET stage='assembling',completed_fragments=fragment_count,progress_version=progress_version+1,updated_at=now()
     WHERE episode_id=${id}::uuid `;
-  await updateRenderProgress(sql,id,job,p.requests,'synthesizing');
+  const update=await updateRenderProgress(sql,id,job,p.requests,'synthesizing');
+  assert.deepEqual(update,{updated:1});
   const reloaded=await ops.get_episode({id});
   assert.equal(reloaded.render_progress.stage,'assembling');
   assert.equal(reloaded.render_progress.completed_fragments,p.requests);

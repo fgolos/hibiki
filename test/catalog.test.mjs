@@ -51,6 +51,43 @@ test('list and detail read the single episode and current job',async()=>{
   assert.match(calls[1],/'cleanup_pending',j\.cleanup_pending/);
 });
 
+test('render progress reads retain the job projection without episode payloads',async()=>{
+  const {PGlite}=await import('@electric-sql/pglite');
+  const db=new PGlite();
+  const id='00000000-0000-4000-8000-000000000001';
+  try{
+    await db.exec(`
+      CREATE TABLE episodes(
+        id uuid PRIMARY KEY,title text,description text,categories text[],created_at timestamptz,updated_at timestamptz,
+        script jsonb,script_token uuid,status text,error_code text,audio_key text,duration_ms int,audio_sha256 text,
+        audio_timeline jsonb,generated_at timestamptz,legacy_resume_key text,deleted_at timestamptz
+      );
+      CREATE TABLE render_jobs(
+        id uuid,episode_id uuid,status text,stage text,completed_fragments int,fragment_count int,
+        completed_batches int,batch_count int,progress_version int,updated_at timestamptz,warnings jsonb,
+        cleanup_pending boolean,failure_diagnostic jsonb
+      );
+    `);
+    const script={version:1,title:'Lesson',categories:[],utterances:[{id:'one',locale:'ja-JP',text:'日本語'.repeat(1000)}]};
+    const timeline={segments:Array(100).fill({startMs:0,endMs:1})};
+    await db.query(`INSERT INTO episodes VALUES
+      ($1,'Lesson','','{}',now(),now(),$2::jsonb,$3::uuid,'running',NULL,NULL,NULL,NULL,$4::jsonb,NULL,NULL,NULL)`,
+      [id,JSON.stringify(script),id,JSON.stringify(timeline)]);
+    await db.query(`INSERT INTO render_jobs VALUES
+      ($1::uuid,$2::uuid,'running','synthesizing',10,100,0,1,7,now(),'[]',false,NULL)`,[id,id]);
+    const c=catalog(async(parts,...values)=>{
+      const query=parts.reduce((text,part,index)=>text+(index?'$'+index:'')+part,'');
+      return (await db.query(query,values)).rows;
+    });
+    const detail=await c.get(id);
+    const progress=await c.getRenderProgress(id);
+    assert.deepEqual(progress,{id,status:'running',render_progress:detail.render_progress});
+    assert.deepEqual(Object.keys(progress),['id','status','render_progress']);
+    assert.ok(Buffer.byteLength(JSON.stringify(progress))<Buffer.byteLength(JSON.stringify(detail))/2);
+    await assert.rejects(c.getRenderProgress('bad id'),/Invalid episode ID/);
+  }finally{await db.close()}
+});
+
 test('list binds search and category together and categories include all undeleted episodes',async()=>{
   const calls=[];
   const c=catalog(async (parts,...values)=>{calls.push({query:parts.join(' '),values});return [];});
@@ -74,7 +111,7 @@ test('library pagination uses lookahead and stops exactly at the final page',asy
   assert.deepEqual([...first.episodes,...second.episodes,...last.episodes],rows);
   assert.deepEqual([first.nextOffset,second.nextOffset,last.nextOffset],[50,100,null]);
   assert.deepEqual(calls.map(call=>call.offset),[0,50,100]);
-  for(const call of calls)assert.deepEqual(call,{...options,limit:51,offset:call.offset});
+  for(const call of calls)assert.deepEqual(call,{...options,includeDescriptionAndCategories:false,limit:51,offset:call.offset});
   rows.length=50;
   assert.equal((await listLibraryPage(c)).nextOffset,null);
   assert.deepEqual(await listLibraryPage(c,{offset:50}),{episodes:[],nextOffset:null});
@@ -106,5 +143,12 @@ test('sorting is deterministic and applied before pagination with combined filte
     assert.deepEqual(await ids('title'),['3','2']);
     assert.deepEqual(await ids('title',2),['1']);
     assert.deepEqual(await ids('oldest',2),['3']);
+    const full=(await c.list({search:'practice',category:'Grammar'}))[0];
+    const reduced=(await c.list({search:'practice',category:'Grammar',includeDescriptionAndCategories:false}))[0];
+    assert.equal(full.description,'practice');
+    assert.deepEqual(full.categories,['Grammar']);
+    assert.equal(reduced.description,null);
+    assert.equal(reduced.categories,null);
+    assert.ok((await c.list({search:'practice',includeDescriptionAndCategories:false})).length>0);
   }finally{await db.close()}
 });
