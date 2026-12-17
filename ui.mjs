@@ -144,6 +144,10 @@ export function transcriptTimeline(episode) {
     (timeline.episodeId!==undefined&&timeline.episodeId!==episode.id)||
     !Number.isSafeInteger(timeline.sampleRate)||timeline.sampleRate<=0||
     !Number.isSafeInteger(timeline.totalFrames)||timeline.totalFrames<=0||
+    (timeline.codecPaddingFrames!==undefined&&
+      (timeline.sampleRate!==24000||!Number.isSafeInteger(timeline.codecPaddingFrames)||
+       timeline.codecPaddingFrames<0||timeline.codecPaddingFrames>1152||
+       timeline.codecPaddingFrames>=timeline.totalFrames))||
     !/^[a-f0-9]{64}$/i.test(timeline.audioSha256??'')||timeline.audioSha256!==episode.audio_sha256||
     !Array.isArray(script?.utterances)||!Array.isArray(timeline.segments)||
     !script.utterances.length||timeline.segments.length!==script.utterances.length)return null;
@@ -161,6 +165,12 @@ export function transcriptTimeline(episode) {
     end=segment.endFrame;
   }
   return timeline;
+}
+
+function transcriptDurationMatches(timeline,duration){
+  // MP3 browsers may report encoded MPEG frames, including the Xing frame and gapless delay/padding.
+  const tolerance=timeline.codecPaddingFrames!==undefined?2304:2;
+  return Math.abs(duration*timeline.sampleRate-timeline.totalFrames)<=tolerance;
 }
 
 export function transcriptAtTime(timeline,seconds) {
@@ -215,7 +225,7 @@ export function configureTranscriptNavigation({audio,timeline,buttons,window,fol
   const checkDuration=()=>{
     if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(!Number.isFinite(audio.duration))return;
-    if(Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
+    if(!transcriptDurationMatches(timeline,audio.duration)){
       disableTiming();
     }else if(valid){
       ready=true;
@@ -632,7 +642,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
   const onLoaded=()=>{
     if(audio.readyState!==undefined&&audio.readyState<1)return;
     if(!active||pendingPosition===null||!Number.isFinite(audio.duration)||audio.duration<=0)return;
-    if(pendingTranscript&&Math.abs(audio.duration*pendingTranscript.sampleRate-pendingTranscript.totalFrames)>2){
+    if(pendingTranscript&&!transcriptDurationMatches(pendingTranscript,audio.duration)){
       pendingPosition=null;
       pendingTranscript=null;
       onFailure('timing-unavailable');
@@ -676,7 +686,7 @@ export function configureGlobalPlayer({audio,navigator,MediaMetadata,storage,rea
         pendingTranscript=shouldPlay?timeline:null;
         return;
       }
-      if(timeline&&Math.abs(audio.duration*timeline.sampleRate-timeline.totalFrames)>2){
+      if(timeline&&!transcriptDurationMatches(timeline,audio.duration)){
         onFailure('timing-unavailable');return;
       }
       if(position!==undefined){pendingPosition=null;media.seekTo(position)}

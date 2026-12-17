@@ -41,3 +41,14 @@ test('simulated TTS encodes to gapless 64 kb/s MP3 with a decoded-frame-aligned 
   await assert.rejects(verifyAudio(published.bytes,{sha256:published.audioSha256,durationMs:1}),
     /duration does not match/);
 });
+
+test('encoding and decoded-output validation share the same deadline',{
+  skip:ffmpegAvailable?false:'FFmpeg is required for this integration test'
+},async t=>{
+  const simulated=await renderSimulatedTts({utterances:[{id:'one',locale:'ja-JP',text:'test'}]});
+  let calls=0;
+  t.mock.method(Date,'now',()=>++calls<=2?0:2000);
+  await assert.rejects(encodeFinalWavToMp3(simulated.bytes,{binary:ffmpeg,timeoutMs:1000}),
+    error=>error.statusCode==='audio_encode_failed'&&/timed out/.test(error.message));
+  assert.equal(calls,3);
+});

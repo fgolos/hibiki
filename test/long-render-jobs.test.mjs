@@ -308,6 +308,28 @@ test('finalization deadline bounds a stalled object fetch without replacing play
  }finally{await db.close();}
 });
 
+test('encoder deadline leaves time to record a failed finalization without publishing',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,job,s,longRenderPlan(s));
+  await renderBatch(sql,id,job,0,{env,storage:store.adapter,render:async()=>({bytes:wav(),durationMs:1000,warnings:[]})});
+  let encoderBudget;
+  const encodeAudio=async(_bytes,{timeoutMs})=>{
+   encoderBudget=timeoutMs;
+   await new Promise(resolve=>setTimeout(resolve,timeoutMs));
+   throw Object.assign(Error('encoding timed out'),{statusCode:'audio_encode_failed'});
+  };
+  await assert.rejects(finalizeRender(sql,id,job,{env,storage:store.adapter,encodeAudio,stepTimeoutMs:1000}),
+   /failed during encoding/);
+  assert.ok(encoderBudget>0&&encoderBudget<=500);
+  const row=(await sql`SELECT e.status,e.audio_key,j.stage FROM episodes e JOIN render_jobs j ON j.episode_id=e.id WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.status,'failed');
+  assert.equal(row.stage,'failed');
+  assert.equal(row.audio_key,null);
+  assert.equal(store.objects.has(`episodes/${id}/${job}.mp3`),false);
+ }finally{await db.close()}
+});
+
 test('finalization deadline aborts a stalled database call before upload or activation',async()=>{
  const {db,sql,script:s}=await setup(),store=memoryStorage();
  try{
