@@ -17,6 +17,19 @@ export function manifestFingerprint(manifest) {
   return createHash('sha256').update(stable(manifest)).digest('hex');
 }
 
+export function assertNoUnsyncedEpisodes(working, snapshot) {
+  const workingIds = new Set(working.episodes.map(episode => episode.id));
+  if (!Array.isArray(snapshot.episodeIds)) {
+    if (manifestFingerprint(working) !== snapshot.fingerprint)
+      throw new Error('Local snapshot predates authoring protection; preserve the working library before refresh or reset');
+    return;
+  }
+  const snapshotIds = new Set(snapshot.episodeIds);
+  const unsynced = [...workingIds].filter(id => !snapshotIds.has(id));
+  if (unsynced.length)
+    throw new Error(`Local refresh/reset blocked: back up or explicitly delete ${unsynced.length} unsynchronized episode(s) first`);
+}
+
 export function snapshotAssetsFromDatabase(manifest) {
   const objects = new Map();
   for (const episode of manifest.episodes) {
@@ -74,6 +87,12 @@ export async function readSnapshotManifest(snapshot) {
   }
   if (manifest?.version !== 1 || !HASH.test(manifest.fingerprint ?? '') || !Array.isArray(manifest.assets))
     throw new Error('Verified local snapshot metadata is invalid');
+  if (manifest.episodeIds !== undefined &&
+      (!Array.isArray(manifest.episodeIds) ||
+       manifest.episodeIds.some(id => typeof id !== 'string' ||
+         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) ||
+       new Set(manifest.episodeIds).size !== manifest.episodeIds.length))
+    throw new Error('Verified local episode inventory is invalid');
   for (const asset of manifest.assets) {
     if (!asset || !/^[a-f0-9]{64}$/.test(asset.keyHash ?? '') ||
         !HASH.test(asset.sha256 ?? '') || !Number.isSafeInteger(asset.durationMs) || asset.durationMs <= 0)

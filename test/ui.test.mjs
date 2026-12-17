@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from '../ui.mjs';
@@ -23,7 +24,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
  const host=new Element('section'),playerHost=new Element('section');
  let calls=0;
  runInNewContext(script,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+  document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>{if(calls++)throw Error('offline');return {ok:true,json:async()=>({id:'episode',status:'ready',audio_sha256:'a'.repeat(64),title:'Episode',categories:[],audioUrl:'/audio',script:{utterances:[]}})}},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -291,7 +292,7 @@ test('grouped controls retain both IDs without watching a ready episode',async()
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
+  document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>{calls++;return initial}}),
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -366,9 +367,13 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   scrollIntoView(){}
  }
  const host=new Element('section'),playerHost=new Element('section'),window=new Element('window');
+ const environmentLabel=new Element('span'),authoringPanel=new Element('section'),scriptImportForm=new Element('form');
+ const scriptImportFile=new Element('input'),scriptImportJson=new Element('textarea'),scriptImportStatus=new Element('span');
+ const scriptImportButton=new Element('button'),importRequests=[];
+ scriptImportForm.querySelector=selector=>selector==='button[type="submit"]'?scriptImportButton:null;
  const values=shared.values,location={hash:'#a'};
  const mediaSession={metadata:null,setActionHandler(){},setPositionState(){}};
- window.navigator={mediaSession};window.MediaMetadata=class {constructor(value){Object.assign(this,value)}};
+ window.navigator={mediaSession};window.crypto=webcrypto;window.MediaMetadata=class {constructor(value){Object.assign(this,value)}};
  window.innerHeight=500;window.document={documentElement:{},body:{}};
  const broadcast=(key,newValue)=>{
   for(const other of shared.windows)if(other!==window)other.emit('storage',{key,newValue});
@@ -390,6 +395,11 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   requests.push(path);
   if(mode==='network')throw Error('offline');
   if(mode==='auth')return {ok:false,status:401};
+  if(options.method==='POST'){
+   importRequests.push(JSON.parse(options.body));
+   if(mode==='import-network-once'&&importRequests.length===1)throw Error('offline');
+   return {ok:true,status:201,json:async()=>({id:'created-episode',status:'draft'})};
+  }
   if(options.method==='PATCH'){
    const data=JSON.parse(options.body);writes.push(data);
    if(mode==='conflict')return {ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})};
@@ -421,6 +431,7 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   if(id&&hiddenIds.has(id))return {ok:true,status:200,json:async()=>({id,title:episodes[id].title,deletionPending:true,metadataWritable:true})};
   const matches=Object.values(episodes).filter(episode=>!deletedIds.has(episode.id)&&(episode.title+' '+episode.description).toLowerCase().includes(search)&&(!category||episode.categories.includes(category)));
   const library={
+   mode:'LOCAL',
    categories:[...new Set(Object.values(episodes).flatMap(episode=>episode.categories))].sort().map(category=>({category})),
    episodes:matches.slice(offset,offset+50),nextOffset:matches.length>offset+50?offset+50:null
   };
@@ -435,7 +446,11 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
+  document:{querySelector:selector=>({
+   '#player':playerHost,'#library':host,'.environment':environmentLabel,'#authoring':authoringPanel,
+   '#script-import-form':scriptImportForm,'#script-import-file':scriptImportFile,
+   '#script-import-json':scriptImportJson,'#script-import-status':scriptImportStatus
+  })[selector]??null,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
   window,location,fetch,URL,setTimeout:(fn,delay)=>{if(delay===250){searchTimers.push(fn);return searchTimers.length}return 1},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
@@ -443,7 +458,9 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
  const navigate=async hash=>{location.hash=hash;window.emit('hashchange');await new Promise(resolve=>setImmediate(resolve))};
  const card=()=>host.children.find(child=>child.tag==='article');
  const listen=()=>playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- return {host,playerHost,window,location,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
+ return {host,playerHost,window,location,values,episodes,mediaSession,environmentLabel,authoringPanel,scriptImportForm,
+  scriptImportFile,scriptImportJson,scriptImportStatus,scriptImportButton,importRequests,
+  audio:playerHost.children.find(child=>child.tag==='audio'),
   navigate,card,listen,requests,writes,deletions,searchTimers,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
 
@@ -492,6 +509,28 @@ test('metadata editor rejects invalid input and cannot split an existing multili
  assert.match(notice.textContent,/Проверьте название/);
  title.value='Valid';await form.onsubmit({preventDefault(){}});
  assert.match(notice.textContent,/переносом строки/);assert.equal(page.writes.length,0);
+});
+
+test('JSON import retries an uncertain response with the same idempotency key',async()=>{
+ const page=await globalPlayerPage();
+ const script={version:1,title:'Imported lesson',categories:['Practice'],
+  utterances:[{id:'line-1',locale:'ja-JP',text:'今日はいい天気ですね。'}]};
+ const json=JSON.stringify(script);
+ page.scriptImportFile.files=[{size:json.length,text:async()=>json}];
+ await page.scriptImportFile.onchange();
+ assert.equal(page.scriptImportJson.value,json);
+ page.setMode('import-network-once');
+ await page.scriptImportForm.onsubmit({preventDefault(){}});
+ assert.equal(page.scriptImportStatus.textContent,'offline');
+ const firstKey=page.importRequests[0].idempotency_key;
+ assert.match(firstKey,/^ui_[a-f0-9]{32}$/);
+ await page.scriptImportForm.onsubmit({preventDefault(){}});
+ assert.equal(page.importRequests.length,2);
+ assert.equal(page.importRequests[1].idempotency_key,firstKey);
+ assert.deepEqual(page.importRequests[1].script,script);
+ assert.equal(page.location.hash,'created-episode');
+ assert.equal(page.scriptImportJson.value,'');
+ assert.equal(page.scriptImportStatus.textContent,'');
 });
 
 test('permanent delete requires an explicit danger dialog and clears episode playback state',async()=>{
@@ -1818,7 +1857,7 @@ test('initial render exposes the playable episode without autoplay',async()=>{
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(){}},
     location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
@@ -1880,7 +1919,7 @@ test('ready without an audio URL stays manually refreshable until audio is avail
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
@@ -1934,7 +1973,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,
     fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -2001,7 +2040,7 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  const render=async()=>{
   playerHost.replaceChildren();
   runInNewContext(script,{
-   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
+   document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
    window,location:{hash:'#episode'},fetch:async()=>({ok:true,json:async()=>response}),
    setTimeout:()=>1,clearTimeout(){},helpers
   });

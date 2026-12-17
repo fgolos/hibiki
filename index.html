@@ -179,15 +179,39 @@ main{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
 @media(max-width:480px){main{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}}
 body:has(#player:not([hidden])) main{padding-bottom:calc(var(--player-height,220px) + 12px)}
 html:has(#player:not([hidden])){scroll-padding-bottom:calc(var(--player-height,220px) + 16px)}
+</style>
+<style>
+.authoring-panel:not([hidden]){display:grid;gap:10px}
+.authoring-panel h2{margin:0}
+.authoring-panel p{margin:0}
+.authoring-panel form{display:grid;gap:10px}
+.authoring-panel label{display:grid;gap:4px;font-size:14px}
+.authoring-panel input,.authoring-panel textarea,.script-editor textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+.authoring-panel textarea,.script-editor textarea{min-height:180px;font-family:ui-monospace,monospace;font-size:13px}
+.authoring-panel .status,.script-editor .status{margin:0}
+.script-editor:not([hidden]){margin:8px 0}
+.script-editor form{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
+@media(max-width:480px){.authoring-panel input,.authoring-panel textarea,.script-editor textarea{font-size:16px}}
 </style></head>
-<body><main><header class="brand"><h1><a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き</a></h1><span class="environment">DEV</span></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
+<body><main><header class="brand"><h1><a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き</a></h1><span class="environment">MOCK</span></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><section id="authoring" class="card authoring-panel" hidden>
+<h2>Добавить урок из JSON</h2><p>Загрузите файл сценария или вставьте его содержимое. Сценарий проверяется перед созданием.</p>
+<form id="script-import-form"><label>JSON-файл сценария<input id="script-import-file" type="file" accept=".json,application/json"></label>
+<label>Сценарий JSON<textarea id="script-import-json" required spellcheck="false" aria-describedby="script-import-status"></textarea></label>
+<div class="metadata-actions"><button type="submit">Создать урок</button><span id="script-import-status" class="status" role="status" aria-live="polite"></span></div></form></section>
+<section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
 <script type="module">
 import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";
 const host=document.querySelector('#library');
 const playerHost=document.querySelector('#player');
 const environmentLabel=document.querySelector('.environment');
+const authoringPanel=document.querySelector('#authoring');
+const scriptImportForm=document.querySelector('#script-import-form');
+const scriptImportFile=document.querySelector('#script-import-file');
+const scriptImportJson=document.querySelector('#script-import-json');
+const scriptImportStatus=document.querySelector('#script-import-status');
 let activeTranscript=null;
 let currentView=null;
+let pendingImport=null;
 let storageFailed=false;
 let playerNoticeReason=null;
 let authLost=false;
@@ -447,8 +471,40 @@ if(r.ok){
 let data=null;try{data=await r.json()}catch{throw Error('Не удалось прочитать ответ библиотеки')}
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 if(!r.ok)throw Error(data?.error||'Не удалось загрузить библиотеку');
-environmentLabel.textContent=data.localDevelopment?'LOCAL':'DEV';
+if(environmentLabel)environmentLabel.textContent=['MOCK','LOCAL','CLOUD'].includes(data.mode)?data.mode:(data.localDevelopment?'LOCAL':'DEV');
+if(authoringPanel)authoringPanel.hidden=data.mode==='MOCK'||(!data.mode&&!data.localDevelopment);
 return data}
+if(scriptImportFile)scriptImportFile.onchange=async()=>{
+ const file=scriptImportFile.files?.[0];
+ if(!file)return;
+ if(file.size>1024*1024){scriptImportStatus.textContent='JSON-файл превышает лимит 1 МиБ.';scriptImportFile.value='';return}
+ try{scriptImportJson.value=await file.text();scriptImportStatus.textContent='Файл загружен. Проверьте сценарий перед созданием.'}
+ catch{scriptImportStatus.textContent='Не удалось прочитать JSON-файл.'}
+};
+if(scriptImportForm)scriptImportForm.onsubmit=async event=>{
+ event.preventDefault();
+ const source=scriptImportJson.value;
+ let script;
+ try{script=JSON.parse(source)}
+ catch{scriptImportStatus.textContent='Проверьте синтаксис JSON.';return}
+ if(!script||typeof script!=='object'||Array.isArray(script)){scriptImportStatus.textContent='JSON должен содержать объект сценария.';return}
+ if(pendingImport?.source!==source){
+  const bytes=new Uint8Array(16);window.crypto.getRandomValues(bytes);
+  pendingImport={source,key:'ui_'+Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')};
+ }
+ const submit=scriptImportForm.querySelector('button[type="submit"]');
+ submit.disabled=true;scriptImportStatus.textContent='Создание урока…';
+ try{
+  const response=await fetch('/api/library',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({script,idempotency_key:pendingImport.key})});
+  let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ сервера.')}
+  if(!response.ok)throw Error(result?.error||'Не удалось создать урок.');
+  if(typeof result?.id!=='string')throw Error('Сервер не подтвердил создание урока.');
+  pendingImport=null;scriptImportJson.value='';scriptImportFile.value='';scriptImportStatus.textContent='';
+  location.hash=result.id;
+ }catch(error){scriptImportStatus.textContent=error.message||'Не удалось создать урок.'}
+ finally{submit.disabled=false}
+};
 function status(e){return ({ready:'Готов к прослушиванию',draft:'Черновик',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания',unknown:'Состояние озвучивания уточняется',recovery_required:'Требуется восстановление'})[e.status]||'Ожидает'}
 function metadata(e,p,compact=false,includeCategories=false){const parts=[formatGeneratedAt(compact?(e.generated_at??e.created_at):e.generated_at),formatDuration(e.duration_ms),...(includeCategories?e.categories||[]:[])].filter(Boolean);const statusText=e.status!=='ready'?status(e):'';if(compact&&statusText)parts.push(statusText);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(statusText&&!compact){const statusLine=el('div',statusText,'status');p.append(statusLine);return statusLine}return null}
 function metadataEditor(data,load,menu,summary){
@@ -461,7 +517,7 @@ function metadataEditor(data,load,menu,summary){
  description.value=data.description??'';description.maxLength=2000;description.rows=3;
  categories.value=(data.categories||[]).join('\n');categories.rows=3;
  save.type='submit';cancel.type='button';notice.setAttribute('role','status');
- const localNotice='Локальный режим доступен только для чтения. Сохранение работает в защищённом Preview.';
+ const localNotice='Режим MOCK доступен только для чтения.';
  if(!data.metadataWritable)notice.textContent=localNotice;
  cancel.onclick=()=>{panel.hidden=true;title.value=data.title;description.value=data.description??'';categories.value=(data.categories||[]).join('\n');notice.textContent=data.metadataWritable?'':localNotice;summary.focus()};
  let saving=false;
@@ -504,6 +560,46 @@ function metadataEditor(data,load,menu,summary){
  actions.append(save,cancel);form.append(field('Название',title),field('Описание',description),field('Категории (по одной на строку)',categories),actions,notice);
  panel.append(form);
  return {panel,open(){menu.open=false;panel.hidden=false;title.focus()}};
+}
+function scriptEditor(data,load,menu,summary){
+ if(!data.metadataWritable||!['draft','failed'].includes(data.status)||!data.script)return null;
+ const panel=el('section',undefined,'script-editor'),form=el('form');
+ panel.hidden=true;
+ const field=el('label','Сценарий JSON'),script=el('textarea'),notice=el('p',undefined,'status');
+ const actions=el('div',undefined,'metadata-actions'),save=el('button','Сохранить сценарий'),cancel=el('button','Отмена');
+ script.value=JSON.stringify(data.script,null,2);script.rows=18;script.spellcheck=false;
+ notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+ save.type='submit';cancel.type='button';
+ cancel.onclick=()=>{panel.hidden=true;script.value=JSON.stringify(data.script,null,2);notice.textContent='';summary.focus()};
+ let saving=false;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(saving)return;
+  let value;
+  try{value=JSON.parse(script.value)}
+  catch{notice.textContent='Проверьте синтаксис JSON.';return}
+  if(!value||typeof value!=='object'||Array.isArray(value)){notice.textContent='JSON должен содержать объект сценария.';return}
+  saving=true;save.disabled=cancel.disabled=script.disabled=true;notice.textContent='Сохранение сценария…';
+  const epoch=authEpoch,request=++requestSequence;
+  try{
+   const response=await fetch('/api/library',{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:data.id,expected_script_token:data.script_token,script:value})});
+   let redirectedToSignIn=false;
+   if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
+   if(response.status===401||response.status===403||redirectedToSignIn){
+    if(request>=latestAuthenticatedRequest)loseAuthentication(true);
+    throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+   }
+   if(response.ok)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
+   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ. Обновите урок и проверьте сценарий.')}
+   if(!response.ok)throw Error(result?.error||'Не удалось сохранить сценарий. Обновите урок и проверьте изменения.');
+   if(result?.id!==data.id)throw Error('Сервер не подтвердил обновление сценария.');
+   if(load===pageLoad&&epoch===authEpoch)await refresh();
+  }catch(error){if(load===pageLoad&&epoch===authEpoch)notice.textContent=error.message||'Не удалось сохранить сценарий.'}
+  finally{saving=false;save.disabled=cancel.disabled=script.disabled=false}
+ };
+ field.append(script);actions.append(save,cancel);form.append(field,actions,notice);panel.append(form);
+ return {panel,open(){menu.open=false;panel.hidden=false;script.focus()}};
 }
 function permanentDeleteAction(data,load){
  const section=el('section',undefined,'episode-delete'),trigger=el('button',data.deletionPending?'Повторить удаление':'Удалить эпизод'),dialog=el('dialog',undefined,'delete-dialog');
@@ -560,34 +656,38 @@ function permanentDeleteAction(data,load){
 }
 function localRenderAction(data,load){
  if(!data.localDevelopment||!['draft','failed'].includes(data.status))return null;
- const action=el('div'),button=el('button','Проверить локальное озвучивание'),notice=el('p',undefined,'status');
+ const action=el('div'),button=el('button',data.status==='failed'?'Повторить озвучивание':'Озвучить'),notice=el('p',undefined,'status');
  button.type='button';notice.setAttribute('role','status');
  button.onclick=async()=>{
   if(button.disabled)return;
-  button.disabled=true;notice.textContent='Создание тестового аудио…';
+  button.disabled=true;notice.textContent='Озвучивание…';
   try{
-   const response=await fetch('/api/local/render',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({id:data.id,retry:data.status==='failed'})});
-   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ локального озвучивания.')}
-   if(!response.ok)throw Error(result?.error||'Не удалось создать тестовое аудио.');
+   const transport=data.script?.utterances?.some(utterance=>utterance.adaptiveDifficulty!==undefined)?'speech-sdk':'rest';
+   const response=await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:data.id,retry:data.status==='failed',transport})});
+   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ озвучивания.')}
+   if(!response.ok)throw Error(result?.error||'Не удалось начать озвучивание.');
    if(load!==pageLoad)return;
    await refresh();
-  }catch(error){if(load===pageLoad)notice.textContent=error.message||'Не удалось создать тестовое аудио.'}
+  }catch(error){if(load===pageLoad)notice.textContent=error.message||'Не удалось начать озвучивание.'}
   finally{button.disabled=false}
  };
  action.append(button,notice);return action;
 }
 function episodeActions(data,load){
  const menu=el('details',undefined,'episode-menu'),summary=el('summary'),options=el('div',undefined,'episode-menu-options');
- const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load),simulation=localRenderAction(data,load);
+ const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load),render=localRenderAction(data,load);
  summary.setAttribute('aria-label','Действия с уроком');edit.type='button';
  const dots=el('span',undefined,'menu-dots');dots.setAttribute('aria-hidden','true');summary.append(dots);
  activeEpisodeMenu=menu;activeEditorSummary=summary;
- const editor=metadataEditor(data,load,menu,summary);
- edit.onclick=()=>editor.open();
+ const metadata=metadataEditor(data,load,menu,summary),script=scriptEditor(data,load,menu,summary);
+ edit.onclick=()=>metadata.open();
  deletion.children[1].addEventListener('close',()=>{menu.open=false;summary.focus()});
- options.append(edit,deletion);if(simulation)options.append(simulation);menu.append(summary,options);
- return {menu,editor:editor.panel};
+ options.append(edit,deletion);
+ if(script){const editScript=el('button','Изменить сценарий');editScript.type='button';editScript.onclick=()=>script.open();options.append(editScript)}
+ if(render)options.append(render);
+ menu.append(summary,options);
+ return {menu,editors:[metadata.panel,...(script?[script.panel]:[])]};
 }
 function libraryRow(e){
  const row=el('div',undefined,'library-row'),b=el('button',undefined,'episode');
@@ -632,7 +732,7 @@ if(data.deletionPending){
  const card=el('article',undefined,'card episode-card');card.append(el('h2','Удаление не завершено'),el('p','Урок скрыт из библиотеки. Повторите действие, чтобы удалить оставшиеся файлы и записи.','status'),permanentDeleteAction(data,currentLoad));host.replaceChildren(card);return;
 }
 const card=el('article',undefined,'card episode-card'),episodeHeading=el('div',undefined,'episode-heading'),episodeActionControls=episodeActions(data,currentLoad);
-episodeHeading.append(el('h2',data.title),episodeActionControls.menu);card.append(episodeHeading,el('p',data.description,'episode-description'));const statusLine=metadata(data,card,false,true);card.append(episodeActionControls.editor);
+episodeHeading.append(el('h2',data.title),episodeActionControls.menu);card.append(episodeHeading,el('p',data.description,'episode-description'));const statusLine=metadata(data,card,false,true);card.append(...episodeActionControls.editors);
 progressCard=card;
 const initialProgress=data.render_progress;
 if(initialProgress&&data.status!=='ready'){progressSnapshot=mergeRenderProgress(null,initialProgress);progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');card.append(progressHost);applyRenderProgress(progressSnapshot)}

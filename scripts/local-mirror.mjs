@@ -5,7 +5,7 @@ import pg from 'pg';
 import { audioStorage } from '../src/storage.mjs';
 import { localObjectName } from '../src/local-storage.mjs';
 import { validateDevelopmentTargets } from './dev-https.mjs';
-import { manifestFingerprint, snapshotAssetsFromDatabase, verifyAudio } from './local-snapshot.mjs';
+import { assertNoUnsyncedEpisodes, manifestFingerprint, snapshotAssetsFromDatabase, verifyAudio } from './local-snapshot.mjs';
 import {
   acquireLocalLock, createLocalPool, databaseName, dropDatabase, ensureLocalPostgres,
   localPaths, newWorkId, readDatabaseManifest, readLocalState, restoreDatabase, writeLocalState
@@ -235,6 +235,11 @@ export async function refreshLocalLibrary(env = process.env) {
   try {
     await ensureLocalPostgres(paths, env);
     const oldState = await readLocalState(paths);
+    if (oldState) {
+      const baseline = await readSnapshotManifest(join(paths.snapshots, oldState.snapshotId));
+      const working = await readDatabaseManifest(databaseName(oldState.workingId));
+      assertNoUnsyncedEpisodes(working, baseline);
+    }
     const before = await readSourceManifest(config);
     const snapshotId = newWorkId();
     const workingId = newWorkId();
@@ -259,6 +264,7 @@ export async function refreshLocalLibrary(env = process.env) {
     const manifest = {
       version: 1,
       fingerprint: manifestFingerprint(after),
+      episodeIds: after.episodes.map(episode => episode.id).sort(),
       assets: assets.map(({ keyHash, sha256, durationMs }) => ({ keyHash, sha256, durationMs }))
     };
     await writeFile(join(stageSnapshot, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });

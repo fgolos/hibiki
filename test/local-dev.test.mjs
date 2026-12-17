@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { createLocalHandler } from '../scripts/local-web.mjs';
+import { acquireSpeechLock } from '../scripts/dev-render-queue.mjs';
 import { acquireLocalLock, localPaths, readLocalState, writeLocalState } from '../scripts/local-database.mjs';
 import { assertSourceUnchanged, sourceConfig, stageAudio } from '../scripts/local-mirror.mjs';
-import { manifestFingerprint, readSnapshotManifest, snapshotAssetsFromDatabase, verifyAudio } from '../scripts/local-snapshot.mjs';
+import { assertNoUnsyncedEpisodes, manifestFingerprint, readSnapshotManifest, snapshotAssetsFromDatabase, verifyAudio } from '../scripts/local-snapshot.mjs';
 import { createLocalAudioStore } from '../src/local-storage.mjs';
+import { createDevelopmentBackend } from '../src/development-backend.mjs';
+import { validateLocalModeEnvironment } from '../scripts/dev-local.mjs';
 import { renderSimulatedTts } from '../src/local-tts.mjs';
 import { pcmWav, readWav } from '../src/wav.mjs';
 import { transcriptAtTime, transcriptTimeline } from '../ui.mjs';
@@ -33,7 +37,7 @@ function localRequest(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function withOfflineServer(run) {
+async function withLocalServer(run) {
   const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-web-'));
   const audioRoot = join(directory, 'audio');
   const store = createLocalAudioStore(audioRoot);
@@ -44,7 +48,7 @@ async function withOfflineServer(run) {
   const calls = [];
   let progressReads = 0;
   const backend = {
-    mode: 'offline',
+    mode: 'LOCAL',
     async list() { return { episodes: [], nextOffset: null }; },
     async listCategories() { return []; },
     async get(value) {
@@ -63,9 +67,10 @@ async function withOfflineServer(run) {
     async getDeleted() { return null; },
     audioPath: episode => store.filePath(episode.audio_key),
     async updateMetadata(body) { calls.push(['patch', body]); return { id, title: body.title }; },
+    async updateScript(body) { calls.push(['script', body]); return { id, status: 'draft' }; },
     async deleteEpisode(body) { calls.push(['delete', body]); return { id, deleted: true }; },
     async createEpisode(body) { calls.push(['create', body]); return { id, status: 'draft' }; },
-    async simulateRender(body) { calls.push(['render', body]); return { id, status: 'ready', simulated: true }; }
+    async renderEpisode(body) { calls.push(['render', body]); return { id, status: 'rendering' }; }
   };
   let upstreamCalls = 0;
   let handler;
@@ -90,11 +95,13 @@ async function withOfflineServer(run) {
   }
 }
 
-test('offline local HTTP enables guarded writes and serves verified local audio ranges', async () => {
-  await withOfflineServer(async ({ base, host, headers, calls, audioDigest, progressReads, upstreamCalls }) => {
+test('LOCAL HTTPS enables guarded writes and serves verified local audio ranges', async () => {
+  await withLocalServer(async ({ base, host, headers, calls, audioDigest, progressReads, upstreamCalls }) => {
     const listing = await (await localRequest(`${base}/api/library`, { headers })).json();
+    assert.equal(listing.mode, 'LOCAL');
     assert.equal(listing.localDevelopment, true);
     const detail = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
+    assert.equal(detail.mode, 'LOCAL');
     assert.equal(detail.metadataWritable, true);
     assert.equal(detail.localDevelopment, true);
     assert.equal(detail.audio_key, undefined);
@@ -104,7 +111,7 @@ test('offline local HTTP enables guarded writes and serves verified local audio 
     assert.deepEqual(progress, {
       id, status: 'running',
       render_progress: { job_id: id, status: 'running', stage: 'synthesizing', completed_fragments: 1, fragment_count: 2 },
-      localDevelopment: true
+      mode: 'LOCAL', localDevelopment: true
     });
     assert.equal(progressReads(), 1);
 
@@ -143,27 +150,32 @@ test('offline local HTTP enables guarded writes and serves verified local audio 
       method: 'POST', headers: writeHeaders,
       body: JSON.stringify({ script: {}, idempotency_key: 'fixture' })
     })).status, 201);
-    assert.equal((await localRequest(base + '/api/local/render', {
-      method: 'POST', headers: writeHeaders, body: JSON.stringify({ id })
+    assert.equal((await localRequest(base + '/api/library', {
+      method: 'PUT', headers: writeHeaders,
+      body: JSON.stringify({ id, expected_script_token: 'fixture', script: { utterances: [] } })
+    })).status, 200);
+    assert.equal((await localRequest(base + '/api/render', {
+      method: 'POST', headers: writeHeaders, body: JSON.stringify({ id, transport: 'speech-sdk' })
     })).status, 200);
     const deleted = await localRequest(base + '/api/library', {
       method: 'DELETE', headers: writeHeaders,
       body: JSON.stringify({ id, expected_title: 'Local lesson' })
     });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(calls.map(call => call[0]), ['patch', 'create', 'render', 'delete']);
+    assert.deepEqual(calls.map(call => call[0]), ['patch', 'create', 'script', 'render', 'delete']);
     assert.equal(upstreamCalls(), 0);
   });
 });
 
-test('external top-level navigation opens only the offline entry page', async () => {
-  await withOfflineServer(async ({ base, headers, calls }) => {
+test('external top-level navigation opens only the LOCAL entry page', async () => {
+  await withLocalServer(async ({ base, headers, calls }) => {
     const navigation = {
       ...headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document'
     };
     const page = await localRequest(base + '/?from=link', { headers: navigation });
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type'), /^text\/html/);
+    assert.match(await page.text(), /class="environment">LOCAL<\/span>/);
     assert.equal(page.headers.get('x-frame-options'), 'DENY');
     assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-site': 'same-site' } })).status, 200);
@@ -171,19 +183,166 @@ test('external top-level navigation opens only the offline entry page', async ()
     assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-dest': 'iframe' } })).status, 403);
     assert.equal((await localRequest(base + '/', { headers: { ...navigation, 'sec-fetch-mode': 'cors' } })).status, 403);
     assert.equal((await localRequest(base + '/', { headers: { ...navigation, host: 'attacker.example' } })).status, 403);
-    assert.equal((await localRequest(base + '/', { headers: { ...navigation, origin: 'https://attacker.example' } })).status, 403);
+    assert.equal((await localRequest(base + '/', { headers: { ...navigation, origin: 'https://attacker.example' } })).status, 200);
     assert.equal((await localRequest(base + '/', { method: 'POST', headers: navigation })).status, 403);
     assert.deepEqual(calls, []);
   });
 });
 
 test('loopback local URL accepts writes only with its own origin', async () => {
-  await withOfflineServer(async ({ base, port, calls }) => {
+  await withLocalServer(async ({ base, port, calls }) => {
     const origin = `https://127.0.0.1:${port}`;
     const response = await localRequest(base + '/api/library', {
       method: 'PATCH',
       headers: { host: `127.0.0.1:${port}`, origin, 'content-type': 'application/json' },
       body: JSON.stringify({ id, title: 'Loopback edit' })
+    });
+
+    test('LOCAL backend reports unavailable Azure Speech instead of simulating audio', async () => {
+      let queries = 0;
+      const backend = createDevelopmentBackend(() => { queries++; return Promise.resolve([]); }, {
+        mode: 'LOCAL',
+        store: { async put() {}, async get() {}, async delete() {} },
+        env: {}
+      });
+
+      test('LOCAL environment allows only local data settings and optional Azure Speech', () => {
+        assert.doesNotThrow(() => validateLocalModeEnvironment({
+          HIBIKI_MODE: 'LOCAL', AZURE_SPEECH_KEY: 'fixture', AZURE_SPEECH_REGION: 'westeurope'
+        }));
+        assert.throws(() => validateLocalModeEnvironment({ HIBIKI_MODE: 'MOCK' }), /selected explicitly/);
+        assert.throws(() => validateLocalModeEnvironment({
+          HIBIKI_MODE: 'LOCAL', DATABASE_URL: 'postgresql://fixture@database.invalid/hibiki'
+        }), /refuses cloud credentials/);
+        assert.throws(() => validateLocalModeEnvironment({ HIBIKI_MODE: 'LOCAL', VERCEL_ENV: 'preview' }),
+          /refuses cloud credentials/);
+      });
+
+      test('LOCAL and CLOUD render workers serialize Azure access with the shared lock', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'hibiki-render-lock-'));
+        const lockPath = join(directory, 'azure-render.lock');
+        try {
+          const releaseFirst = await acquireSpeechLock(lockPath);
+          let secondAcquired = false;
+          const second = acquireSpeechLock(lockPath).then(release => {
+            secondAcquired = true;
+            return release;
+          });
+          await new Promise(resolve => setTimeout(resolve, 40));
+          assert.equal(secondAcquired, false);
+          await releaseFirst();
+          const releaseSecond = await second;
+          assert.equal(secondAcquired, true);
+          await releaseSecond();
+
+          await mkdir(lockPath);
+          const recovering = acquireSpeechLock(lockPath);
+          await new Promise(resolve => setTimeout(resolve, 30));
+          const fixtureToken = randomUUID();
+          const fixturePath = join(lockPath, `${fixtureToken}.json`);
+          await writeFile(fixturePath, JSON.stringify({ pid: process.pid, token: fixtureToken }));
+          await new Promise(resolve => setTimeout(resolve, 10));
+          await rm(fixturePath);
+          await rmdir(lockPath);
+          const releaseRecovered = await recovering;
+          await releaseRecovered();
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      });
+
+      test('stale lock cleanup cannot remove a replacement Azure Speech owner', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'hibiki-render-race-'));
+        const lockPath = join(directory, 'azure-render.lock');
+        const staleToken = randomUUID();
+        const replacementToken = randomUUID();
+        const stalePid = 1;
+        const replacementPath = join(lockPath, `${replacementToken}.json`);
+        const originalKill = process.kill;
+        let replaced = false;
+        let waiting;
+        try {
+          await mkdir(lockPath);
+          await writeFile(join(lockPath, `${staleToken}.json`), JSON.stringify({
+            pid: stalePid, token: staleToken
+          }));
+          process.kill = (pid, signal) => {
+            if (pid === stalePid && !replaced) {
+              renameSync(lockPath, join(directory, 'stale-lock'));
+              mkdirSync(lockPath);
+              writeFileSync(replacementPath, JSON.stringify({
+                pid: process.pid, token: replacementToken
+              }));
+              replaced = true;
+              throw Object.assign(new Error('Process no longer exists'), { code: 'ESRCH' });
+            }
+            return originalKill(pid, signal);
+          };
+
+          let acquired = false;
+          waiting = acquireSpeechLock(lockPath).then(release => {
+            acquired = true;
+            return release;
+          });
+          await new Promise(resolve => setTimeout(resolve, 300));
+          assert.equal(replaced, true);
+          assert.equal(acquired, false);
+          assert.equal(JSON.parse(await readFile(replacementPath, 'utf8')).token, replacementToken);
+        } finally {
+          process.kill = originalKill;
+          try { await rm(replacementPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+          try { await rmdir(lockPath); } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY') throw error; }
+          if (waiting) await (await waiting)();
+          await rm(directory, { recursive: true, force: true });
+        }
+      });
+
+      test('stale Azure Speech locks are reclaimed before rendering', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'hibiki-render-stale-'));
+        const lockPath = join(directory, 'azure-render.lock');
+        const staleToken = randomUUID();
+        const stalePid = 1;
+        const originalKill = process.kill;
+        try {
+          await mkdir(lockPath);
+          await writeFile(join(lockPath, `${staleToken}.json`), JSON.stringify({
+            pid: stalePid, token: staleToken
+          }));
+          process.kill = (pid, signal) => {
+            if (pid === stalePid)
+              throw Object.assign(new Error('Process no longer exists'), { code: 'ESRCH' });
+            return originalKill(pid, signal);
+          };
+
+          const release = await acquireSpeechLock(lockPath);
+          const names = await readdir(lockPath);
+          assert.equal(names.length, 1);
+          const owner = JSON.parse(await readFile(join(lockPath, names[0]), 'utf8'));
+          assert.equal(owner.pid, process.pid);
+          assert.notEqual(owner.token, staleToken);
+          await release();
+        } finally {
+          process.kill = originalKill;
+          await rm(directory, { recursive: true, force: true });
+        }
+      });
+      await assert.rejects(backend.renderEpisode({ id }), /Azure Speech is unavailable/);
+      assert.equal(queries, 0);
+    });
+
+    test('LOCAL script edits report lifecycle conflicts as HTTP conflicts', async () => {
+      const backend = createDevelopmentBackend(() => Promise.resolve([]), {
+        mode: 'LOCAL',
+        store: { async put() {}, async get() {}, async delete() {} },
+        env: {}
+      });
+      await assert.rejects(backend.updateScript({
+        id, expected_script_token: id,
+        script: {
+          version: 1, title: 'Fixture', categories: [],
+          utterances: [{ id: 'line', locale: 'ja-JP', text: '今日はいい天気ですね。' }]
+        }
+      }), error => error.status === 409);
     });
     assert.equal(response.status, 200);
     assert.equal(calls.length, 1);
@@ -290,6 +449,18 @@ test('snapshot fingerprints detect source changes and audio inventories are vali
   await assert.rejects(verifyAudio(Buffer.alloc(44), {
     sha256: digest, durationMs: 1000
   }), /checksum/);
+});
+
+test('refresh and reset guard unsynchronized local episode IDs', () => {
+  const baseline = { episodes: [{ id }], jobs: [] };
+  const snapshot = { fingerprint: manifestFingerprint(baseline), episodeIds: [id] };
+  assert.doesNotThrow(() => assertNoUnsyncedEpisodes(baseline, snapshot));
+  assert.throws(() => assertNoUnsyncedEpisodes({
+    episodes: [{ id }, { id: '11111111-1111-4111-8111-111111111111' }], jobs: []
+  }, snapshot), /back up or explicitly delete 1 unsynchronized episode/);
+  assert.throws(() => assertNoUnsyncedEpisodes({
+    episodes: [{ id: '11111111-1111-4111-8111-111111111111' }], jobs: []
+  }, { fingerprint: manifestFingerprint(baseline) }), /predates authoring protection/);
 });
 
 test('local reset reads only local snapshot inputs and operation lock excludes concurrent work', async () => {

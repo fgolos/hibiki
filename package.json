@@ -6,8 +6,8 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "dev:real": "powershell -NoProfile -File scripts\\dev-https.ps1",
+    "dev": "powershell -NoProfile -File scripts\\dev-https.ps1 -Mode mock",
+    "dev:real": "powershell -NoProfile -File scripts\\dev-https.ps1 -Mode cloud",
     "dev:local": "powershell -NoProfile -File scripts\\dev-https.ps1 -Mode local",
     "local:refresh": "node --env-file=.env.preview.local scripts/local-refresh.mjs",
     "local:reset": "node scripts/local-reset.mjs",

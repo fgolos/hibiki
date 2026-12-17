@@ -1,11 +1,11 @@
-param([ValidateSet('real', 'local')][string]$Mode = 'real')
+param([ValidateSet('mock', 'local', 'cloud')][string]$Mode = 'mock')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $openssl = Join-Path ${env:ProgramFiles} 'Git\usr\bin\openssl.exe'
 if (-not (Test-Path -LiteralPath $openssl)) {
   throw 'Git for Windows OpenSSL is required to create the local certificate.'
 }
-if ($Mode -eq 'real' -and -not (Test-Path -LiteralPath (Join-Path $root '.env.preview.local'))) {
+if ($Mode -eq 'cloud' -and -not (Test-Path -LiteralPath (Join-Path $root '.env.preview.local'))) {
   throw 'The existing .env.preview.local DEV configuration was not found.'
 }
 $env:MSYS_NO_PATHCONV = '1'
@@ -18,6 +18,14 @@ function Invoke-OpenSsl {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to create the local HTTPS certificate.' }
   } finally {
     $ErrorActionPreference = $previousPreference
+  }
+}
+
+function Clear-DevelopmentCredentials {
+  foreach ($variable in @(Get-ChildItem Env: | Where-Object {
+    $_.Name -match '^(DATABASE_URL|HIBIKI_READONLY_DATABASE_URL|HIBIKI_AUDIO_BUCKET|AWS_|NEON_|VERCEL_|AZURE_SPEECH_)'
+  })) {
+    Remove-Item -LiteralPath ("Env:" + $variable.Name)
   }
 }
 
@@ -44,9 +52,9 @@ $address = Get-LocalWifiAddress
 $directory = Join-Path $env:LOCALAPPDATA "Hibiki\local-https\$address"
 $ca = Join-Path $directory 'local-ca.crt'
 $caKey = Join-Path $directory 'local-ca.key'
-$certName = if ($Mode -eq 'local') { 'local-server.crt' } else { 'server.crt' }
-$keyName = if ($Mode -eq 'local') { 'local-server.key' } else { 'server.key' }
-$csrName = if ($Mode -eq 'local') { 'local-server.csr' } else { 'server.csr' }
+$certName = 'local-server.crt'
+$keyName = 'local-server.key'
+$csrName = 'local-server.csr'
 $cert = Join-Path $directory $certName
 $key = Join-Path $directory $keyName
 $csr = Join-Path $directory $csrName
@@ -76,9 +84,8 @@ if ((Test-Path -LiteralPath $cert) -ne (Test-Path -LiteralPath $key)) {
   throw "Incomplete server certificate at $directory. Inspect it before retrying."
 }
 if (-not (Test-Path -LiteralPath $cert)) {
-  $subjectAltNames = if ($Mode -eq 'local') { "IP:$address,IP:127.0.0.1" } else { "IP:$address" }
   Invoke-OpenSsl -Arguments @('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', $key,
-    '-out', $csr, '-subj', '/CN=Hibiki Local Development', '-addext', "subjectAltName=$subjectAltNames",
+    '-out', $csr, '-subj', '/CN=Hibiki Local Development', '-addext', "subjectAltName=IP:$address,IP:127.0.0.1",
     '-addext', 'extendedKeyUsage=serverAuth', '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment')
   Invoke-OpenSsl -Arguments @('x509', '-req', '-in', $csr, '-CA', $ca, '-CAkey', $caKey,
     '-CAcreateserial', '-out', $cert, '-days', '365', '-sha256', '-copy_extensions', 'copy')
@@ -89,10 +96,29 @@ Write-Host 'Share only local-ca.crt, never the .key files.'
 $env:HIBIKI_LOCAL_ADDRESS = $address
 $env:HIBIKI_TLS_KEY = $key
 $env:HIBIKI_TLS_CERT = $cert
+$env:HIBIKI_MODE = $Mode.ToUpperInvariant()
 Push-Location $root
 try {
-  if ($Mode -eq 'local') { node scripts\dev-local.mjs }
-  else { node --env-file=.env.preview.local scripts\dev-https.mjs }
+  if ($Mode -eq 'cloud') {
+    $inheritedCredentials = @(Get-ChildItem Env: | Where-Object {
+      $_.Name -match '^(DATABASE_URL|HIBIKI_READONLY_DATABASE_URL|HIBIKI_AUDIO_BUCKET|AWS_|NEON_|VERCEL_|AZURE_SPEECH_)'
+    })
+    if ($inheritedCredentials.Count) {
+      throw 'CLOUD mode requires credentials and Vercel configuration only in the ignored .env.preview.local file; remove inherited cloud environment variables.'
+    }
+    node --env-file=.env.preview.local scripts\dev-https.mjs
+  } else {
+    Clear-DevelopmentCredentials
+    if ($Mode -eq 'local') {
+      if (Test-Path -LiteralPath (Join-Path $root '.env.local.local')) {
+        node --env-file=.env.local.local scripts\dev-local.mjs
+      } else {
+        node scripts\dev-local.mjs
+      }
+    } else {
+      node scripts\dev.mjs
+    }
+  }
 }
 finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'The local HTTPS server stopped with an error.' }

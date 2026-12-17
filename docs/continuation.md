@@ -2,13 +2,21 @@
 
 **Last updated: 2026-12-17.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current state: roadmap #54 stage 4 complete (2026-12-17)
+## Current state: issue #62 development modes (2026-12-17)
 
-- Roadmap stages 1-4 are complete. Stage 4 issue [#60](https://github.com/fgolos/hibiki/issues/60) is closed; owner UAT and independent review passed. PR [#61](https://github.com/fgolos/hibiki/pull/61) merged to `main` as `8ced5d9ab7226a5b299256fbfaf36d94bccb066a`. Local `main` is synchronized to that commit.
+- Roadmap stages 1-4 are complete. Stage 4 issue [#60](https://github.com/fgolos/hibiki/issues/60) is closed; owner UAT and independent review passed. PR [#61](https://github.com/fgolos/hibiki/pull/61) is on `main`. Stage 5 is deferred while the Neon transfer allowance is exhausted; issue [#62](https://github.com/fgolos/hibiki/issues/62), linked to roadmap [#54](https://github.com/fgolos/hibiki/issues/54), takes priority.
+- The issue #62 implementation is on `fgolos/issue-62-full-dev-modes`, based on current `main` (`8c4483d`). MOCK is offline/read-only; LOCAL and CLOUD share the writable library and rendering lifecycle. Each uses the common HTTPS launcher and shows its mode; CLOUD validates the DEV target and LOCAL uses loopback-only PostgreSQL and local audio.
+- `npm test` passed 308 tests, failed 0, skipped 1 (the opt-in real PostgreSQL lifecycle test). `git diff --check` passed, the README JSON example passes `validateScript`, and the PowerShell launcher parses with credential isolation at script scope.
+- LOCAL started successfully at loopback and trusted-LAN HTTPS. The API reported 37 existing episodes and `LOCAL`; a temporary draft was created, its script and metadata were edited, then it was deleted and its detail endpoint returned 404. The server was stopped. No real playback or Azure synthesis was performed; `.env.local.local` is absent, so the authorized real-Azure test was unavailable.
+- No Neon access, CLOUD live test, deployment, Production access, migration or credential-value inspection occurred. CLOUD remains covered only by local test doubles. The independent security review found no vulnerabilities. Correctness review found a stale-lock cleanup race; token-named lock entries and a deterministic regression test now ensure cleanup cannot remove a replacement renderer's lock. Actual iPhone Safari behavior and the changed modes' owner UAT remain unverified.
+- README includes launch, JSON import, safety and owner UAT instructions. The change remains uncommitted; PR creation is pending owner review and explicit commit/push approval.
+
+### Verified DEV baseline (2026-12-17)
+
 - The protected Web DEV alias [hibiki-dev-fgolos.vercel.app](https://hibiki-dev-fgolos.vercel.app/) targets READY Preview `dpl_HXMbUsHQb4SYDpPdwxjyB6jKPD5c` (`hibiki-n3rsdojz2-fgolos.vercel.app`); the isolated MCP DEV alias [hibiki-mcp-fgolos.vercel.app/mcp](https://hibiki-mcp-fgolos.vercel.app/mcp) targets READY Preview `dpl_2HGeWP5gPJajVnbsZpF9Cg4rWmvN` (`hibiki-9yty596yt-fgolos.vercel.app`). Both deployments carry source commit `8ced5d9ab7226a5b299256fbfaf36d94bccb066a`. Their curated source-manifest SHA-256 values are Web `bd07d755cc81f554709e7505e2b0296a5a3d8340b813423585bcf93f2c0fcdc2` and MCP `ea7bf342ec1520c633fd46296975264291e490ec0867077f2e797998a494e525`.
 - Each source-manifest hash is SHA-256 over sorted UTF-8 records of normalized relative path, one space, lowercase per-file SHA-256, and newline.
 - Deployment isolation and auth smoke checks passed: Web's only function is `api/library`, and its page/API redirect unauthenticated requests to Vercel SSO. The direct MCP Preview is SSO-protected; the public MCP alias returns 401 without a Bearer token, OAuth discovery returns 200, and `/api/library` returns 404. Authenticated read-only `list_categories` succeeded through the MCP alias.
-- Production aliases remain unchanged. No migration, database mutation, TTS, real render, MP3 conversion or storage migration was performed. Stage 5 has not started; wait for the owner to initiate it.
+- Production aliases remain unchanged. No migration, database mutation, TTS, real render, MP3 conversion or storage migration was performed for the stage 4 rollout.
 - The 2026-12-16 implementation and measurement record below is retained as the pre-deployment checkpoint. The before/after measurements and test/build evidence are unchanged.
 
 ## Stage 4 implementation and measurement record (pre-deployment, 2026-12-16)
