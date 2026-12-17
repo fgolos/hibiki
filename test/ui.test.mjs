@@ -390,12 +390,16 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   Object.assign(episodes[id],{id,title:'Episode '+id.toUpperCase(),status:'ready',categories:[],audioUrl:'/'+id});
  }
  shared.deletedIds??=new Set();shared.hiddenIds??=new Set();
- let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],deletedIds=shared.deletedIds,hiddenIds=shared.hiddenIds;
+ let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],renderRequests=[],deletedIds=shared.deletedIds,hiddenIds=shared.hiddenIds;
  const fetch=async (path,options={})=>{
   requests.push(path);
   if(mode==='network')throw Error('offline');
   if(mode==='auth')return {ok:false,status:401};
   if(options.method==='POST'){
+   if(path==='/api/render'){
+    renderRequests.push(JSON.parse(options.body));
+    return {ok:true,status:200,json:async()=>({id:'a',status:'queued'})};
+   }
    importRequests.push(JSON.parse(options.body));
    if(mode==='import-network-once'&&importRequests.length===1)throw Error('offline');
    return {ok:true,status:201,json:async()=>({id:'created-episode',status:'draft'})};
@@ -459,7 +463,7 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
  const card=()=>host.children.find(child=>child.tag==='article');
  const listen=()=>playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
  return {host,playerHost,window,location,values,episodes,mediaSession,environmentLabel,authoringPanel,scriptImportForm,
-  scriptImportFile,scriptImportJson,scriptImportStatus,scriptImportButton,importRequests,
+  scriptImportFile,scriptImportJson,scriptImportStatus,scriptImportButton,importRequests,renderRequests,
   audio:playerHost.children.find(child=>child.tag==='audio'),
   navigate,card,listen,requests,writes,deletions,searchTimers,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
@@ -509,6 +513,20 @@ test('metadata editor rejects invalid input and cannot split an existing multili
  assert.match(notice.textContent,/Проверьте название/);
  title.value='Valid';await form.onsubmit({preventDefault(){}});
  assert.match(notice.textContent,/переносом строки/);assert.equal(page.writes.length,0);
+});
+
+for(const mode of ['LOCAL','CLOUD'])test(`${mode} render action selects Speech SDK for ordinary scripts`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{
+  mode,localDevelopment:true,metadataWritable:true,status:'draft',
+  script:{version:1,title:'Short test',categories:[],utterances:[{id:'one',locale:'ja-JP',text:'今日はいい天気ですね。'}]}
+ });
+ await page.navigate('#a');
+ const find=(node,predicate)=>predicate(node)?node:node.children?.map(child=>find(child,predicate)).find(Boolean);
+ const button=find(page.card(),child=>child.tag==='button'&&child.textContent==='Озвучить');
+ assert.ok(button);
+ await button.onclick();
+ assert.deepEqual(page.renderRequests,[{id:'a',retry:false,transport:'speech-sdk'}]);
 });
 
 test('JSON import retries an uncertain response with the same idempotency key',async()=>{

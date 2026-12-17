@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { catalog, listLibraryPage } from './catalog.mjs';
 import { libraryOps } from './mcp-library.mjs';
+import { SDK_TRANSPORT } from './azure-sdk-tts.mjs';
 
 const metadataSchema = z.object({
   id: z.string().uuid(),
@@ -77,10 +78,12 @@ export function createDevelopmentBackend(sql, {
     },
     async renderEpisode(input) {
       assertAzureSpeechConfigured(env);
+      if (input.transport !== undefined && input.transport !== SDK_TRANSPORT)
+        throw new Error('LOCAL and CLOUD rendering requires the Speech SDK transport');
       return operations.render_episode({
         id: input.id,
         retry: input.retry ?? false,
-        transport: input.transport ?? 'rest'
+        transport: SDK_TRANSPORT
       });
     }
   };

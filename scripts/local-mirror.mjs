@@ -5,7 +5,9 @@ import pg from 'pg';
 import { audioStorage } from '../src/storage.mjs';
 import { localObjectName } from '../src/local-storage.mjs';
 import { validateDevelopmentTargets } from './dev-https.mjs';
-import { assertNoUnsyncedEpisodes, manifestFingerprint, snapshotAssetsFromDatabase, verifyAudio } from './local-snapshot.mjs';
+import {
+  assertNoUnsyncedEpisodes, manifestFingerprint, readSnapshotManifest, snapshotAssetsFromDatabase, verifyAudio
+} from './local-snapshot.mjs';
 import {
   acquireLocalLock, createLocalPool, databaseName, dropDatabase, ensureLocalPostgres,
   localPaths, newWorkId, readDatabaseManifest, readLocalState, restoreDatabase, writeLocalState
@@ -220,6 +222,12 @@ async function removePrevious(paths, oldState) {
   }
 }
 
+export async function assertWorkingLibrarySynchronized(paths, state, readWorking = readDatabaseManifest) {
+  const baseline = await readSnapshotManifest(join(paths.snapshots, state.snapshotId));
+  const working = await readWorking(databaseName(state.workingId));
+  assertNoUnsyncedEpisodes(working, baseline);
+}
+
 function bytesText(value) {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
@@ -235,11 +243,7 @@ export async function refreshLocalLibrary(env = process.env) {
   try {
     await ensureLocalPostgres(paths, env);
     const oldState = await readLocalState(paths);
-    if (oldState) {
-      const baseline = await readSnapshotManifest(join(paths.snapshots, oldState.snapshotId));
-      const working = await readDatabaseManifest(databaseName(oldState.workingId));
-      assertNoUnsyncedEpisodes(working, baseline);
-    }
+    if (oldState) await assertWorkingLibrarySynchronized(paths, oldState);
     const before = await readSourceManifest(config);
     const snapshotId = newWorkId();
     const workingId = newWorkId();

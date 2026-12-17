@@ -9,7 +9,9 @@ import { createServer, request } from 'node:http';
 import { createLocalHandler } from '../scripts/local-web.mjs';
 import { acquireSpeechLock } from '../scripts/dev-render-queue.mjs';
 import { acquireLocalLock, localPaths, readLocalState, writeLocalState } from '../scripts/local-database.mjs';
-import { assertSourceUnchanged, sourceConfig, stageAudio } from '../scripts/local-mirror.mjs';
+import {
+  assertSourceUnchanged, assertWorkingLibrarySynchronized, sourceConfig, stageAudio
+} from '../scripts/local-mirror.mjs';
 import { assertNoUnsyncedEpisodes, manifestFingerprint, readSnapshotManifest, snapshotAssetsFromDatabase, verifyAudio } from '../scripts/local-snapshot.mjs';
 import { createLocalAudioStore } from '../src/local-storage.mjs';
 import { createDevelopmentBackend } from '../src/development-backend.mjs';
@@ -17,6 +19,9 @@ import { validateLocalModeEnvironment } from '../scripts/dev-local.mjs';
 import { renderSimulatedTts } from '../src/local-tts.mjs';
 import { pcmWav, readWav } from '../src/wav.mjs';
 import { transcriptAtTime, transcriptTimeline } from '../ui.mjs';
+import { setupSingleEpisodeDb } from './fixtures/single-episode-db.mjs';
+import { SDK_TRANSPORT } from '../src/azure-sdk-tts.mjs';
+import { longRenderPlan } from '../src/long-render-plan.mjs';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const digest = 'a'.repeat(64);
@@ -462,6 +467,94 @@ test('refresh and reset guard unsynchronized local episode IDs', () => {
     episodes: [{ id: '11111111-1111-4111-8111-111111111111' }], jobs: []
   }, { fingerprint: manifestFingerprint(baseline) }), /predates authoring protection/);
 });
+
+test('local refresh reads the verified snapshot before protecting unsynchronized episode IDs', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hibiki-refresh-baseline-'));
+  const snapshotId = 'a'.repeat(32);
+  const workingId = 'b'.repeat(32);
+  const snapshots = join(directory, 'snapshots');
+  const snapshot = join(snapshots, snapshotId);
+  const baseline = { episodes: [{ id, title: 'Snapshot lesson' }], jobs: [] };
+  await mkdir(snapshot, { recursive: true });
+  await writeFile(join(snapshot, 'manifest.json'), JSON.stringify({
+    version: 1,
+    fingerprint: manifestFingerprint(baseline),
+    episodeIds: [id],
+    assets: []
+  }));
+  let databaseName;
+  try {
+    await assert.rejects(assertWorkingLibrarySynchronized(
+      { snapshots },
+      { snapshotId, workingId },
+      async name => {
+        databaseName = name;
+        return { episodes: [...baseline.episodes, { id: '00000000-0000-4000-8000-000000000002' }], jobs: [] };
+      }
+    ), /unsynchronized episode/);
+    assert.equal(databaseName, `hibiki_work_${workingId}`);
+
+    await assert.doesNotReject(assertWorkingLibrarySynchronized(
+      { snapshots },
+      { snapshotId, workingId },
+      async () => baseline
+    ));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+for (const mode of ['LOCAL', 'CLOUD']) {
+  test(`${mode} regular rendering queues the Speech SDK timeline pipeline`, async () => {
+    const { db, sql, store } = await setupSingleEpisodeDb();
+    try {
+      const started = [];
+      const script = {
+        version: 1,
+        title: 'Short speech pipeline check',
+        categories: ['Temporary'],
+        utterances: [
+          { id: 'japanese-nanami', locale: 'ja-JP', text: '今日はいい天気ですね。', pauseAfterMs: 250 },
+          { id: 'russian-svetlana', locale: 'ru-RU', text: 'Да, в такую погоду приятно гулять.', pauseAfterMs: 400 },
+          { id: 'japanese-keita', locale: 'ja-JP', text: '散歩に行きましょう。', voice: 'speaker-b' }
+        ]
+      };
+      const audioStore = store();
+      if (mode === 'CLOUD') audioStore.url = async () => 'https://audio.invalid';
+      const backend = createDevelopmentBackend(sql, {
+        mode,
+        store: audioStore,
+        env: {
+          HIBIKI_WEB_ORIGIN: 'https://hibiki.local',
+          AZURE_SPEECH_KEY: 'test-only',
+          AZURE_SPEECH_REGION: 'westeurope'
+        },
+        startLongRender: async (...args) => { started.push(args); }
+      });
+      const episode = await backend.createEpisode({ script, idempotency_key: `sdk-${mode.toLowerCase()}` });
+      const result = await backend.renderEpisode({ id: episode.id });
+      const [job] = await sql`SELECT transport, fragment_count, batch_count
+        FROM render_jobs WHERE episode_id=${episode.id}::uuid`;
+      const plan = longRenderPlan(script, SDK_TRANSPORT);
+
+      assert.equal(result.status, 'queued');
+      assert.equal(job.transport, SDK_TRANSPORT);
+      assert.deepEqual(started, [[episode.id, result.job_id, 1]]);
+      assert.deepEqual(plan.voices, [
+        'ja-JP-NanamiNeural', 'ru-RU-SvetlanaNeural', 'ja-JP-KeitaNeural'
+      ]);
+      assert.equal(plan.pauseMs, 650);
+      assert.equal(plan.timeline.sampleRate, 24000);
+      assert.equal(plan.assemblyPlan.length, script.utterances.length);
+      assert.equal(job.fragment_count, plan.requests);
+      assert.equal(job.batch_count, plan.batches);
+      await assert.rejects(backend.renderEpisode({ id: episode.id, transport: 'rest' }),
+        /requires the Speech SDK transport/);
+    } finally {
+      await db.close();
+    }
+  });
+}
 
 test('local reset reads only local snapshot inputs and operation lock excludes concurrent work', async () => {
   const source = await readFile(new URL('../scripts/local-reset.mjs', import.meta.url), 'utf8');

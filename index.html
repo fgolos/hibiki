@@ -662,7 +662,8 @@ function localRenderAction(data,load){
   if(button.disabled)return;
   button.disabled=true;notice.textContent='Озвучивание…';
   try{
-   const transport=data.script?.utterances?.some(utterance=>utterance.adaptiveDifficulty!==undefined)?'speech-sdk':'rest';
+   const transport=data.mode==='LOCAL'||data.mode==='CLOUD'||
+    data.script?.utterances?.some(utterance=>utterance.adaptiveDifficulty!==undefined)?'speech-sdk':'rest';
    const response=await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({id:data.id,retry:data.status==='failed',transport})});
    let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ озвучивания.')}

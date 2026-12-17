@@ -65,7 +65,7 @@ Choose the mode deliberately. On Windows, all three commands use the same local 
 - `npm run dev:local` (**LOCAL**) uses only the local PostgreSQL working copy and local audio storage. It never loads `.env.preview.local`, Neon or Vercel credentials. Use the existing verified local snapshot; `local:refresh` is a separate cloud-transfer operation, not a LOCAL startup requirement. Real rendering uses Azure Speech when `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are configured in ignored `.env.local.local`. Without Azure settings, browsing, editing and playback of existing episodes still work, and rendering reports the missing service instead of substituting simulated audio.
 - `npm run dev:real` (**CLOUD**) uses the DEV Neon branch/database and DEV object-storage bucket. It supports the same create, JSON import, edit, render, playback and delete lifecycle as LOCAL. It requires the existing ignored `.env.preview.local`; startup fails closed unless the target is exactly the configured DEV database, branch and bucket, and rejects Production configuration. This mode is **unauthenticated and writable**: anyone who can reach the trusted-LAN address can read DEV data, create/edit/delete DEV episodes, and request Azure rendering. Use only on a trusted network.
 
-LOCAL and CLOUD share the same backend, UI, lifecycle rules and Azure Speech rendering queue; the shared local lock serializes Azure use between those modes. Existing Preview/MCP callers remain Preview-gated. MOCK cannot create or change data. `dev:local` and `dev:real` automatically reload open pages when `index.html`, `ui.mjs`, or the artwork changes; reloading interrupts playback and does not restart it automatically. Restart the server after changing server modules.
+LOCAL and CLOUD share the same backend, UI, lifecycle rules and Azure Speech SDK rendering queue; ordinary scripts use the SDK bookmark timeline so transcript synchronization, authored pauses and voice selection are retained. The shared local lock serializes Azure use between those modes. Existing Preview/MCP callers remain Preview-gated. MOCK cannot create or change data. `dev:local` and `dev:real` automatically reload open pages when `index.html`, `ui.mjs`, or the artwork changes; reloading interrupts playback and does not restart it automatically. Restart the server after changing server modules.
 
 #### Import and edit a lesson
 
@@ -82,7 +82,7 @@ In LOCAL or CLOUD, on the library page either choose a `.json` script file or pa
 }
 ```
 
-Open a draft or failed episode to edit its script from the episode menu, save it, and select the render action. A ready/published lesson remains immutable; make a new episode for a correction. Metadata editing and permanent deletion use the existing optimistic-concurrency and deletion safeguards. Rendering uses real Azure Speech only; if Azure Speech is unavailable, the UI shows the error and the episode is not silently given fake audio.
+Open a draft or failed episode to edit its script from the episode menu, save it, and select the render action. A ready/published lesson remains immutable; make a new episode for a correction. Metadata editing and permanent deletion use the existing optimistic-concurrency and deletion safeguards. LOCAL/CLOUD rendering uses the Azure Speech SDK with bookmark-based audio timelines; if Azure Speech is unavailable, the UI shows the error and the episode is not silently given fake audio.
 
 #### Refresh and reset the offline library
 
