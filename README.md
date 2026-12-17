@@ -107,7 +107,7 @@ Connect the iPhone to the same trusted Wi-Fi network and open the URL printed fo
 #### Owner UAT checklist
 
 1. Confirm MOCK shows its badge, plays the fixture and rejects writes.
-2. In LOCAL, import a short JSON script, edit the draft, perform the single authorized short Azure render if local Azure settings are available, and verify playback.
+2. In LOCAL, open the ready SDK test episode, verify playback and seeking, and check JSON import/edit flows. The authorized short Azure render and timeline check were completed on 2026-12-17; do not render it again solely for acceptance.
 3. Confirm a locally authored episode blocks `local:refresh` and `local:reset` until it is backed up or explicitly deleted.
 4. After the transfer allowance resets, start CLOUD and confirm its badge and DEV-only create/edit/delete behavior; keep the test episode unrendered unless separately needed.
 5. On iPhone Safari over the same trusted Wi-Fi, open each mode's printed URL and verify HTTPS trust, playback and external-link navigation; stop each server afterward.
