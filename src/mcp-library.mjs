@@ -1,9 +1,10 @@
-import { randomUUID,createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { catalog } from './catalog.mjs';
 import { validateScript } from './script.mjs';
 import { LIMITS,SPEECH_PROFILE,REQUEST_INTERVAL_MS,planFragments,renderAzure } from './azure-tts.mjs';
 import { readWav } from './wav.mjs';
+import { encodeFinalWavToMp3,MP3_AUDIO_CONTENT_TYPE,preparePublishedMp3 } from './mp3.mjs';
 import { audioStorage } from './storage.mjs';
 import { attemptKeys } from './render-keys.mjs';
 import { episodeDurationLimit,longRenderPlan } from './long-render-plan.mjs';
@@ -20,7 +21,7 @@ async function cleanupFailedAttempt(sql,store,id){
   const job=rows[0];
   if(!job.cleanup_pending)return;
   const keys=attemptKeys(id,job.id,Number(job.batch_count),job.transport);
-  for(const key of [keys.candidate,...keys.parts])await store.delete(key);
+  for(const key of [keys.candidate,keys.legacyCandidate,...keys.parts])await store.delete(key);
   const cleaned=await sql`UPDATE render_jobs j SET cleanup_pending=false,updated_at=now()
     WHERE j.episode_id=${id}::uuid AND j.id=${job.id}::uuid AND j.status='failed' AND j.stage='failed'
       AND EXISTS(SELECT 1 FROM episodes e WHERE e.id=j.episode_id AND e.deleted_at IS NULL AND e.status='failed')
@@ -28,7 +29,7 @@ async function cleanupFailedAttempt(sql,store,id){
   if(!cleaned.length)throw Error('Render unavailable: failed attempt changed during cleanup');
 }
 
-export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storage=audioStorage,startLongRender,wait=sleep,allowLocalDevelopment=false}={}){
+export function libraryOps(sql,{origin,env=process.env,render=renderAzure,encodeAudio=encodeFinalWavToMp3,storage=audioStorage,startLongRender,wait=sleep,allowLocalDevelopment=false}={}){
   const c=catalog(sql);
   const link=id=>origin+'/#'+id;
   const renderingAllowed=()=>env.VERCEL_ENV==='preview'||allowLocalDevelopment;
@@ -114,16 +115,18 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
         if(wav.channels!==1||wav.rate!==24000||!Number.isInteger(output.durationMs)||
           output.durationMs<=0||output.durationMs>limits.maxDurationMs||frameDuration!==output.durationMs)
           throw Object.assign(Error('Invalid render audio'),{statusCode:'audio_invalid'});
+        const sourceFrames=wav.data.length/(wav.channels*2);
+        const encoded=preparePublishedMp3(await encodeAudio(output.bytes),sourceFrames,output.timeline??null);
         await completeRenderBatch(sql,id,jobId,0,output.durationMs,limits.maxDurationMs,output.warnings??[],plan.requests);
         await claimRenderFinalization(sql,id,jobId);
         const key=attemptKeys(id,jobId,1,transport).candidate;
         uploadStarted=true;
-        await storage(env).put(key,output.bytes,'audio/wav');
-        await completeRenderJob(sql,id,jobId,key,output.durationMs,1,plan.requests,output.timeline??null,script,
-          createHash('sha256').update(output.bytes).digest('hex'));
+        await storage(env).put(key,encoded.bytes,MP3_AUDIO_CONTENT_TYPE);
+        await completeRenderJob(sql,id,jobId,key,encoded.durationMs,1,plan.requests,encoded.audioTimeline,script,
+          encoded.audioSha256);
         completed=true;
         await completeRenderCleanup(sql,id,jobId);
-        return {id,job_id:jobId,status:'ready',durationMs:output.durationMs,url:link(id),...(output.warnings?.length?{warnings:output.warnings}:{})};
+        return {id,job_id:jobId,status:'ready',durationMs:encoded.durationMs,url:link(id),...(output.warnings?.length?{warnings:output.warnings}:{})};
       }catch(error){
         if(completed)return {id,job_id:jobId,status:'ready',url:link(id),cleanupPending:true};
         const code=error?.statusCode;

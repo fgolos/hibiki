@@ -181,6 +181,8 @@ test('timeline navigation rejects missing, malformed, incomplete or stale timing
   e=>{e.script=null},
   e=>{e.audio_timeline.audioSha256='bad'},
   e=>{e.audio_timeline.sampleRate=0},
+  e=>{e.audio_timeline.codecPaddingFrames=-1},
+  e=>{e.audio_timeline.codecPaddingFrames=1},
   e=>{e.audio_timeline.segments.pop()},
   e=>{e.audio_timeline.segments[0].utteranceId='wrong'},
   e=>{e.audio_timeline.segments[0].speechEndFrame=9},
@@ -1697,6 +1699,52 @@ test('same-episode transcript activation waits for valid metadata',()=>{
  audio.duration=5;audio.emit('loadedmetadata');
  assert.equal(audio.currentTime,1.6);
  assert.equal(audio.playCalls,1);
+});
+
+test('MP3 container duration tolerance is used by navigation and both transcript seek paths',()=>{
+ class Target {
+  constructor(){this.listeners={};this.attributes={};this.disabled=false}
+  addEventListener(type,handler){(this.listeners[type]??=[]).push(handler)}
+  removeEventListener(type,handler){this.listeners[type]=(this.listeners[type]??[]).filter(fn=>fn!==handler)}
+  emit(type){for(const handler of [...(this.listeners[type]??[])])handler({type})}
+  setAttribute(key,value){this.attributes[key]=value}
+  removeAttribute(key){delete this.attributes[key]}
+  getBoundingClientRect(){return {top:0,bottom:0}}
+  scrollIntoView(){}
+ }
+ for(const [format,delta,accepted] of [
+  ['mp3',2257,true],['mp3',-2257,true],['mp3',2305,false],
+  ['mp3',-2305,false],['wav',2,true],['wav',3,false]
+ ]){
+  const episode=timedEpisode(),timeline=episode.audio_timeline;
+  timeline.sampleRate=24000;timeline.totalFrames*=240;
+  for(const segment of timeline.segments)
+   for(const key of ['startFrame','speechEndFrame','cueEndFrame','endFrame'])segment[key]*=240;
+  if(format==='mp3')timeline.codecPaddingFrames=38;
+  assert.ok(transcriptTimeline(episode));
+  const duration=(timeline.totalFrames+delta)/timeline.sampleRate;
+  const audio=new FakeAudio();audio.duration=duration;
+  const buttons=new Map(timeline.segments.map(segment=>[segment.utteranceId,new Target()]));
+  const window=new Target();Object.assign(window,{innerHeight:500,document:{documentElement:{},body:{}}});
+  const follow=new Target(),failures=[];
+  const nav=configureTranscriptNavigation({audio,timeline,buttons,window,follow,onFailure:x=>failures.push(x)});
+  assert.equal(follow.disabled,!accepted,`${format} navigation`);
+  assert.deepEqual(failures,accepted?[]:['timing-unavailable']);
+  nav.clear();
+  for(const pending of [false,true]){
+   const playerAudio=new FakeAudio(),errors=[];
+   const storage=()=>({getItem:()=>null,setItem:()=>{},removeItem:()=>{}});
+   const player=configureGlobalPlayer({audio:playerAudio,navigator:{},storage,readDetail:async()=>null,onFailure:x=>errors.push(x)});
+   player.activate(episode,{shouldPlay:false});
+   playerAudio.duration=pending?NaN:duration;
+   player.activate(episode,{position:1.6,timeline});
+   if(pending){playerAudio.duration=duration;playerAudio.emit('loadedmetadata')}
+   assert.equal(playerAudio.playCalls,accepted?1:0,`${format} ${pending?'pending':'immediate'} seek`);
+   assert.deepEqual(errors,accepted?[]:['timing-unavailable']);
+   if(accepted)assert.equal(playerAudio.currentTime,1.6);
+   player.clear();
+  }
+ }
 });
 
 test('pre-metadata transcript intent is cancelled by pause, navigation or source switch',async()=>{

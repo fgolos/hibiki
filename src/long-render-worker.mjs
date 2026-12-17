@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createHash } from 'node:crypto';
 import { hash } from './mcp-auth.mjs';
 import { planFragments,renderAzureFragments,REQUEST_INTERVAL_MS } from './azure-tts.mjs';
 import { combineWav,readWav } from './wav.mjs';
+import { encodeFinalWavToMp3,MP3_AUDIO_CONTENT_TYPE,MP3_PROCESS_TIMEOUT_MS,preparePublishedMp3 } from './mp3.mjs';
 import { renderSdkRequests,SDK_TRANSPORT,SDK_LIMITS,planSdkRequests } from './azure-sdk-tts.mjs';
 import { applyAdaptivePauses,bindRequestAudioTimeline,combineAudioTimelines,validateRequestAudioTimeline } from './audio-timeline.mjs';
 import { audioStorage,STORAGE_LIMITS } from './storage.mjs';
@@ -192,7 +192,7 @@ export async function renderBatch(sql,id,jobId,index,{env=process.env,storage=au
   }
 }
 
-export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audioStorage,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs,allowLocalDevelopment=false}={}){
+export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audioStorage,encodeAudio=encodeFinalWavToMp3,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs,allowLocalDevelopment=false}={}){
   ensurePreview(env,allowLocalDevelopment);
   const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxFinalizationMs)
@@ -269,11 +269,13 @@ export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audio
     if(Date.now()>=workDeadline)throw deadlineError();
     finalizeStage='assembling';
     output=combineWav(clips);
+    clips.length=0;
+    const sourceFrames=readWav(output.bytes).data.length/2;
     const expectedDurationMs=Number(job.duration_ms)+adaptivePauseTotalMs;
     if(output.durationMs>limits.maxDurationMs||
        Math.abs(output.durationMs-expectedDurationMs)>job.batch_count)throw Error('Invalid combined duration');
     const timeline=job.transport===SDK_TRANSPORT
-      ?combineAudioTimelines(timelines,job.script,readWav(output.bytes).data.length/2,output.bytes)
+      ?combineAudioTimelines(timelines,job.script,sourceFrames,output.bytes)
       :null;
     if(timeline)Object.assign(timeline,{episodeId:id,scriptHash:job.script_hash,planFingerprint:job.plan_fingerprint});
     if(adaptiveOutcomes.length){
@@ -301,17 +303,24 @@ export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audio
         ]))
       };
     }
-    const key=`episodes/${id}/${jobId}.wav`;
+    finalizeStage='encoding';
+    const encodeTimeoutMs=Math.min(MP3_PROCESS_TIMEOUT_MS,workDeadline-Date.now());
+    if(encodeTimeoutMs<1)throw deadlineError();
+    const encoded=preparePublishedMp3(await encodeAudio(output.bytes,{
+      timeoutMs:encodeTimeoutMs
+    }),sourceFrames,timeline);
+    const publishedKey=`episodes/${id}/${jobId}.mp3`;
+    output={durationMs:encoded.durationMs};
     finalizeStage='uploading';
     if(Date.now()>=workDeadline)throw deadlineError();
     await updateRenderProgress(boundedSql,id,jobId,job.fragment_count,'uploading');
     activationStarted=true;
-    await storageOperation(workDeadline,options=>store.put(key,output.bytes,'audio/wav',options));
+    await storageOperation(workDeadline,options=>store.put(publishedKey,encoded.bytes,MP3_AUDIO_CONTENT_TYPE,options));
     finalizeStage='activating';
     if(Date.now()>=workDeadline)throw deadlineError();
     await updateRenderProgress(boundedSql,id,jobId,job.fragment_count,'activating');
-    await completeRenderJob(boundedSql,id,jobId,key,output.durationMs,job.batch_count,job.fragment_count,timeline,
-      job.script,createHash('sha256').update(output.bytes).digest('hex'));
+    await completeRenderJob(boundedSql,id,jobId,publishedKey,encoded.durationMs,job.batch_count,job.fragment_count,encoded.audioTimeline,
+      job.script,encoded.audioSha256);
     activationStarted=false;
   }catch{
     if(activationStarted){

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { localObjectName } from '../src/local-storage.mjs';
+import { inspectMp3 } from '../src/mp3.mjs';
 import { readWav } from '../src/wav.mjs';
 
 const HASH = /^[a-f0-9]{64}$/;
@@ -61,13 +62,19 @@ export function snapshotAssetsMatch(expected, saved) {
 export async function verifyAudio(bytes, asset) {
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== asset.sha256) throw new Error('Audio checksum does not match the database');
-  let wav;
-  try {
-    wav = readWav(bytes);
-  } catch {
-    throw new Error('Audio is not a complete PCM WAV file');
+  if (bytes.toString('ascii', 0, 4) === 'RIFF') {
+    let wav;
+    try {
+      wav = readWav(bytes);
+    } catch {
+      throw new Error('Audio is not a complete PCM WAV file');
+    }
+    const durationMs = Math.round(wav.data.length / (wav.channels * 2) * 1000 / wav.rate);
+    if (durationMs !== asset.durationMs) throw new Error('Audio duration does not match the database');
+    return;
   }
-  const durationMs = Math.round(wav.data.length / (wav.channels * 2) * 1000 / wav.rate);
+  const mp3 = await inspectMp3(bytes);
+  const durationMs = Math.round(mp3.totalFrames * 1000 / mp3.sampleRate);
   if (durationMs !== asset.durationMs) throw new Error('Audio duration does not match the database');
 }
 

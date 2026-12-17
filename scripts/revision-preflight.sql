@@ -41,6 +41,9 @@ LEFT JOIN LATERAL (
 LEFT JOIN LATERAL (
   SELECT jsonb_agg(k.key ORDER BY k.key) AS candidate_object_keys
   FROM (
+    SELECT 'episodes/' || r.episode_id || '/' || r.revision || '.mp3' AS key
+    FROM episode_revisions r WHERE r.episode_id = e.id
+    UNION ALL
     SELECT 'episodes/' || r.episode_id || '/' || r.revision || '.wav' AS key
     FROM episode_revisions r WHERE r.episode_id = e.id
     UNION ALL
