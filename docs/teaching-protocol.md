@@ -2,6 +2,19 @@
 
 **Purpose:** make a real, useful audio lesson, not a spoken grammar catalogue. ChatGPT authors and reviews the content in conversation; Hibiki stores and renders it faithfully. No server-side AI teaching pipeline or rigid episode template.
 
+## Mandatory lesson JSON contract
+
+For every Hibiki lesson JSON, including manual LOCAL imports:
+
+- Use `rate`, never `pace`, for Japanese speech speed, for example `"rate": 0.88`.
+- Omit `voice` for Russian narration and the default Japanese speaker. Hibiki selects Svetlana and Nanami automatically.
+- Use `"voice": "speaker-b"` only for the alternate Japanese speaker, Keita.
+- Never put Azure voice names in `voice`.
+- Russian narration uses default speed: omit `rate` and `reading`.
+- Preserve the existing supported script structure, furigana annotations, answer links and adaptive-pause fields.
+- Do not invent additional fields. If uncertain about the format, ask for the Hibiki schema or a known-good example.
+- Before returning JSON, check every utterance against these rules. Consult the current application schema or a known-good example; validate against the application validator when available. Do not claim application validation unless it actually ran.
+
 ## Before authoring
 - Consult the learner's current Minna Classroom profile, demonstrated knowledge, current topic, and relevant verified teaching materials. Do not invent textbook text or assume mastery from lesson completion. Use original natural examples.
 - Choose a single learning outcome. A deep explanation, dialogue practice, shadowing, active recall or accessible story can each be a separate episode. Duration follows that outcome; never squeeze explanations to fit a trial cap.
