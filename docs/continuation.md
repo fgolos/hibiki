@@ -2,7 +2,13 @@
 
 **Last updated: 2026-12-17.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current state: accepted MP3 and LOCAL conversion (2026-12-17)
+## Development pause until January 2027 (2026-12-17)
+
+- The owner accepted the LOCAL MP3 conversion and decided to retain Neon Object Storage; Vercel Blob is deferred until measured quota pressure or cost justifies it. See [#66](https://github.com/fgolos/hibiki/issues/66) and roadmap [#54](https://github.com/fgolos/hibiki/issues/54).
+- After the January quota reset, resume with CLOUD DEV verification and Vercel FFmpeg runtime assessment, then prepare a reversible cloud WAV-to-MP3 migration in Neon. Preserve WAVs, episode IDs, timelines and rollback mappings; verify playback and ranges. Monitor January transfer and reconsider Blob at month end. Cloud writes, deployment, Production changes and WAV deletion require separate owner approval.
+- LOCAL remains available for use. Do not reset or refresh its snapshot without first preserving the converted working copy, conversion backup and locally authored lessons.
+
+## Accepted MP3 and LOCAL conversion (2026-12-17)
 
 - The owner reports all six MP3 LOCAL UAT checks passed and ChatGPT code review found no outstanding issues. PR [#65](https://github.com/fgolos/hibiki/pull/65) was squash-merged as `46b71e9`; issue [#64](https://github.com/fgolos/hibiki/issues/64) closed. Local `main` was fast-forwarded and the local PR branch was removed after verifying its tip matched the merged PR head.
 - Converted all 42 existing LOCAL WAV episodes without resynthesis. Referenced audio fell from 293,534,800 bytes to 48,949,824 bytes, a reduction of 244,584,976 bytes (83.32%). All original WAV files remain in place and separate checksum-verified copies plus pre-conversion database metadata are retained under `%LOCALAPPDATA%\Hibiki\local-dev\mp3-conversion-68e09893-f141-4c2a-a5d2-eb5ff102af51`; retaining both formats means actual disk usage increased, not decreased.
