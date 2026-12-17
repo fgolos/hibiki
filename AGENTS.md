@@ -10,6 +10,14 @@ Read README.md, docs/continuation.md, and the relevant open GitHub Issues before
 - Mobile-first, audio-first simplicity. Use #2 as the UX feedback inbox. Keep raw ideas there; extract separate actionable issues when appropriate.
 - Preserve stable episode IDs and the last playable revision; an unsuccessful generation must not replace working audio.
 
+## UI consistency
+- Treat every UI change as a whole-interface consistency task, not a spot fix: inventory comparable controls and states across the app, apply shared rules to all affected cases, and verify the complete set on desktop and touch layouts. Report any exceptions or unverified cases.
+- Mobile-first, audio-first: reuse existing controls, colors, typography, spacing and dialogs rather than introducing one-off variants.
+- Use the accent-filled button for a screen or dialog's main action, neutral buttons for secondary actions, and red only for destructive actions. Keep icon, menu and player controls visually consistent within their own roles.
+- Standard buttons and menu rows have at least 44 px touch targets; compact them to at least 36 px only for fine, hover-capable pointers. Preserve larger targets where useful, visible keyboard focus, readable contrast and accessible names for icon-only controls.
+- Use compact, consistent spacing; allow long text and controls to wrap without horizontal overflow. Keep mobile input text at least 16 px to avoid iOS zoom.
+- Dialogs must keep keyboard focus usable, support Escape, and confirm before discarding unsaved input. Surface progress, disabled states and errors clearly without duplicate status text. Verify on narrow screens, desktop and, when available, iPhone.
+
 ## Engineering and safety
 - Neon Postgres + private Neon Object Storage; Vercel web/API/MCP; Azure Speech is the verified Preview TTS adapter. No migration or changes to the old Japanese Shadowing Generator.
 - Production is a protected empty placeholder, and must remain unconnected to working data/credentials until the owner explicitly approves promotion. Use Preview/development only; no new paid services, exposure, credential changes, or weakening auth without owner approval.

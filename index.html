@@ -36,10 +36,11 @@
  .transcript[data-furigana-visible="false"] .ja.transcript-item{min-height:36px}
 }
 @media(max-width:480px){.ja{line-height:1.75}.transcript-header{align-items:flex-start}}
-.brand{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.brand h1{font-size:24px;letter-spacing:-.04em}
-.brand a{display:inline-flex;align-items:center;min-height:44px;margin:-8px 0;color:inherit;text-decoration:none}
-.environment{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--sub)}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.brand-identity{display:flex;align-items:center;gap:10px;min-width:0}
+.brand h1{display:flex;align-items:center;font-size:24px;letter-spacing:-.04em}
+.brand a{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-decoration:none}
+.environment{padding:2px 5px;border:1px solid var(--line);border-radius:6px;font-size:10px;line-height:1.2;letter-spacing:.06em;color:var(--sub)}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .library-row{position:relative;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
 .library-row:last-child{border-bottom:0}
@@ -50,15 +51,16 @@ button.episode{flex:1;min-width:0;margin:0;padding:12px 4px;border:0;border-radi
 button.episode strong{font-size:16px;line-height:1.4;overflow-wrap:anywhere}
 button.episode .meta{margin:3px 0 0}
 button.episode .status{margin-top:3px}
-.library-panel.card{padding-top:4px;padding-bottom:4px;margin-bottom:0}
-.library-search-wrap{position:relative;flex:1;min-width:0}
-.library-search{display:block;width:100%;min-height:44px;margin:0;padding:8px 48px 8px 20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px}
+.library-panel.card{padding-top:4px;padding-bottom:4px;margin:6px 0 0}
+.library-search-wrap{position:relative;flex:1;min-width:260px}
+.library-search{display:block;width:100%;min-height:44px;margin:0;padding:8px 12px 8px 20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px}
+.library-search-wrap:has(.library-search-clear:not([hidden])) .library-search{padding-right:48px}
 .library-search::-webkit-search-cancel-button{appearance:none}
 .library-search-clear:not([hidden]){position:absolute;right:0;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--sub);font-size:22px;line-height:1}
 .library-search-clear:hover{color:var(--ink)}
 @media(max-width:480px){.library-search{padding-left:16px;font-size:16px}}
 .library-search:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.library-filters{display:flex;align-items:center;gap:12px}
+.library-filters{display:flex;align-items:center;gap:8px}
 .library-filter-actions{display:flex;align-items:stretch;gap:8px;min-width:0}
 .library-category{position:relative;min-width:0}
 .library-category summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;max-width:220px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:14px;cursor:pointer;list-style:none}
@@ -66,56 +68,55 @@ button.episode .status{margin-top:3px}
 .library-category summary::after{content:"";flex:none;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
 .library-category summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-category summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.library-category-options{position:absolute;z-index:11;top:calc(100% + 6px);right:0;width:max-content;min-width:100%;max-width:min(300px,calc(100vw - 28px));max-height:min(320px,50vh);overflow:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
-.library-category-options label{display:flex;align-items:center;gap:10px;min-height:44px;padding:7px 10px;border-radius:8px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.library-category-options{position:absolute;z-index:11;top:calc(100% + 6px);right:0;width:max-content;min-width:100%;max-width:min(300px,calc(100vw - 28px));max-height:min(320px,50vh);overflow:auto;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
+.library-category-options label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 8px;border-radius:8px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
 .library-category-options label:hover,.library-category-options label:has(input:checked){background:var(--current-utterance,#e8f0f7)}
 .library-category-options input{flex:none;accent-color:var(--accent)}
-.library-reset{min-height:44px;padding:8px 12px;font-size:14px}
-.filter-compact,.reset-icon{display:none}
+.library-reset{flex:none;width:44px;min-height:44px;padding:0}
+.library-reset .reset-label,.filter-compact{display:none}
+.library-reset .reset-icon{display:inline;font-size:24px;line-height:1}
 @media(prefers-color-scheme:dark){.library-category-options label:hover,.library-category-options label:has(input:checked){background:#303f4b}}
+@media(max-width:660px){.library-filters{flex-direction:column;align-items:stretch}.library-search-wrap{min-width:0}}
 @media(max-width:480px){
- .library-filters{flex-direction:column;align-items:stretch;gap:8px}
- .library-panel.card{margin-top:8px}
- .library-filter-actions{gap:6px}
  .library-filter-actions .library-category{flex:1 1 0}
  .library-category summary{position:relative;max-width:none;height:44px;padding:8px;gap:6px}
- .library-category summary .filter-full,.library-reset .reset-label{display:none}
+ .library-category summary .filter-full{display:none}
  .library-category summary .filter-compact{display:inline;overflow:visible}
  .library-category summary[data-active="true"]::before{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
  .library-category-options{left:0;right:auto}
  .library-filter-actions .library-category:nth-child(2) .library-category-options{left:auto;right:0}
- .library-reset{flex:none;width:44px;padding:0}
- .library-reset .reset-icon{display:inline;font-size:24px;line-height:1}
 }
 .library-results[aria-busy="true"]{opacity:.65}
 .library-paging:not([hidden]){display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:12px}
 .library-paging .status{margin:0}
 .library-panel button.episode:last-child{border-bottom:0}
-.episode-card.card{padding-block:12px;margin-bottom:0}
+.episode-card.card{padding-block:8px 12px;margin-bottom:0}
 .episode-card h2{margin:0 0 8px;overflow-wrap:anywhere}
-.episode-heading{display:flex;align-items:flex-start;gap:8px}
-.episode-heading h2{flex:1;min-width:0;margin-top:6px}
-.episode-menu{position:relative;flex:none}
+.episode-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.episode-heading h2{flex:1 1 0;min-width:0;margin:0}
+.episode-heading:has(.episode-render) h2{flex-basis:12rem}
+.episode-heading-actions{display:flex;align-items:center;gap:8px;max-width:100%;margin-left:auto;margin-right:-12px}
+.episode-render:disabled{opacity:.6;cursor:default}
+.episode-render-placeholder{visibility:hidden}
+.episode-card .episode-render-notice{margin:4px 0 8px;overflow-wrap:anywhere}
+.episode-card .episode-render-notice:empty{display:none}
+.episode-menu{position:relative;flex:none;align-self:flex-start;width:44px;height:44px}
 .episode-menu summary{width:44px;height:44px}
+@media(max-width:480px){.episode-heading-actions{margin-right:-8px}}
 .episode-menu summary,.player-speed summary{display:grid;place-items:center;border-radius:10px;color:var(--sub);cursor:pointer;list-style:none}
 .episode-menu summary:hover,.episode-menu[open] summary,.player-speed summary:hover,.player-speed[open] summary{background:var(--line);color:var(--ink)}
 .menu-dots{width:4px;height:4px;border-radius:50%;background:currentColor;box-shadow:-7px 0 currentColor,7px 0 currentColor}
 .episode-menu summary::-webkit-details-marker{display:none}
 .episode-menu summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.episode-menu-options{position:absolute;z-index:11;right:0;top:calc(100% + 4px);min-width:190px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
-.episode-menu-options>button,.episode-menu-options>.episode-delete>button{display:block;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px}
+.episode-menu-options{position:absolute;z-index:11;right:0;top:calc(100% + 4px);width:max-content;max-width:calc(100vw - 28px);padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 24px #0003}
+.episode-menu-options>button,.episode-menu-options>.episode-delete>button{display:block;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px}
 .episode-menu-options>button:hover,.episode-menu-options>.episode-delete>button:hover{background:var(--line)}
+.episode-menu-options .status:empty{display:none}
+.episode-menu-options>.episode-delete{border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
 .episode-menu-options .episode-delete>button{color:#a32222}
 @media(prefers-color-scheme:dark){.episode-menu-options .episode-delete>button{color:#ffb4ae}}
-.metadata-editor:not([hidden]){margin:4px 0 12px}
-.metadata-editor form{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
-.metadata-editor label{display:grid;gap:4px;font-size:14px}
-.metadata-editor input,.metadata-editor textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
-@media(max-width:480px){.metadata-editor input,.metadata-editor textarea{font-size:16px}}
-.metadata-editor textarea{resize:vertical}
 .metadata-actions{display:flex;gap:8px;flex-wrap:wrap}
-.metadata-editor button[type="submit"]{background:var(--accent);border-color:var(--accent);color:var(--panel)}
-.metadata-editor .status{margin:0}
+.button-primary,.episode-render,.authoring-panel button[type="submit"]{background:var(--accent);border-color:var(--accent);color:var(--panel)}
 .episode-delete{margin:0}
 .episode-delete>button{color:#a32222;border-color:#c87373}
 .delete-dialog{width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid #c87373;border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 12px 40px #0005}
@@ -123,12 +124,14 @@ button.episode .status{margin-top:3px}
 .delete-dialog h3{margin:0;color:var(--ink)}
 .delete-dialog p{margin:8px 0}
 .delete-dialog .metadata-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px}
-.delete-dialog .metadata-actions button{min-width:0;padding:10px 6px;text-align:center}
+.delete-dialog .metadata-actions button{min-width:0;padding-inline:6px;text-align:center}
 .delete-dialog .delete-confirm{background:#a32222;border-color:#a32222;color:#fff}
 .delete-dialog .delete-confirm:disabled{opacity:.5;cursor:not-allowed}
 .delete-dialog .status:empty{display:none}
 .episode-card .episode-description{font-size:14px;line-height:1.45;margin:4px 0 8px}
 .episode-card .meta{margin:4px 0 10px}
+.episode-categories{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:4px 0 10px}
+.episode-categories .tag{max-width:100%;margin:0;background:var(--bg);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .episode-card .transcript>.status{margin:8px 0 0}
 #player.card{position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,680px);margin:0;padding:10px 16px calc(6px + env(safe-area-inset-bottom,0px));border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0002}
 #player[hidden]{display:none}
@@ -162,9 +165,20 @@ button.episode .status{margin-top:3px}
 .player-speed summary{min-width:44px;min-height:44px}
 .player-speed summary::-webkit-details-marker{display:none}
 .player-speed summary:focus-visible,.player-seek input:focus-visible{outline:2px solid var(--accent)}
-.player-settings{position:absolute;bottom:calc(100% + 6px);right:0;width:230px;max-width:calc(100vw - 32px);padding:6px 12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px #0003}
-.player-settings label:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;white-space:nowrap;font-size:14px;cursor:pointer}
-.player-settings select{min-height:36px;padding:4px 8px;font-size:14px;border-radius:8px}
+.player-settings{position:absolute;bottom:calc(100% + 6px);right:0;width:230px;max-width:calc(100vw - 32px);padding:4px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px #0003}
+.player-settings label:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;white-space:nowrap;font-size:14px;cursor:pointer}
+.player-settings select{min-height:44px;padding:4px 8px;font-size:16px;border-radius:8px}
+@media(hover:hover) and (pointer:fine){
+ .library-search,.library-category summary{min-height:36px;padding-block:5px}
+ .library-category summary{height:36px}
+ .library-search-wrap:has(.library-search-clear:not([hidden])) .library-search{padding-right:40px}
+ .library-search-clear:not([hidden]),.library-reset{width:36px;height:36px;min-height:36px}
+ .episode-menu,.episode-menu summary{width:36px;height:36px}
+ .player-speed{align-self:center}
+ .player-speed summary{min-width:36px;min-height:36px;width:36px;height:36px}
+ .player-settings select{min-height:36px;font-size:14px}
+ .episode-menu-options>button,.episode-menu-options>.episode-delete>button,.library-category-options label,.player-settings label:not([hidden]){min-height:36px}
+}
 @media(max-width:540px){
  .player-follow-text{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
  .player-follow-icon{position:relative;display:block;width:18px;height:20px;flex:none}
@@ -181,23 +195,37 @@ body:has(#player:not([hidden])) main{padding-bottom:calc(var(--player-height,220
 html:has(#player:not([hidden])){scroll-padding-bottom:calc(var(--player-height,220px) + 16px)}
 </style>
 <style>
-.authoring-panel:not([hidden]){display:grid;gap:10px}
+.brand-actions{display:flex;align-items:center;gap:10px}
+.add-lesson{padding:5px 12px;border:0;background:transparent;color:var(--accent);font-size:14px;white-space:nowrap;transform:translateY(-2px)}
+.add-lesson:hover{background:var(--line);color:var(--ink)}
+@media(max-width:360px){.brand{flex-wrap:wrap;gap:4px}.brand-actions{gap:4px}.add-lesson{padding-inline:4px;font-size:13px}}
+.authoring-panel{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;padding:14px 20px 20px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 12px 40px #0005}
+.authoring-panel::backdrop{background:#17171799}
 .authoring-panel h2{margin:0}
-.authoring-panel p{margin:0}
+.episode-editor{padding:12px 16px 16px}
+.episode-editor h2{margin-bottom:8px}
+.authoring-panel p{margin:8px 0 12px}
 .authoring-panel form{display:grid;gap:10px}
 .authoring-panel label{display:grid;gap:4px;font-size:14px}
-.authoring-panel input,.authoring-panel textarea,.script-editor textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
-.authoring-panel textarea,.script-editor textarea{min-height:180px;font-family:ui-monospace,monospace;font-size:13px}
-.authoring-panel .status,.script-editor .status{margin:0}
-.script-editor:not([hidden]){margin:8px 0}
-.script-editor form{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
-@media(max-width:480px){.authoring-panel input,.authoring-panel textarea,.script-editor textarea{font-size:16px}}
+.episode-editor form{gap:8px}
+.episode-editor label{gap:2px}
+.authoring-panel input,.authoring-panel textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+.authoring-panel textarea{resize:vertical}
+.authoring-panel .script-json{min-height:180px;font-family:ui-monospace,monospace;font-size:13px}
+.authoring-panel .status{margin:0}
+.authoring-panel .status:empty{display:none}
+@media(max-width:480px){.authoring-panel input,.authoring-panel textarea{font-size:16px}}
+button:where(:not(.episode,.episode-play,.player-play,.player-skip,.library-reset,.library-search-clear)){min-width:44px;min-height:44px;padding:8px 12px;font-size:14px}
+button:disabled{opacity:.6;cursor:default}
+@media(hover:hover) and (pointer:fine){
+ button:where(:not(.episode,.episode-play,.player-play,.player-skip,.library-reset,.library-search-clear)){min-height:36px;padding-block:5px}
+}
 </style></head>
-<body><main><header class="brand"><h1><a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き</a></h1><span class="environment">MOCK</span></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><section id="authoring" class="card authoring-panel" hidden>
-<h2>Добавить урок из JSON</h2><p>Загрузите файл сценария или вставьте его содержимое. Сценарий проверяется перед созданием.</p>
+<body><main><header class="brand"><div class="brand-identity"><h1><a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き</a></h1><span class="environment">MOCK</span></div><div class="brand-actions"><button id="add-lesson" class="add-lesson" type="button" hidden>+ Добавить урок</button></div></header><section id="player" class="card" aria-label="Аудиоплеер" hidden></section><dialog id="authoring" class="authoring-panel" aria-labelledby="authoring-title">
+<h2 id="authoring-title">Добавить урок из JSON</h2><p>Загрузите файл сценария или вставьте его содержимое. Сценарий проверяется перед созданием.</p>
 <form id="script-import-form"><label>JSON-файл сценария<input id="script-import-file" type="file" accept=".json,application/json"></label>
-<label>Сценарий JSON<textarea id="script-import-json" required spellcheck="false" aria-describedby="script-import-status"></textarea></label>
-<div class="metadata-actions"><button type="submit">Создать урок</button><span id="script-import-status" class="status" role="status" aria-live="polite"></span></div></form></section>
+<label>Сценарий JSON<textarea id="script-import-json" class="script-json" required spellcheck="false" aria-describedby="script-import-status"></textarea></label>
+<div class="metadata-actions"><button type="submit">Создать урок</button><button id="script-import-cancel" type="button">Отмена</button></div><p id="script-import-status" class="status" role="status" aria-live="polite"></p></form></dialog>
 <section id="library" aria-live="polite">Загружаю библиотеку…</section></main>
 <script type="module">
 import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";
@@ -205,6 +233,8 @@ const host=document.querySelector('#library');
 const playerHost=document.querySelector('#player');
 const environmentLabel=document.querySelector('.environment');
 const authoringPanel=document.querySelector('#authoring');
+const addLesson=document.querySelector('#add-lesson');
+const scriptImportCancel=document.querySelector('#script-import-cancel');
 const scriptImportForm=document.querySelector('#script-import-form');
 const scriptImportFile=document.querySelector('#script-import-file');
 const scriptImportJson=document.querySelector('#script-import-json');
@@ -222,6 +252,9 @@ let pageLoad=0;
 let pendingLibraryPlay=null;
 let activeEditorSummary=null;
 let activeEpisodeMenu=null;
+let activeEpisodeEditor=null;
+let pendingEpisodeRefresh=false;
+let renderTransition=null;
 let libraryWarning='';
 let progressEpisode='';
 let progressSnapshot=null;
@@ -367,7 +400,16 @@ window.addEventListener('pointerdown',event=>{
  if(activeEpisodeMenu?.open&&!activeEpisodeMenu.contains(event.target))activeEpisodeMenu.open=false;
 });
 window.addEventListener('keydown',event=>{
- if(event.key==='Escape'&&activeEpisodeMenu?.open&&!activeEpisodeMenu.querySelector?.('dialog[open]')){activeEpisodeMenu.open=false;activeEditorSummary?.focus();event.preventDefault();return}
+ if(event.key==='Escape'&&(event.defaultPrevented||event.isComposing))return;
+ if(event.key==='Escape'&&authoringPanel?.open){
+  event.preventDefault();
+  dismissImport();return
+ }
+ if(event.key==='Escape'&&activeEpisodeEditor?.panel.open){event.preventDefault();activeEpisodeEditor.dismiss();return}
+ if(event.key==='Escape'&&activeEpisodeMenu?.open){
+  if(activeEpisodeMenu.querySelector?.('dialog[open]'))return;
+  activeEpisodeMenu.open=false;activeEditorSummary?.focus();event.preventDefault();return
+ }
  if(event.key==='Escape'&&libraryCategory.open){libraryCategory.open=false;categorySummary.focus();event.preventDefault();return}
  if(event.key==='Escape'&&librarySort.open){librarySort.open=false;sortSummary.focus();event.preventDefault();return}
  if(!globalPlayer.active||event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
@@ -450,7 +492,8 @@ function appendReadingAnnotations(parent,text,annotations){
 }
 function loseAuthentication(broadcast){
  if(authLost)return;
- authLost=true;authEpoch++;++pageLoad;stopProgressPolling();activeTranscript?.clear();activeTranscript=null;currentView=null;
+ authLost=true;authEpoch++;++pageLoad;pendingEpisodeRefresh=false;host.inert=false;activeEpisodeEditor?.close();activeEpisodeEditor=null;stopProgressPolling();activeTranscript?.clear();activeTranscript=null;currentView=null;
+ if(addLesson)addLesson.hidden=true;if(authoringPanel?.open)authoringPanel.close();
  storageFailed=false;globalPlayer.clear({forgetPositions:true});playerNotice.textContent='';storageNotice.textContent='';playerNoticeReason=null;
  if(broadcast){try{window.localStorage.setItem(signOutSignalKey,Date.now()+'-'+Math.random())}catch{storageFailed=true}}
  err('Вход завершён. Войдите снова, чтобы открыть библиотеку.'+(storageFailed?' Не удалось удалить сохранённые позиции или уведомить другие вкладки.':''));
@@ -472,8 +515,18 @@ let data=null;try{data=await r.json()}catch{throw Error('Не удалось п�
 if(epoch!==authEpoch)throw Error('Запрос устарел');
 if(!r.ok)throw Error(data?.error||'Не удалось загрузить библиотеку');
 if(environmentLabel)environmentLabel.textContent=['MOCK','LOCAL','CLOUD'].includes(data.mode)?data.mode:(data.localDevelopment?'LOCAL':'DEV');
-if(authoringPanel)authoringPanel.hidden=data.mode==='MOCK'||(!data.mode&&!data.localDevelopment);
 return data}
+function dismissImport(){
+ if(scriptImportForm.querySelector('button[type="submit"]').disabled)return;
+ if((scriptImportJson.value||scriptImportFile.files?.length)&&!window.confirm('Урок ещё не создан. Закрыть окно? Введённые данные останутся до обновления страницы.'))return;
+ authoringPanel.close();
+}
+if(authoringPanel){
+ authoringPanel.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;event.preventDefault();dismissImport()},true);
+ authoringPanel.addEventListener('cancel',event=>{event.preventDefault();dismissImport()});
+}
+if(addLesson)addLesson.onclick=()=>authoringPanel.showModal();
+if(scriptImportCancel)scriptImportCancel.onclick=()=>authoringPanel.close();
 if(scriptImportFile)scriptImportFile.onchange=async()=>{
  const file=scriptImportFile.files?.[0];
  if(!file)return;
@@ -501,117 +554,120 @@ if(scriptImportForm)scriptImportForm.onsubmit=async event=>{
   if(!response.ok)throw Error(result?.error||'Не удалось создать урок.');
   if(typeof result?.id!=='string')throw Error('Сервер не подтвердил создание урока.');
   pendingImport=null;scriptImportJson.value='';scriptImportFile.value='';scriptImportStatus.textContent='';
+  if(authoringPanel.open)authoringPanel.close();
   location.hash=result.id;
  }catch(error){scriptImportStatus.textContent=error.message||'Не удалось создать урок.'}
  finally{submit.disabled=false}
 };
 function status(e){return ({ready:'Готов к прослушиванию',draft:'Черновик',queued:'В очереди',running:'Озвучивается',failed:'Ошибка озвучивания',unknown:'Состояние озвучивания уточняется',recovery_required:'Требуется восстановление'})[e.status]||'Ожидает'}
-function metadata(e,p,compact=false,includeCategories=false){const parts=[formatGeneratedAt(compact?(e.generated_at??e.created_at):e.generated_at),formatDuration(e.duration_ms),...(includeCategories?e.categories||[]:[])].filter(Boolean);const statusText=e.status!=='ready'?status(e):'';if(compact&&statusText)parts.push(statusText);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(statusText&&!compact){const statusLine=el('div',statusText,'status');p.append(statusLine);return statusLine}return null}
+function metadata(e,p,compact=false,showDraftStatus=false){const parts=[formatGeneratedAt(compact?(e.generated_at??e.created_at):e.generated_at),formatDuration(e.duration_ms)].filter(Boolean);const statusText=e.status!=='ready'?status(e):'';if(compact&&statusText)parts.push(statusText);if(parts.length)p.append(el('div',parts.join(' · '),'meta'));if(!compact&&e.categories?.length){const categories=el('ul',undefined,'episode-categories');categories.setAttribute('aria-label','Категории');categories.append(...e.categories.map(category=>el('li',category,'tag')));p.append(categories)}if(statusText&&!compact&&(e.status!=='draft'||showDraftStatus)){const statusLine=el('div',statusText,'status');p.append(statusLine);return statusLine}return null}
+function episodeEditor(panel,menu,summary,focus,dirty,saving){
+ const editor={panel,open(){menu.open=false;activeEpisodeEditor=editor;panel.showModal();focus.focus()},close(){if(panel.open)panel.close();const refreshPending=activeEpisodeEditor===editor&&pendingEpisodeRefresh;if(activeEpisodeEditor===editor)activeEpisodeEditor=null;summary.focus();if(refreshPending){pendingEpisodeRefresh=false;void refresh()}},dismiss(){if(saving())return;if(dirty()&&!window.confirm('Изменения не сохранены. Закрыть редактор? Данные останутся до обновления урока или страницы.'))return;editor.close()}};
+ panel.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;event.preventDefault();editor.dismiss()},true);
+ panel.addEventListener('cancel',event=>{event.preventDefault();editor.dismiss()});
+ return editor;
+}
 function metadataEditor(data,load,menu,summary){
- const panel=el('div',undefined,'metadata-editor'),form=el('form');
- panel.hidden=true;
+ const panel=el('dialog',undefined,'authoring-panel episode-editor'),form=el('form'),heading=el('h2','Изменить урок');
+ heading.id='episode-editor-title';panel.setAttribute('aria-labelledby',heading.id);
  const title=el('input'),description=el('textarea'),categories=el('textarea'),notice=el('p',undefined,'status');
+ const script=data.metadataWritable&&['draft','failed'].includes(data.status)&&data.script?el('textarea',undefined,'script-json'):null;
  const actions=el('div',undefined,'metadata-actions'),save=el('button','Сохранить'),cancel=el('button','Отмена');
  const field=(label,input)=>{const container=el('label',label);container.append(input);return container};
  title.value=data.title;title.required=true;title.maxLength=160;
- description.value=data.description??'';description.maxLength=2000;description.rows=3;
- categories.value=(data.categories||[]).join('\n');categories.rows=3;
- save.type='submit';cancel.type='button';notice.setAttribute('role','status');
+ description.value=data.description??'';description.maxLength=2000;description.rows=2;
+ categories.value=(data.categories||[]).join('\n');categories.rows=2;
+ if(script){script.value=JSON.stringify(data.script,null,2);script.rows=10;script.spellcheck=false}
+ save.type='submit';cancel.type='button';notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
  const localNotice='Режим MOCK доступен только для чтения.';
  if(!data.metadataWritable)notice.textContent=localNotice;
- cancel.onclick=()=>{panel.hidden=true;title.value=data.title;description.value=data.description??'';categories.value=(data.categories||[]).join('\n');notice.textContent=data.metadataWritable?'':localNotice;summary.focus()};
  let saving=false;
+ const metadataDirty=()=>title.value!==data.title||description.value!==(data.description??'')||categories.value!==(data.categories||[]).join('\n');
+ const scriptDirty=()=>Boolean(script&&script.value!==JSON.stringify(data.script,null,2));
+ const editor=episodeEditor(panel,menu,summary,title,()=>metadataDirty()||scriptDirty(),()=>saving);
+ cancel.onclick=()=>{if(saving)return;if((metadataDirty()||scriptDirty())&&!window.confirm('Изменения не сохранены. Отменить изменения?'))return;editor.close();title.value=data.title;description.value=data.description??'';categories.value=(data.categories||[]).join('\n');if(script)script.value=JSON.stringify(data.script,null,2);notice.textContent=data.metadataWritable?'':localNotice};
  form.onsubmit=async event=>{
   event.preventDefault();
   if(saving)return;
+  const changeMetadata=metadataDirty(),changeScript=scriptDirty();
+  if(!changeMetadata&&!changeScript){editor.close();return}
   const names=categories.value.split('\n').map(value=>value.trim()).filter(Boolean),name=title.value.trim();
-  if(!name||name.length>160||description.value.length>2000||names.length>12||names.some(value=>value.length>80)){
+  if(changeMetadata&&(!name||name.length>160||description.value.length>2000||names.length>12||names.some(value=>value.length>80))){
    notice.textContent='Проверьте название (до 160 символов), описание (до 2000) и категории (до 12, каждая до 80 символов).';return;
   }
-  if((data.categories||[]).some(value=>/[\r\n]/.test(value))){notice.textContent='Категорию с переносом строки можно изменить только через ChatGPT.';return}
+  if(changeMetadata&&(data.categories||[]).some(value=>/[\r\n]/.test(value))){notice.textContent='Категорию с переносом строки можно изменить только через ChatGPT.';return}
   if(!data.metadataWritable){notice.textContent=localNotice;return}
+  let scriptValue;
+  if(changeScript){
+   try{scriptValue=JSON.parse(script.value)}
+   catch{notice.textContent='Проверьте синтаксис JSON.';return}
+   if(!scriptValue||typeof scriptValue!=='object'||Array.isArray(scriptValue)){notice.textContent='JSON должен содержать объект сценария.';return}
+  }
   const epoch=authEpoch,request=++requestSequence;
+  const controls=[title,description,categories,...(script?[script]:[]),save,cancel];
   saving=true;
-  for(const control of [title,description,categories,save,cancel])control.disabled=true;
+  for(const control of controls)control.disabled=true;
   notice.textContent='Сохранение…';
+  let metadataSaved=false;
   try{
-   let response;
-   try{response=await fetch('/api/library',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-     id:data.id,title:name,description:description.value,categories:names,
-     expected:{title:data.title,description:data.description??'',categories:data.categories||[]}
-   })})}catch{throw Error('Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.')}
-   if(epoch!==authEpoch||load!==pageLoad)return;
-   let redirectedToSignIn=false;
-   if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
-   if(response.status===401||response.status===403||redirectedToSignIn){
-    if(request>=latestAuthenticatedRequest)loseAuthentication(true);
-    throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+   const update=async(method,body)=>{
+    if(epoch!==authEpoch||load!==pageLoad)return null;
+    let response;
+    try{response=await fetch('/api/library',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+    catch{throw Error('Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.')}
+    if(epoch!==authEpoch||load!==pageLoad)return null;
+    let redirectedToSignIn=false;
+    if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
+    if(response.status===401||response.status===403||redirectedToSignIn){
+     if(request>=latestAuthenticatedRequest)loseAuthentication(true);
+     throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
+    }
+    if(response.ok)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
+    let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.')}
+    if(epoch!==authEpoch||load!==pageLoad)return null;
+    if(!response.ok)throw Error(result?.error||'Не удалось сохранить изменения. Обновите урок и проверьте изменения.');
+    if(result?.id!==data.id)throw Error('Сервер не подтвердил сохранение. Обновите урок и проверьте изменения.');
+    return result;
+   };
+   if(changeMetadata){
+    const result=await update('PATCH',{id:data.id,title:name,description:description.value,categories:names,
+     expected:{title:data.title,description:data.description??'',categories:data.categories||[]}});
+    if(!result)return;
+    if(typeof result.title!=='string'||typeof result.description!=='string'||!Array.isArray(result.categories)||result.categories.some(value=>typeof value!=='string'))throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.');
+    data.title=result.title;data.description=result.description;data.categories=result.categories;metadataSaved=true;
+    title.value=data.title;description.value=data.description;categories.value=data.categories.join('\n');
+    if(samePlayer(data)){globalPlayer.active.title=result.title;playerTitle.textContent=result.title;try{if(window.navigator?.mediaSession?.metadata)window.navigator.mediaSession.metadata.title=result.title}catch{}}
    }
-   if(response.ok)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
-   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.')}
-   if(!response.ok)throw Error(result?.error||'Не удалось сохранить изменения. Обновите урок и проверьте изменения.');
-   if(typeof result?.title!=='string')throw Error('Не удалось прочитать ответ. Обновите урок и проверьте изменения.');
-   if(samePlayer(data)){globalPlayer.active.title=result.title;playerTitle.textContent=result.title;try{if(window.navigator?.mediaSession?.metadata)window.navigator.mediaSession.metadata.title=result.title}catch{}}
+   if(changeScript){
+    const result=await update('PUT',{id:data.id,expected_script_token:data.script_token,script:scriptValue});
+    if(!result)return;
+    if(typeof result.script_token!=='string')throw Error('Не удалось прочитать ответ. Обновите урок и проверьте сценарий.');
+    data.script=scriptValue;data.script_token=result.script_token;
+   }
    await refresh();
    if(location.hash.substring(1)===data.id&&currentView?.data.id===data.id)activeEditorSummary?.focus();
-  }catch(error){if(load===pageLoad&&epoch===authEpoch)notice.textContent=error.message||'Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.'}
-  finally{saving=false;for(const control of [title,description,categories,save,cancel])control.disabled=false}
+  }catch(error){if(load===pageLoad&&epoch===authEpoch)notice.textContent=(metadataSaved?'Данные урока сохранены. ':'')+(error.message||'Не удалось проверить результат сохранения. Обновите урок перед повторной попыткой.')}
+  finally{saving=false;for(const control of controls)control.disabled=false}
  };
- actions.append(save,cancel);form.append(field('Название',title),field('Описание',description),field('Категории (по одной на строку)',categories),actions,notice);
- panel.append(form);
- return {panel,open(){menu.open=false;panel.hidden=false;title.focus()}};
-}
-function scriptEditor(data,load,menu,summary){
- if(!data.metadataWritable||!['draft','failed'].includes(data.status)||!data.script)return null;
- const panel=el('section',undefined,'script-editor'),form=el('form');
- panel.hidden=true;
- const field=el('label','Сценарий JSON'),script=el('textarea'),notice=el('p',undefined,'status');
- const actions=el('div',undefined,'metadata-actions'),save=el('button','Сохранить сценарий'),cancel=el('button','Отмена');
- script.value=JSON.stringify(data.script,null,2);script.rows=18;script.spellcheck=false;
- notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
- save.type='submit';cancel.type='button';
- cancel.onclick=()=>{panel.hidden=true;script.value=JSON.stringify(data.script,null,2);notice.textContent='';summary.focus()};
- let saving=false;
- form.onsubmit=async event=>{
-  event.preventDefault();
-  if(saving)return;
-  let value;
-  try{value=JSON.parse(script.value)}
-  catch{notice.textContent='Проверьте синтаксис JSON.';return}
-  if(!value||typeof value!=='object'||Array.isArray(value)){notice.textContent='JSON должен содержать объект сценария.';return}
-  saving=true;save.disabled=cancel.disabled=script.disabled=true;notice.textContent='Сохранение сценария…';
-  const epoch=authEpoch,request=++requestSequence;
-  try{
-   const response=await fetch('/api/library',{method:'PUT',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({id:data.id,expected_script_token:data.script_token,script:value})});
-   let redirectedToSignIn=false;
-   if(response.redirected&&response.url){const url=new URL(response.url);redirectedToSignIn=url.hostname==='vercel.com'&&url.pathname.startsWith('/sso-api')}
-   if(response.status===401||response.status===403||redirectedToSignIn){
-    if(request>=latestAuthenticatedRequest)loseAuthentication(true);
-    throw Error('Вход завершён. Войдите снова, чтобы открыть библиотеку.');
-   }
-   if(response.ok)latestAuthenticatedRequest=Math.max(latestAuthenticatedRequest,request);
-   let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ. Обновите урок и проверьте сценарий.')}
-   if(!response.ok)throw Error(result?.error||'Не удалось сохранить сценарий. Обновите урок и проверьте изменения.');
-   if(result?.id!==data.id)throw Error('Сервер не подтвердил обновление сценария.');
-   if(load===pageLoad&&epoch===authEpoch)await refresh();
-  }catch(error){if(load===pageLoad&&epoch===authEpoch)notice.textContent=error.message||'Не удалось сохранить сценарий.'}
-  finally{saving=false;save.disabled=cancel.disabled=script.disabled=false}
- };
- field.append(script);actions.append(save,cancel);form.append(field,actions,notice);panel.append(form);
- return {panel,open(){menu.open=false;panel.hidden=false;script.focus()}};
+ actions.append(save,cancel);form.append(field('Название',title),field('Описание',description),field('Категории (по одной на строку)',categories));
+ if(script)form.append(field('Сценарий JSON',script));
+ form.append(actions,notice);panel.append(heading,form);
+ return editor;
 }
 function permanentDeleteAction(data,load){
  const section=el('section',undefined,'episode-delete'),trigger=el('button',data.deletionPending?'Повторить удаление':'Удалить эпизод'),dialog=el('dialog',undefined,'delete-dialog');
  const heading=el('h3','Удалить урок и всё аудио навсегда?');
  const notice=el('p',undefined,'status'),actions=el('div',undefined,'metadata-actions');
  const cancel=el('button','Отмена'),confirm=el('button','Удалить','delete-confirm');
+ let deleting=false;
+ const dismiss=()=>{if(!deleting)dialog.close()};
+ dialog.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;event.preventDefault();dismiss()},true);
+ dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss()});
  heading.id='delete-dialog-title';dialog.setAttribute('aria-labelledby',heading.id);
  const openDialog=()=>{if(data.metadataWritable)notice.textContent='';if(typeof dialog.showModal==='function')dialog.showModal();else dialog.open=true;cancel.focus()};
  trigger.type=cancel.type=confirm.type='button';trigger.onclick=openDialog;cancel.onclick=()=>dialog.close();
  notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
  if(!data.metadataWritable){dialog.setAttribute('aria-description','Удаление недоступно в режиме просмотра.');confirm.title='Удаление недоступно в режиме просмотра.';confirm.disabled=true}
- let deleting=false;
  confirm.onclick=async()=>{
   if(deleting||!data.metadataWritable)return;deleting=true;confirm.disabled=true;cancel.disabled=true;trigger.disabled=true;notice.textContent='Удаление…';
   const epoch=authEpoch,request=++requestSequence;
@@ -656,11 +712,15 @@ function permanentDeleteAction(data,load){
 }
 function localRenderAction(data,load){
  if(!data.localDevelopment||!['draft','failed'].includes(data.status))return null;
- const action=el('div'),button=el('button',data.status==='failed'?'Повторить озвучивание':'Озвучить'),notice=el('p',undefined,'status');
+ const button=el('button',data.status==='failed'?'Повторить озвучивание':'Озвучить','episode-render'),notice=el('p',undefined,'status episode-render-notice');
+ const starting=el('div',undefined,'render-progress'),track=el('div',undefined,'progress-track');
+ starting.hidden=true;starting.setAttribute('role','progressbar');starting.setAttribute('aria-live','polite');starting.setAttribute('data-indeterminate','true');
+ starting.append(el('div','Запуск озвучивания…','status'),track);
  button.type='button';notice.setAttribute('role','status');
  button.onclick=async()=>{
   if(button.disabled)return;
-  button.disabled=true;notice.textContent='Озвучивание…';
+  button.disabled=true;notice.textContent='';starting.hidden=false;
+  let accepted=false;
   try{
    const transport=data.mode==='LOCAL'||data.mode==='CLOUD'||
     data.script?.utterances?.some(utterance=>utterance.adaptiveDifficulty!==undefined)?'speech-sdk':'rest';
@@ -668,27 +728,33 @@ function localRenderAction(data,load){
     body:JSON.stringify({id:data.id,retry:data.status==='failed',transport})});
    let result;try{result=await response.json()}catch{throw Error('Не удалось прочитать ответ озвучивания.')}
    if(!response.ok)throw Error(result?.error||'Не удалось начать озвучивание.');
+   accepted=true;
    if(load!==pageLoad)return;
-   await refresh();
-  }catch(error){if(load===pageLoad)notice.textContent=error.message||'Не удалось начать озвучивание.'}
-  finally{button.disabled=false}
+   renderTransition={id:data.id,label:button.textContent,wasFailed:data.status==='failed'};
+   if(activeEpisodeEditor?.panel.open){pendingEpisodeRefresh=true;return}
+   await refresh({preserveView:true});
+  }catch(error){if(load===pageLoad){starting.hidden=true;notice.textContent=error.message||'Не удалось начать озвучивание.'}}
+  finally{if(!accepted)button.disabled=false}
  };
- action.append(button,notice);return action;
+ return {button,notice,starting};
 }
 function episodeActions(data,load){
  const menu=el('details',undefined,'episode-menu'),summary=el('summary'),options=el('div',undefined,'episode-menu-options');
  const edit=el('button','Изменить'),deletion=permanentDeleteAction(data,load),render=localRenderAction(data,load);
+ let placeholder=null;
+ if(renderTransition?.id===data.id&&['queued','running'].includes(data.status)){
+  placeholder=el('button',renderTransition.label,'episode-render episode-render-placeholder');
+  placeholder.type='button';placeholder.disabled=true;placeholder.setAttribute('aria-hidden','true');
+ }
  summary.setAttribute('aria-label','Действия с уроком');edit.type='button';
  const dots=el('span',undefined,'menu-dots');dots.setAttribute('aria-hidden','true');summary.append(dots);
  activeEpisodeMenu=menu;activeEditorSummary=summary;
- const metadata=metadataEditor(data,load,menu,summary),script=scriptEditor(data,load,menu,summary);
- edit.onclick=()=>metadata.open();
+ const editor=metadataEditor(data,load,menu,summary);
+ edit.onclick=()=>editor.open();
  deletion.children[1].addEventListener('close',()=>{menu.open=false;summary.focus()});
  options.append(edit,deletion);
- if(script){const editScript=el('button','Изменить сценарий');editScript.type='button';editScript.onclick=()=>script.open();options.append(editScript)}
- if(render)options.append(render);
  menu.append(summary,options);
- return {menu,editors:[metadata.panel,...(script?[script.panel]:[])]};
+ return {menu,render,placeholder,editors:[editor.panel]};
 }
 function libraryRow(e){
  const row=el('div',undefined,'library-row'),b=el('button',undefined,'episode');
@@ -701,10 +767,12 @@ function libraryRow(e){
  if(partial){const track=el('div',undefined,'episode-progress'),bar=el('span');track.setAttribute('role','progressbar');track.setAttribute('aria-label','Прослушано: '+e.title);track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(duration));track.setAttribute('aria-valuenow',String(position));bar.style.width=(position/duration*100)+'%';track.append(bar);row.append(track)}
  return row;
 }
-function err(message){host.replaceChildren(el('p',message||'Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить');b.onclick=refresh;host.append(b)}
+function err(message){host.replaceChildren(el('p',message||'Не удалось загрузить библиотеку. Попробуй ещё раз.'));const b=el('button','Обновить','button-primary');b.onclick=refresh;host.append(b)}
 function stopProgressPolling(){progressPoller?.stop();progressPoller=null;progressEpisode='';progressSnapshot=null;progressHost=null;progressStatus=null;progressCard=null}
 function applyRenderProgress(snapshot){if(!progressHost)return;const formatted=formatRenderProgress(snapshot);progressHost.replaceChildren(el('div',formatted.label,'status'));const track=el('div',undefined,'progress-track');const bar=el('div',undefined,'progress-bar');bar.hidden=formatted.indeterminate;if(!formatted.indeterminate&&Number.isFinite(formatted.percent)){setProgressBarWidth(bar,formatted.percent);progressHost.setAttribute('aria-valuenow',String(formatted.percent));}else{progressHost.setAttribute('aria-valuenow','');}progressHost.setAttribute('data-indeterminate',formatted.indeterminate?'true':'false');track.append(bar);progressHost.append(track)}
-function startProgressPolling(id,initial,statusLine){progressEpisode=id;progressSnapshot=initial;progressStatus=statusLine;progressPoller=createRenderProgressPoller({
+function hideRedundantRenderStatus(line,episodeStatus,snapshot){if(line)line.hidden=Boolean(['queued','running'].includes(episodeStatus)&&progressHost&&!progressHost.hidden&&['queued','running'].includes(snapshot?.status)&&!['failed','unknown'].includes(snapshot.stage))}
+function refreshAfterRender(){if(activeEpisodeEditor?.panel.open)pendingEpisodeRefresh=true;else void refresh()}
+function startProgressPolling(id,initial,statusLine,statusRefresh){progressEpisode=id;progressSnapshot=initial;progressStatus=statusLine;progressPoller=createRenderProgressPoller({
  episodeId:id,initialProgress:initial,readDetail:()=>read(id,'','','newest',0,{progressOnly:true}),
  setTimer:(callback,delay)=>typeof setTimeout==='function'?setTimeout(callback,delay):null,
  clearTimer:timer=>typeof clearTimeout==='function'?clearTimeout(timer):undefined,
@@ -716,33 +784,48 @@ function startProgressPolling(id,initial,statusLine){progressEpisode=id;progress
   const ready=latest.status==='ready';
   if(progressHost)progressHost.hidden=ready;
   if(progressStatus)progressStatus.textContent=status(latest);
-  if(ready){void refresh();return}
+  hideRedundantRenderStatus(progressStatus,latest.status,progressSnapshot);
+  if(ready||latest.status==='failed'||latest.status==='unknown'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'){refreshAfterRender();return}
  },
- onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Состояние озвучивания временно недоступно';if(progressHost){progressHost.hidden=false;progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))}},
- onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus)progressStatus.textContent='Проверка состояния завершена · обновите урок при необходимости'},
+ onPollError:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus){progressStatus.hidden=false;progressStatus.textContent='Состояние озвучивания временно недоступно'}if(progressHost){progressHost.hidden=false;progressHost.replaceChildren(el('div','Прогресс временно недоступен. Повторная проверка…','status'))}},
+ onPollLimit:()=>{if(location.hash.substring(1)!==progressEpisode)return;if(progressStatus){progressStatus.hidden=false;progressStatus.textContent='Проверка состояния завершена · обновите урок при необходимости'}if(statusRefresh)statusRefresh.hidden=false},
  shouldStop:(latest,snapshot)=>snapshot?.status==='ready'||snapshot?.status==='failed'||snapshot?.stage==='failed'||snapshot?.stage==='unknown'||(latest.status==='ready'&&snapshot==null)
 });}
-async function refresh(){const currentLoad=++pageLoad;activeEpisodeMenu=null;activeEditorSummary=null;libraryNextOffset=null;libraryPaging.hidden=true;libraryMore.disabled=false;libraryMore.textContent='Показать ещё';libraryPageNotice.textContent='';if(librarySearchTimer!==null){clearTimeout(librarySearchTimer);librarySearchTimer=null}globalPlayer.cancelPendingTranscript();const id=location.hash.substring(1),shouldPlay=pendingLibraryPlay===id;pendingLibraryPlay=null;if(globalPlayer.active&&globalPlayer.active.id!==id){currentView=null;globalPlayer.clear();playerNotice.textContent='';playerNoticeReason=null}if(id){host.className='';host.replaceChildren(el('p','Загрузка…'))}else{host.className='';if(host.children[0]!==libraryHeading)host.replaceChildren(libraryHeading,libraryFilters,libraryResults,libraryPaging);libraryResults.setAttribute('aria-busy','true');libraryResults.replaceChildren(el('p','Загрузка…'))}try {
+async function refresh({preserveView=false}={}){const currentLoad=++pageLoad;pendingEpisodeRefresh=false;host.inert=false;activeEpisodeEditor?.close();activeEpisodeEditor=null;activeEpisodeMenu=null;activeEditorSummary=null;libraryNextOffset=null;libraryPaging.hidden=true;libraryMore.disabled=false;libraryMore.textContent='Показать ещё';libraryPageNotice.textContent='';if(librarySearchTimer!==null){clearTimeout(librarySearchTimer);librarySearchTimer=null}globalPlayer.cancelPendingTranscript();const id=location.hash.substring(1),shouldPlay=pendingLibraryPlay===id;pendingLibraryPlay=null;if(globalPlayer.active&&globalPlayer.active.id!==id){currentView=null;globalPlayer.clear();playerNotice.textContent='';playerNoticeReason=null}if(id){host.className='';if(preserveView)host.inert=true;else host.replaceChildren(el('p','Загрузка…'))}else{host.className='';if(host.children[0]!==libraryHeading)host.replaceChildren(libraryHeading,libraryFilters,libraryResults,libraryPaging);libraryResults.setAttribute('aria-busy','true');libraryResults.replaceChildren(el('p','Загрузка…'))}try {
 stopProgressPolling();
 activeTranscript?.clear();activeTranscript=null;currentView=null;updateDock();
 const data=await read(id,id?'':librarySearch.value.trim(),id?'':selectedCategory,id?'newest':selectedSort);
 if(currentLoad!==pageLoad)return;
+if(addLesson)addLesson.hidden=!['LOCAL','CLOUD'].includes(data.mode);
 if(!id){const names=data.categories.map(row=>row.category);if(selectedCategory&&!names.includes(selectedCategory))names.push(selectedCategory);categoryTitle.textContent=selectedCategory||'Все категории';categoryOptions.replaceChildren(categoryOption(''),...names.map(categoryOption));libraryNextOffset=data.nextOffset??null;libraryPaging.hidden=libraryNextOffset===null;libraryResults.setAttribute('aria-busy','false');if((librarySearch.value.trim()||selectedCategory)&&!data.episodes.length)libraryResults.replaceChildren(el('p','Ничего не найдено.','status'));else if(!data.episodes.length)libraryResults.replaceChildren(el('p','Первый подкаст пока готовится.'));
 else libraryResults.replaceChildren(...data.episodes.map(libraryRow));if(libraryWarning){libraryPageNotice.textContent=libraryWarning;libraryWarning=''}return}
 if(data.deletionPending){
  const card=el('article',undefined,'card episode-card');card.append(el('h2','Удаление не завершено'),el('p','Урок скрыт из библиотеки. Повторите действие, чтобы удалить оставшиеся файлы и записи.','status'),permanentDeleteAction(data,currentLoad));host.replaceChildren(card);return;
 }
-const card=el('article',undefined,'card episode-card'),episodeHeading=el('div',undefined,'episode-heading'),episodeActionControls=episodeActions(data,currentLoad);
-episodeHeading.append(el('h2',data.title),episodeActionControls.menu);card.append(episodeHeading,el('p',data.description,'episode-description'));const statusLine=metadata(data,card,false,true);card.append(...episodeActionControls.editors);
+const card=el('article',undefined,'card episode-card'),episodeHeading=el('div',undefined,'episode-heading'),episodeActionControls=episodeActions(data,currentLoad),headingActions=el('div',undefined,'episode-heading-actions');
+const episodeTitle=el('h2',data.title);
+if(episodeActionControls.render)headingActions.append(episodeActionControls.render.button);
+if(episodeActionControls.placeholder)headingActions.append(episodeActionControls.placeholder);
+headingActions.append(episodeActionControls.menu);episodeHeading.append(episodeTitle,headingActions);card.append(episodeHeading,el('p',data.description,'episode-description'));
+if(episodeActionControls.render)card.append(episodeActionControls.render.notice);
+const statusLine=metadata(data,card,false,!episodeActionControls.render);card.append(...episodeActionControls.editors);
+if(episodeActionControls.placeholder&&renderTransition.wasFailed){const statusPlaceholder=el('div','Ошибка озвучивания','status episode-render-placeholder');statusPlaceholder.setAttribute('aria-hidden','true');card.append(statusPlaceholder)}
+if(renderTransition?.id===data.id&&!['queued','running'].includes(data.status))renderTransition=null;
+if(episodeActionControls.render)card.append(episodeActionControls.render.starting);
 progressCard=card;
 const initialProgress=data.render_progress;
 if(initialProgress&&data.status!=='ready'){progressSnapshot=mergeRenderProgress(null,initialProgress);progressHost=el('div',undefined,'render-progress');progressHost.setAttribute('role','progressbar');progressHost.setAttribute('aria-live','polite');card.append(progressHost);applyRenderProgress(progressSnapshot)}
-if(['queued','running'].includes(data.status)&&initialProgress?.stage!=='unknown')startProgressPolling(data.id,progressSnapshot,statusLine);
-let retry=null,notice=null;
+hideRedundantRenderStatus(statusLine,data.status,progressSnapshot);
+const polling=['queued','running'].includes(data.status)&&['queued','running'].includes(progressSnapshot?.status)&&!['unknown','failed'].includes(progressSnapshot?.stage);
+let retry=null,notice=null,statusRefresh=null;
 if(data.audioUrl){
  notice=el('p',undefined,'status');notice.hidden=true;notice.setAttribute('role','alert');
  retry=el('button','Обновить урок');retry.hidden=true;retry.onclick=()=>refresh();card.append(notice,retry)
-}else{const b=el('button','Обновить статус');b.onclick=refresh;card.append(b)}
+}
+if(['queued','running','unknown'].includes(data.status)||(data.status==='ready'&&!data.audioUrl)){
+ statusRefresh=el('button','Обновить статус');statusRefresh.hidden=polling;statusRefresh.onclick=refresh;card.append(statusRefresh);
+}
+if(polling)startProgressPolling(data.id,progressSnapshot,statusLine,statusRefresh);
 const utterances=data.script?.utterances??[],rows=transcriptBlocks(utterances);
 const readingValidity=rows.map(u=>u.readingAnnotations===undefined?null:validReadingRanges(u));
 const hasFurigana=readingValidity.includes(true);
@@ -774,11 +857,12 @@ for(const [index,u] of rows.entries()){
  transcript.append(row)
 }
 if(readingValidity.includes(false))transcript.append(el('p','Некоторые чтения фуриганы недоступны; показан исходный текст.','status'));
-const timingNotice=el('p',timeline?'Загрузка данных аудио для навигации…':'Навигация по тексту недоступна для этого аудио.','status');transcript.append(timingNotice);
+const timingNotice=el('p',timeline?'Загрузка данных аудио для навигации…':'Навигация по тексту недоступна для этого аудио.','status timing-notice');timingNotice.hidden=!data.audioUrl;card.append(timingNotice);
 card.append(transcript);host.replaceChildren(card);
 currentView={data,retry,notice,timeline,buttons,timingNotice,hasFurigana,following:true};
 if(data.audioUrl&&(!samePlayer(data)||shouldPlay))globalPlayer.activate(data,{shouldPlay});bindCurrentTranscript();
-}catch(error){if(currentLoad===pageLoad){if(id)err(error.message);else{libraryResults.setAttribute('aria-busy','false');const retry=el('button','Обновить');retry.onclick=refresh;libraryResults.replaceChildren(el('p',error.message||'Не удалось загрузить библиотеку.','status'),retry)}}}}
+}catch(error){if(currentLoad===pageLoad){if(id)err(error.message);else{libraryResults.setAttribute('aria-busy','false');const retry=el('button','Обновить','button-primary');retry.onclick=refresh;libraryResults.replaceChildren(el('p',error.message||'Не удалось загрузить библиотеку.','status'),retry)}}}
+finally{if(currentLoad===pageLoad)host.inert=false}}
 window.addEventListener('storage',event=>{
  if(event.key===signOutSignalKey&&event.newValue!==null)loseAuthentication(false);
  if(event.key==='hibiki.episodeDeleted'&&event.newValue!==null){

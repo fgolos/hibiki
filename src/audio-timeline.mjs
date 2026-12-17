@@ -5,12 +5,20 @@ import { ADAPTIVE_RECALL_POLICY } from './adaptive-recall.mjs';
 export const SAMPLE_RATE=24000;
 export const TICKS_PER_SECOND=10000000;
 const MAX_PROVIDER_AUDIO_TICKS=600000*TICKS_PER_SECOND/1000;
+const MAX_BOUNDARY_OVERLAP_TICKS=50*TICKS_PER_SECOND/1000;
 const fail=message=>Object.assign(Error(message),{statusCode:'audio_bookmark_validation'});
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 export function ticksToFrames(ticks){
   if(!Number.isSafeInteger(ticks)||ticks<0||ticks>MAX_PROVIDER_AUDIO_TICKS)throw fail('Invalid bookmark offset');
   return Math.round(ticks*SAMPLE_RATE/TICKS_PER_SECOND);
+}
+
+function boundaryStartFrame(startTicks,previousEndTicks){
+  // Azure can report adjacent bookmarks 50 ms apart in reverse; keep the boundary non-overlapping.
+  if(startTicks<previousEndTicks-MAX_BOUNDARY_OVERLAP_TICKS)
+    throw fail('Speech bookmark offsets are not monotonic or are out of range');
+  return Math.max(ticksToFrames(startTicks),ticksToFrames(previousEndTicks));
 }
 
 export function validateBookmarkEvents(utterances,events,totalFrames){
@@ -24,16 +32,18 @@ export function validateBookmarkEvents(utterances,events,totalFrames){
   const actual=events.filter(event=>event.type==='bookmarkReached');
   if(actual.length!==expected.length)throw fail('Missing or unexpected speech bookmarks');
   const markers=[];
-  let previousTicks=-1,previousFrame=-1;
+  let previousTicks=0;
   for(const [index,item] of expected.entries()){
     const event=actual[index];
     if(event.id!==item.id||!Number.isSafeInteger(event.ticks)||event.ticks<0)
       throw fail('Speech bookmarks are missing, duplicated, reordered or invalid');
-    const frame=ticksToFrames(event.ticks);
-    if(event.ticks<previousTicks||frame<previousFrame||frame>totalFrames)
+    const rawFrame=ticksToFrames(event.ticks);
+    const frame=item.type==='start'
+      ?boundaryStartFrame(event.ticks,previousTicks):rawFrame;
+    if((item.type==='end'&&event.ticks<previousTicks)||rawFrame>totalFrames||frame>totalFrames)
       throw fail('Speech bookmark offsets are not monotonic or are out of range');
     markers.push({...item,ticks:event.ticks,frame});
-    previousTicks=event.ticks;previousFrame=frame;
+    previousTicks=event.ticks;
   }
   for(let i=0;i<markers.length;i+=2){
     if(markers[i].frame>=markers[i+1].frame)
@@ -126,7 +136,7 @@ export function validateRequestAudioTimeline(timeline,audioBytes,utterances,meta
     !Array.isArray(timeline.segments)||timeline.segments.length!==utterances.length)
     throw fail('Request audio timeline identity, hash or format does not match');
 
-  let insertedFrames=0,previousProviderEnd=0;
+  let insertedFrames=0,previousProviderEndTicks=0;
   for(const [index,utterance] of utterances.entries()){
     const segment=timeline.segments[index];
     if(!segment||segment.utteranceId!==utterance.id||segment.requestIndex!==metadata.requestIndex||
@@ -135,10 +145,10 @@ export function validateRequestAudioTimeline(timeline,audioBytes,utterances,meta
     const ticks=[segment.providerStartTicks,segment.providerEndTicks];
     if(ticks.some(value=>!Number.isSafeInteger(value)||value<0))
       throw fail('Request audio timeline has invalid provider offsets');
-    const providerStartFrame=ticksToFrames(segment.providerStartTicks);
+    const providerStartFrame=boundaryStartFrame(segment.providerStartTicks,previousProviderEndTicks);
     const providerEndFrame=ticksToFrames(segment.providerEndTicks);
     if(segment.providerStartFrame!==providerStartFrame||segment.providerEndFrame!==providerEndFrame||
-      providerStartFrame<previousProviderEnd||providerEndFrame<=providerStartFrame||providerEndFrame>timeline.providerFrames)
+      segment.providerEndTicks<segment.providerStartTicks||providerEndFrame<=providerStartFrame||providerEndFrame>timeline.providerFrames)
       throw fail('Request audio timeline provider offsets are inconsistent');
     const cueFrames=utterance.responseCueBeforePause?Math.round(SAMPLE_RATE*56/1000):0;
     const pauseFrames=Math.round(SAMPLE_RATE*(utterance.pauseAfterMs??0)/1000);
@@ -148,7 +158,7 @@ export function validateRequestAudioTimeline(timeline,audioBytes,utterances,meta
       segment.endFrame!==segment.cueEndFrame+pauseFrames)
       throw fail('Request audio timeline assembly positions differ from the approved plan');
     insertedFrames+=cueFrames+pauseFrames;
-    previousProviderEnd=providerEndFrame;
+    previousProviderEndTicks=segment.providerEndTicks;
   }
   if(actualFrames!==timeline.providerFrames+insertedFrames)
     throw fail('Request audio timeline frame total differs from its PCM assembly');

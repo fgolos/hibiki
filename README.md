@@ -54,7 +54,7 @@ Protected empty Production remains unconnected to working data. The protected we
 Use Node.js 22 or newer for local development and deployment; the pinned Speech SDK dependency requires it.
 
 - [Project handoff / local VS Code setup](docs/continuation.md): current checkpoint, tested local mock mode, restart instructions.
-- [AGENTS.md](AGENTS.md): durable working rules for ChatGPT, Copilot, and other coding agents.
+- [AGENTS.md](AGENTS.md): durable working rules and UI consistency guidance for contributors and coding agents.
 - [MVP tracker #1 (closed)](https://github.com/fgolos/hibiki/issues/1), [UX feedback inbox #2](https://github.com/fgolos/hibiki/issues/2), [Japanese pronunciation and bilingual speech #33](https://github.com/fgolos/hibiki/issues/33), and [Production promotion plan #10](https://github.com/fgolos/hibiki/issues/10).
 
 ### Local UI modes
@@ -69,7 +69,7 @@ LOCAL and CLOUD share the same backend, UI, lifecycle rules and Azure Speech SDK
 
 #### Import and edit a lesson
 
-In LOCAL or CLOUD, on the library page either choose a `.json` script file or paste the JSON object into **Сценарий JSON**, then select **Создать урок**. The server validates the script and creates a draft. MOCK remains read-only. For example, a minimal version-1 JSON script is:
+In LOCAL or CLOUD, select **+ Добавить урок** in the header from the library or an episode page. In the dialog, choose a `.json` script file or paste the JSON object into **Сценарий JSON**, then select **Создать урок**. Escape asks for confirmation if the import contains unsaved input; closing retains it until the page reloads. The server validates the script, creates a draft and opens it. MOCK remains read-only. For example, a minimal version-1 JSON script is:
 
 ```json
 {
@@ -82,7 +82,7 @@ In LOCAL or CLOUD, on the library page either choose a `.json` script file or pa
 }
 ```
 
-Open a draft or failed episode to edit its script from the episode menu, save it, and select the render action. A ready/published lesson remains immutable; make a new episode for a correction. Metadata editing and permanent deletion use the existing optimistic-concurrency and deletion safeguards. LOCAL/CLOUD rendering uses the Azure Speech SDK with bookmark-based audio timelines; if Azure Speech is unavailable, the UI shows the error and the episode is not silently given fake audio.
+Open an episode's menu and select **Изменить** to edit its title, description and categories in one dialog. Draft and failed episodes also show the JSON script field; it is hidden for other statuses. In LOCAL or CLOUD, use **Озвучить** or **Повторить озвучивание** beside the episode menu to start rendering. Escape asks for confirmation before closing with unsaved changes; confirmed closure retains them until the episode or page refreshes. Cancel asks before discarding changes. A completed render waits for an open editor to close before refreshing the episode. Metadata and script are saved separately: if the script save fails after metadata succeeds, the dialog reports the partial save and retains the script for retry. A ready/published lesson's script remains immutable; make a new episode for a correction. Metadata editing and permanent deletion use the existing optimistic-concurrency and deletion safeguards. LOCAL/CLOUD rendering uses the Azure Speech SDK with bookmark-based audio timelines; if Azure Speech is unavailable, the UI shows the error and the episode is not silently given fake audio.
 
 #### Refresh and reset the offline library
 
@@ -107,7 +107,7 @@ Connect the iPhone to the same trusted Wi-Fi network and open the URL printed fo
 #### Owner UAT checklist
 
 1. Confirm MOCK shows its badge, plays the fixture and rejects writes.
-2. In LOCAL, open the ready SDK test episode, verify playback and seeking, and check JSON import/edit flows. The authorized short Azure render and timeline check were completed on 2026-12-17; do not render it again solely for acceptance.
+2. Owner LOCAL UAT passed on 2026-12-17: JSON import, episode creation, Azure rendering, Russian and Japanese speech, practice pauses, transcript synchronization and iPhone playback. Check the new import dialog and episode menu on desktop and iPhone.
 3. Confirm a locally authored episode blocks `local:refresh` and `local:reset` until it is backed up or explicitly deleted.
 4. After the transfer allowance resets, start CLOUD and confirm its badge and DEV-only create/edit/delete behavior; keep the test episode unrendered unless separately needed.
 5. On iPhone Safari over the same trusted Wi-Fi, open each mode's printed URL and verify HTTPS trust, playback and external-link navigation; stop each server afterward.
