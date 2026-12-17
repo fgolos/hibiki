@@ -1,10 +1,19 @@
 # Hibiki — project handoff
 
-**Last updated: 2026-12-16.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
+**Last updated: 2026-12-17.** Read this, README, AGENTS and relevant open Issues before continuing. This is a short source of current state; [voice research](voice-research.md) preserves the detailed historical experiment record.
 
-## Current state: roadmap #54 stage 4 (2026-12-16)
+## Current state: roadmap #54 stage 4 complete (2026-12-17)
 
-- Focused implementation issue [#60](https://github.com/fgolos/hibiki/issues/60) is a sub-issue of roadmap [#54](https://github.com/fgolos/hibiki/issues/54). The implementation and local measurements are complete on `stage4-db-payloads`; review/UAT are pending. Nothing was deployed, and stage 4 remains open until acceptance.
+- Roadmap stages 1-4 are complete. Stage 4 issue [#60](https://github.com/fgolos/hibiki/issues/60) is closed; owner UAT and independent review passed. PR [#61](https://github.com/fgolos/hibiki/pull/61) merged to `main` as `8ced5d9ab7226a5b299256fbfaf36d94bccb066a`. Local `main` is synchronized to that commit.
+- The protected Web DEV alias [hibiki-dev-fgolos.vercel.app](https://hibiki-dev-fgolos.vercel.app/) targets READY Preview `dpl_HXMbUsHQb4SYDpPdwxjyB6jKPD5c` (`hibiki-n3rsdojz2-fgolos.vercel.app`); the isolated MCP DEV alias [hibiki-mcp-fgolos.vercel.app/mcp](https://hibiki-mcp-fgolos.vercel.app/mcp) targets READY Preview `dpl_2HGeWP5gPJajVnbsZpF9Cg4rWmvN` (`hibiki-9yty596yt-fgolos.vercel.app`). Both deployments carry source commit `8ced5d9ab7226a5b299256fbfaf36d94bccb066a`. Their curated source-manifest SHA-256 values are Web `bd07d755cc81f554709e7505e2b0296a5a3d8340b813423585bcf93f2c0fcdc2` and MCP `ea7bf342ec1520c633fd46296975264291e490ec0867077f2e797998a494e525`.
+- Each source-manifest hash is SHA-256 over sorted UTF-8 records of normalized relative path, one space, lowercase per-file SHA-256, and newline.
+- Deployment isolation and auth smoke checks passed: Web's only function is `api/library`, and its page/API redirect unauthenticated requests to Vercel SSO. The direct MCP Preview is SSO-protected; the public MCP alias returns 401 without a Bearer token, OAuth discovery returns 200, and `/api/library` returns 404. Authenticated read-only `list_categories` succeeded through the MCP alias.
+- Production aliases remain unchanged. No migration, database mutation, TTS, real render, MP3 conversion or storage migration was performed. Stage 5 has not started; wait for the owner to initiate it.
+- The 2026-12-16 implementation and measurement record below is retained as the pre-deployment checkpoint. The before/after measurements and test/build evidence are unchanged.
+
+## Stage 4 implementation and measurement record (pre-deployment, 2026-12-16)
+
+- Focused implementation issue [#60](https://github.com/fgolos/hibiki/issues/60) is a sub-issue of roadmap [#54](https://github.com/fgolos/hibiki/issues/54). At this checkpoint, implementation and local measurements were complete on `stage4-db-payloads`, review/UAT were pending, and nothing had been deployed.
 - Web catalog pages now omit description/category values that the list UI does not use; database-side search still checks descriptions, and MCP list results retain both fields. Episode detail and `get_episode` remain unchanged. Render polling uses a progress-only projection and fetches full detail once the episode becomes ready.
 - Local PostgreSQL measurement used the same 37-episode working library before and after (34 ready). Sizes below are approximate UTF-8 bytes from `JSON.stringify` of PostgreSQL driver rows, not wire-protocol measurements. A temporary render/job scenario used the largest stored script and was rolled back; the library still contained 37 episodes and 34 ready episodes afterward.
   - Web library page: 19,286 -> 12,223 bytes for 37 rows (-36.6%), one query both times. MCP list remains 19,286 bytes and one query; categories remain 524 bytes and one query.
