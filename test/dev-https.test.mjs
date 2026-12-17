@@ -7,9 +7,11 @@ import { listLibraryPage } from '../src/catalog.mjs';
 
 const id = '00000000-0000-4000-8000-000000000001';
 
-function localRequest(url, { method = 'GET', headers = {} } = {}) {
+function localRequest(url, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request(url, { method, headers }, res => {
+    const requestHeaders = { connection: 'close', ...headers };
+    if (body !== undefined) requestHeaders['content-length'] = Buffer.byteLength(body);
+    const req = request(url, { method, headers: requestHeaders }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('error', reject);
@@ -19,13 +21,14 @@ function localRequest(url, { method = 'GET', headers = {} } = {}) {
       })));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }
 
 async function withServer(run, list, fetchImpl) {
   const calls = [];
   const backend = {
+    mode: 'CLOUD',
     async listCategories() { return [{ category: 'Grammar', episodes: 1 }]; },
     async list(options) { calls.push(options); return list ? list(options) : { episodes: [{ id, title: 'fixture' }], nextOffset: null }; },
     async get(value) { calls.push('get'); return value === id ? { id, status:'ready', audio_sha256:'a'.repeat(64), audio_key: 'private-key' } : null; },
@@ -33,6 +36,7 @@ async function withServer(run, list, fetchImpl) {
       calls.push('progress');
       return value === id ? { id, status: 'running', render_progress: { job_id: id, status: 'running', stage: 'synthesizing' } } : null;
     },
+    async createEpisode(value) { calls.push(['create', value]); return { id, status: 'draft' }; },
     async audioUrl() { return 'https://storage.invalid/synthetic'; }
   };
   let handler;
@@ -48,10 +52,13 @@ async function withServer(run, list, fetchImpl) {
   });
   const headers = { host: `192.168.10.1:${port}` };
   try { await run({ base: `http://127.0.0.1:${port}`, headers, calls }); }
-  finally { await new Promise(resolve => server.close(resolve)); }
+  finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
 }
 
-test('local HTTPS allows access without a password but blocks cross-origin and writes', async () => {
+test('CLOUD HTTPS allows trusted access, preserves external navigation, and blocks cross-origin writes', async () => {
   await withServer(async ({ base, headers, calls }) => {
     const warnings = mock.method(console, 'warn', () => {});
     try {
@@ -60,15 +67,23 @@ test('local HTTPS allows access without a password but blocks cross-origin and w
       assert.equal((await localRequest(base + '/api/library', { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status, 403);
       assert.equal((await localRequest(base + '/', { headers: {
         ...headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document'
-      } })).status, 403);
+      } })).status, 200);
+      assert.match(await (await localRequest(base + '/', { headers })).text(),
+        /class="environment">CLOUD<\/span>/);
       assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
-        ['Local access denied: host'], ['Local access denied: origin'], ['Local access denied: fetch-site'],
-        ['Local access denied: fetch-site']
+        ['Local access denied: host'], ['Local access denied: origin'], ['Local access denied: fetch-site']
       ]);
     } finally { warnings.mock.restore(); }
-    assert.equal((await localRequest(base + '/api/library', { method: 'POST', headers })).status, 405);
+    assert.equal((await localRequest(base + '/api/library', { method: 'POST', headers })).status, 403);
     assert.equal((await localRequest(base + '/__dev/version', { method: 'POST', headers })).status, 405);
     assert.deepEqual(calls, []);
+    const write = await localRequest(base + '/api/library', {
+      method: 'POST',
+      headers: { ...headers, origin: `https://${headers.host}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ script: {}, idempotency_key: 'fixture' })
+    });
+    assert.equal(write.status, 201);
+    assert.deepEqual(await write.json(), { id, status: 'draft' });
     const response = await localRequest(base + '/api/library', { headers });
     assert.deepEqual((await response.json()).episodes, [{ id, title: 'fixture' }]);
     const search = await localRequest(base + '/api/library?search=fixture&category=Grammar', { headers });
@@ -108,7 +123,7 @@ test('real-data pages forward search, category, sort and offset to the catalog',
       assert.equal(next.nextOffset, null);
       const missing = await localRequest(base + '/api/library?search=missing', { headers });
       assert.deepEqual((await missing.json()).episodes, []);
-      assert.equal((await localRequest(base + '/api/library?offset=-1', { headers })).status, 503);
+      assert.equal((await localRequest(base + '/api/library?offset=-1', { headers })).status, 400);
     }, options => listLibraryPage(catalog, options));
     assert.deepEqual(calls, [
       { includeDescriptionAndCategories: false, search: 'lesson', category: 'Grammar', sort: 'oldest', limit: 51, offset: 0 },
@@ -121,7 +136,8 @@ test('real audio is proxied without exposing storage keys and pinned to its dige
   await withServer(async ({ base, headers, calls }) => {
     const progress = await (await localRequest(`${base}/api/library?id=${id}&progress=1`, { headers })).json();
     assert.deepEqual(progress, {
-      id, status: 'running', render_progress: { job_id: id, status: 'running', stage: 'synthesizing' }
+      id, status: 'running', render_progress: { job_id: id, status: 'running', stage: 'synthesizing' },
+      mode: 'CLOUD', localDevelopment: true
     });
     const episode = await (await localRequest(`${base}/api/library?id=${id}`, { headers })).json();
     assert.equal(episode.audio_key, undefined);
@@ -148,28 +164,53 @@ test('real audio stream failures destroy the partial response', async () => {
   }), { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } }));
 });
 
-test('DEV target validation rejects other databases, branches and storage', () => {
-  const env = {
+function cloudEnvironment() {
+  return {
+    HIBIKI_MODE: 'CLOUD',
+    VERCEL_ENV: 'preview',
     DATABASE_URL: 'postgresql://fixture@ep-quiet-violet-bgbtdp7z.c-9.eu-central-1.aws.neon.tech/hibiki',
     AWS_ENDPOINT_URL_S3: 'https://br-flat-hat-bgr0jn4f.storage.c-9.eu-central-1.aws.neon.tech',
-    HIBIKI_AUDIO_BUCKET: 'hibiki-audio'
+    AWS_REGION: 'eu-central-1',
+    AWS_ACCESS_KEY_ID: 'fixture',
+    AWS_SECRET_ACCESS_KEY: 'fixture',
+    HIBIKI_AUDIO_BUCKET: 'hibiki-audio',
+    LOCALAPPDATA: 'C:\\hibiki-test'
   };
+}
+
+test('CLOUD target validation rejects other databases, branches, storage and Production configuration', () => {
+  const env = cloudEnvironment();
   assert.doesNotThrow(() => validateDevelopmentTargets(env));
+  assert.doesNotThrow(() => validateDevelopmentTargets({ ...env, HIBIKI_MODE: undefined }));
+  assert.throws(() => createBackend({ ...env, HIBIKI_MODE: 'LOCAL' }), /selected explicitly/);
+  assert.throws(() => validateDevelopmentTargets({ ...env, VERCEL_ENV: 'production' }), /ambiguous or Production/);
+  assert.throws(() => validateDevelopmentTargets({ ...env, NODE_ENV: 'production' }), /ambiguous or Production/);
+  assert.throws(() => validateDevelopmentTargets({ ...env, HIBIKI_ENV: 'Production' }), /ambiguous or Production/);
+  assert.throws(() => validateDevelopmentTargets({ ...env, VERCEL_PROJECT_ID: 'fixture' }), /ambiguous or Production/);
   assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: 'postgresql://fixture@other.example/hibiki' }));
   assert.throws(() => validateDevelopmentTargets({ ...env, DATABASE_URL: env.DATABASE_URL.replace('/hibiki', '/other') }));
   assert.throws(() => validateDevelopmentTargets({ ...env, AWS_ENDPOINT_URL_S3: 'https://other.example' }));
+  assert.throws(() => validateDevelopmentTargets({ ...env, HIBIKI_AUDIO_BUCKET: 'production' }));
+  assert.throws(() => createBackend({ ...env, AWS_REGION: undefined }), /explicit Hibiki DEV storage/);
 });
 
-test('real-data backend exposes render progress without connecting', () => {
-  const backend = createBackend({
-    DATABASE_URL: 'postgresql://offline@ep-quiet-violet-bgbtdp7z.c-9.eu-central-1.aws.neon.tech/hibiki',
-    AWS_ENDPOINT_URL_S3: 'https://br-flat-hat-bgr0jn4f.storage.c-9.eu-central-1.aws.neon.tech',
-    AWS_REGION: 'eu-central-1',
-    AWS_ACCESS_KEY_ID: 'offline-test',
-    AWS_SECRET_ACCESS_KEY: 'offline-test',
-    HIBIKI_AUDIO_BUCKET: 'hibiki-audio'
+test('CLOUD backend uses injected local test doubles without making cloud requests', async () => {
+  let queries = 0, closed = 0;
+  const backend = createBackend(cloudEnvironment(), {
+    connect: () => (...args) => { queries++; return Promise.resolve([]); },
+    createStorage: () => ({
+      async put() {}, async get() {}, async delete() {}, async url() { return 'https://fixture.invalid'; }
+    }),
+    createQueue: () => ({
+      startLongRender() {},
+      async close() { closed++; }
+    })
   });
+  assert.equal(backend.mode, 'CLOUD');
   assert.equal(typeof backend.getRenderProgress, 'function');
+  assert.equal(queries, 0);
+  await backend.close();
+  assert.equal(closed, 1);
 });
 
 test('Wi-Fi detection selects one active private address and rejects ambiguity', { skip: process.platform !== 'win32' }, () => {

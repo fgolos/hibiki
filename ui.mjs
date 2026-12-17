@@ -33,13 +33,13 @@ export function formatRenderProgress(progress) {
   if(progress.status==='failed'||progress.stage==='failed')return {indeterminate:true,label:'Ошибка озвучивания.'};
   if(progress.status==='unknown'||progress.stage==='unknown')return {indeterminate:true,label:'Состояние озвучивания уточняется.'};
   if(progress.status==='ready'||progress.stage==='ready')return {percent:100,indeterminate:false,label:'Готово · 100%'};
+  if(progress.status==='queued'||progress.stage==='queued')return {indeterminate:true,label:'В очереди'};
   if(progress.stage==='assembling')return {indeterminate:true,label:'Сборка аудио…'};
   if(progress.stage==='uploading')return {indeterminate:true,label:'Сохранение аудио…'};
   if(progress.stage==='activating')return {indeterminate:true,label:'Активация урока…'};
   const completed=Math.max(0,Number(progress.completed_fragments)||0);
   const total=Number(progress.fragment_count);
   if(!Number.isSafeInteger(total)||total<=0){
-    if(progress.status==='queued'||progress.stage==='queued')return {indeterminate:true,label:'Ожидание начала озвучивания…'};
     return {indeterminate:true,label:'Определение прогресса озвучивания…'};
   }
   const percent=Math.min(99,Math.floor(completed/total*100));

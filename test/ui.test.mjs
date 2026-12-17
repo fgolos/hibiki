@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from '../ui.mjs';
@@ -23,7 +24,7 @@ for(const immediate of [true,false]) test(`audio errors appear next to the playe
  const host=new Element('section'),playerHost=new Element('section');
  let calls=0;
  runInNewContext(script,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+  document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
   window:{addEventListener(){}},location:{hash:'#episode'},
   fetch:async()=>{if(calls++)throw Error('offline');return {ok:true,json:async()=>({id:'episode',status:'ready',audio_sha256:'a'.repeat(64),title:'Episode',categories:[],audioUrl:'/audio',script:{utterances:[]}})}},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -56,7 +57,7 @@ test('render progress ignores stale or regressing snapshots',()=>{
  assert.equal(formatRenderProgress({...first,status:'ready',stage:'ready',completed_fragments:31}).percent,100);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'assembling'}).indeterminate,true);
  assert.equal(formatRenderProgress({...first,status:'running',stage:'unknown'}).indeterminate,true);
- assert.equal(formatRenderProgress({job_id:'attempt',status:'queued',stage:'queued',completed_fragments:0,fragment_count:null}).indeterminate,true);
+ assert.deepEqual(formatRenderProgress({job_id:'attempt',status:'queued',stage:'queued',completed_fragments:0,fragment_count:10}),{indeterminate:true,label:'В очереди'});
  assert.equal(formatRenderProgress({job_id:'attempt',status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:0}).indeterminate,true);
  assert.doesNotMatch(formatRenderProgress({job_id:'attempt',status:'running',stage:'synthesizing',completed_fragments:0,fragment_count:null}).label,/0 из 0|0%/);
  const style={};
@@ -291,7 +292,7 @@ test('grouped controls retain both IDs without watching a ready episode',async()
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
+  document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},window,location:{hash:'#episode'},
   fetch:async()=>({ok:true,json:async()=>{calls++;return initial}}),
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
   helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -366,9 +367,14 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   scrollIntoView(){}
  }
  const host=new Element('section'),playerHost=new Element('section'),window=new Element('window');
+ const environmentLabel=new Element('span'),authoringPanel=new Element('dialog'),addLesson=new Element('button'),scriptImportCancel=new Element('button'),scriptImportForm=new Element('form');
+ addLesson.hidden=true;
+ const scriptImportFile=new Element('input'),scriptImportJson=new Element('textarea'),scriptImportStatus=new Element('span');
+ const scriptImportButton=new Element('button'),importRequests=[];
+ scriptImportForm.querySelector=selector=>selector==='button[type="submit"]'?scriptImportButton:null;
  const values=shared.values,location={hash:'#a'};
  const mediaSession={metadata:null,setActionHandler(){},setPositionState(){}};
- window.navigator={mediaSession};window.MediaMetadata=class {constructor(value){Object.assign(this,value)}};
+ window.navigator={mediaSession};window.crypto=webcrypto;window.MediaMetadata=class {constructor(value){Object.assign(this,value)}};
  window.innerHeight=500;window.document={documentElement:{},body:{}};
  const broadcast=(key,newValue)=>{
   for(const other of shared.windows)if(other!==window)other.emit('storage',{key,newValue});
@@ -385,16 +391,35 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   Object.assign(episodes[id],{id,title:'Episode '+id.toUpperCase(),status:'ready',categories:[],audioUrl:'/'+id});
  }
  shared.deletedIds??=new Set();shared.hiddenIds??=new Set();
- let mode='ok',releasePending;const requests=[],searchTimers=[],writes=[],deletions=[],deletedIds=shared.deletedIds,hiddenIds=shared.hiddenIds;
+ let mode='ok',libraryMode='LOCAL',releasePending;const requests=[],searchTimers=[],writes=[],scriptWrites=[],deletions=[],renderRequests=[],deletedIds=shared.deletedIds,hiddenIds=shared.hiddenIds;
  const fetch=async (path,options={})=>{
   requests.push(path);
   if(mode==='network')throw Error('offline');
   if(mode==='auth')return {ok:false,status:401};
+  if(options.method==='POST'){
+   if(path==='/api/render'){
+    renderRequests.push(JSON.parse(options.body));
+    if(mode==='render-error')return {ok:false,status:503,json:async()=>({error:'Озвучивание недоступно.'})};
+    if(mode==='render-deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:503,json:async()=>({error:'Озвучивание недоступно.'})})});
+    if(mode==='render-accepted-deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,status:200,json:async()=>({id:'a',status:'queued'})})});
+    return {ok:true,status:200,json:async()=>({id:'a',status:'queued'})};
+   }
+   importRequests.push(JSON.parse(options.body));
+   if(mode==='import-network-once'&&importRequests.length===1)throw Error('offline');
+   return {ok:true,status:201,json:async()=>({id:'created-episode',status:'draft'})};
+  }
   if(options.method==='PATCH'){
    const data=JSON.parse(options.body);writes.push(data);
+   if(mode==='patch-deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})})});
    if(mode==='conflict')return {ok:false,status:409,json:async()=>({error:'Урок изменился или недоступен.'})};
    Object.assign(episodes[data.id],{title:data.title,description:data.description,categories:data.categories});
    return {ok:true,json:async()=>({id:data.id,title:data.title,description:data.description,categories:data.categories})};
+  }
+  if(options.method==='PUT'){
+   const data=JSON.parse(options.body);scriptWrites.push(data);
+   if(mode==='script-conflict')return {ok:false,status:409,json:async()=>({error:'Сценарий изменился.'})};
+   Object.assign(episodes[data.id],{script:data.script,script_token:'next-token'});
+   return {ok:true,status:200,json:async()=>({id:data.id,status:'draft',script_token:'next-token'})};
   }
   if(options.method==='DELETE'){
    const data=JSON.parse(options.body);deletions.push(data);
@@ -421,35 +446,45 @@ async function globalPlayerPage(shared={values:new Map(),windows:[],signals:0}){
   if(id&&hiddenIds.has(id))return {ok:true,status:200,json:async()=>({id,title:episodes[id].title,deletionPending:true,metadataWritable:true})};
   const matches=Object.values(episodes).filter(episode=>!deletedIds.has(episode.id)&&(episode.title+' '+episode.description).toLowerCase().includes(search)&&(!category||episode.categories.includes(category)));
   const library={
+   mode:libraryMode,
    categories:[...new Set(Object.values(episodes).flatMap(episode=>episode.categories))].sort().map(category=>({category})),
    episodes:matches.slice(offset,offset+50),nextOffset:matches.length>offset+50?offset+50:null
   };
-  if(mode==='deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>id?episodes[id]:library})});
+  if(mode==='deferred'||mode==='render-refresh-deferred')return new Promise(resolve=>{releasePending=()=>resolve({ok:true,json:async()=>id?episodes[id]:library})});
   if(mode==='deferred-auth')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:401})});
   if(mode==='deferred-forbidden')return new Promise(resolve=>{releasePending=()=>resolve({ok:false,status:403})});
   if(mode==='deferred-body')return {ok:true,json:()=>new Promise(resolve=>{releasePending=()=>resolve(episodes[id])})};
-  return {ok:Boolean(!id||episodes[id]),status:id&&!episodes[id]?404:200,json:async()=>id?episodes[id]:library};
+  return {ok:Boolean(!id||episodes[id]),status:id&&!episodes[id]?404:200,json:async()=>id?{...episodes[id],mode:episodes[id]?.mode??libraryMode}:library};
  };
  const html=(await readFile(new URL('../index.html',import.meta.url),'utf8'))
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;');
  runInNewContext(html,{
-  document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
+  document:{querySelector:selector=>({
+   '#player':playerHost,'#library':host,'.environment':environmentLabel,'#authoring':authoringPanel,
+   '#add-lesson':addLesson,'#script-import-cancel':scriptImportCancel,
+   '#script-import-form':scriptImportForm,'#script-import-file':scriptImportFile,
+   '#script-import-json':scriptImportJson,'#script-import-status':scriptImportStatus
+  })[selector]??null,createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)})},
   window,location,fetch,URL,setTimeout:(fn,delay)=>{if(delay===250){searchTimers.push(fn);return searchTimers.length}return 1},clearTimeout(){},
-  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
+  helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller:shared.pollerFactory??createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
  });
  await new Promise(resolve=>setImmediate(resolve));
  const navigate=async hash=>{location.hash=hash;window.emit('hashchange');await new Promise(resolve=>setImmediate(resolve))};
  const card=()=>host.children.find(child=>child.tag==='article');
  const listen=()=>playerHost.children.find(child=>child.className==='player-controls').children[1].children[1].onclick();
- return {host,playerHost,window,location,values,episodes,mediaSession,audio:playerHost.children.find(child=>child.tag==='audio'),
-  navigate,card,listen,requests,writes,deletions,searchTimers,setMode:value=>{mode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
+ return {host,playerHost,window,location,values,episodes,mediaSession,environmentLabel,authoringPanel,addLesson,scriptImportCancel,scriptImportForm,
+  scriptImportFile,scriptImportJson,scriptImportStatus,scriptImportButton,importRequests,renderRequests,
+  audio:playerHost.children.find(child=>child.tag==='audio'),
+  navigate,card,listen,requests,writes,scriptWrites,deletions,searchTimers,setMode:value=>{mode=value},setLibraryMode:value=>{libraryMode=value},releasePending:()=>releasePending(),takePending:()=>releasePending};
 }
+
+const episodeMenu=card=>card.children[0].children[1].children.at(-1);
 
 test('uncertain deletion after navigation is visible without interrupting the new episode',async()=>{
  const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
- const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+ const dialog=episodeMenu(page.card()).children[1].children[1].children[1];
  page.setMode('delete-deferred-invalid');dialog.showModal();const deleting=dialog.children[2].children[1].onclick();
  await page.navigate('#b');page.listen();page.releasePending();await deleting;
  assert.equal(page.location.hash,'#b');assert.equal(page.audio.src,'/b');assert.equal(page.audio.paused,false);
@@ -460,7 +495,7 @@ test('uncertain deletion after navigation is visible without interrupting the ne
 
 test('metadata editor previews locally without writing, saves on Preview, and preserves playback',async()=>{
  const page=await globalPlayerPage();await page.navigate('#a');
- let editor=page.card().children.find(child=>child.className==='metadata-editor'),form=editor.children[0];
+ let editor=page.card().children.find(child=>child.className==='authoring-panel episode-editor'),form=editor.children[1];
  let title=form.children[0].children[0],description=form.children[1].children[0],categories=form.children[2].children[0];
  const submit=()=>form.onsubmit({preventDefault(){}});
  title.value='New title';categories.value='Grammar\nPractice';
@@ -468,7 +503,7 @@ test('metadata editor previews locally without writing, saves on Preview, and pr
  assert.equal(page.writes.length,0);
  assert.match(form.children[4].textContent,/только для чтения/);
  page.episodes.a.metadataWritable=true;await page.navigate('#a');
- editor=page.card().children.find(child=>child.className==='metadata-editor');form=editor.children[0];
+ editor=page.card().children.find(child=>child.className==='authoring-panel episode-editor');form=editor.children[1];
  title=form.children[0].children[0];description=form.children[1].children[0];categories=form.children[2].children[0];
  page.listen();title.value=' New title ';description.value='New description';categories.value='Grammar\nPractice';
  page.setMode('conflict');await submit();
@@ -480,13 +515,13 @@ test('metadata editor previews locally without writing, saves on Preview, and pr
  assert.equal(page.audio.paused,false);
  assert.equal(page.playerHost.children[0].textContent,'New title');
  assert.equal(page.mediaSession.metadata.title,'New title');
- assert.equal(page.card().children[0].children[1].children[0].focused,true);
+ assert.equal(episodeMenu(page.card()).children[0].focused,true);
 });
 
 test('metadata editor rejects invalid input and cannot split an existing multiline category',async()=>{
  const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;
  page.episodes.a.categories=['existing\ncategory'];await page.navigate('#a');
- const form=page.card().children.find(child=>child.className==='metadata-editor').children[0];
+ const form=page.card().children.find(child=>child.className==='authoring-panel episode-editor').children[1];
  const title=form.children[0].children[0],notice=form.children[4];
  title.value=' ';await form.onsubmit({preventDefault(){}});
  assert.match(notice.textContent,/Проверьте название/);
@@ -494,9 +529,277 @@ test('metadata editor rejects invalid input and cannot split an existing multili
  assert.match(notice.textContent,/переносом строки/);assert.equal(page.writes.length,0);
 });
 
+test('read-only draft retains its status without a render action or audio warning',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{status:'draft',audioUrl:null,audio_timeline:null});
+ await page.navigate('#a');
+ const card=page.card();
+ assert.equal(card.children[0].children[1].children.some(child=>child.className==='episode-render'),false);
+ assert.equal(card.children.some(child=>child.className==='status'&&child.textContent==='Черновик'),true);
+ assert.equal(card.children.some(child=>child.tag==='button'&&child.textContent==='Обновить статус'),false);
+ assert.equal(card.children.find(child=>child.className==='status timing-notice').hidden,true);
+});
+
+test('unavailable transcript navigation is reported outside the transcript only when audio exists',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.audio_timeline=null;await page.navigate('#a');
+ const card=page.card(),notice=card.children.find(child=>child.className==='status timing-notice');
+ const transcript=card.children.find(child=>child.className==='transcript');
+ assert.equal(notice.hidden,false);assert.match(notice.textContent,/Навигация по тексту недоступна/);
+ assert.equal(transcript.children.includes(notice),false);
+});
+
+test('automatic polling hides manual refresh until polling stops and refreshes failed actions',async()=>{
+ let poller;
+ const page=await globalPlayerPage({values:new Map(),windows:[],signals:0,pollerFactory:options=>{poller=options;return {stop(){}}}});
+ Object.assign(page.episodes.a,{status:'running',audioUrl:null,localDevelopment:true,metadataWritable:true,
+  render_progress:{job_id:'attempt',status:'running',stage:'synthesizing',progress_version:1}});
+ await page.navigate('#a');
+ let card=page.card(),refresh=card.children.find(child=>child.textContent==='Обновить статус');
+ const status=card.children.find(child=>child.className==='status'&&child.textContent==='Озвучивается');
+ assert.equal(status.hidden,true);
+ assert.equal(refresh.hidden,true);
+ poller.onPollError();assert.equal(status.hidden,false);assert.match(status.textContent,/временно недоступно/);
+ poller.onUpdate({id:'a',status:'running'},page.episodes.a.render_progress);
+ assert.equal(status.hidden,true);
+ poller.onPollLimit();assert.equal(status.hidden,false);assert.match(status.textContent,/Проверка состояния завершена/);assert.equal(refresh.hidden,false);
+ Object.assign(page.episodes.a,{status:'failed',render_progress:{job_id:'attempt',status:'failed',stage:'failed',progress_version:2}});
+ poller.onUpdate({id:'a',status:'failed'},page.episodes.a.render_progress);
+ await new Promise(resolve=>setImmediate(resolve));
+ card=page.card();
+ const actions=card.children[0].children[1];
+ assert.ok(actions.children.some(child=>child.className==='episode-render'&&child.textContent==='Повторить озвучивание'));
+ assert.equal(card.children.some(child=>child.textContent==='Обновить статус'),false);
+});
+
+test('unknown render outcome retains manual status refresh',async()=>{
+ let poller;
+ const page=await globalPlayerPage({values:new Map(),windows:[],signals:0,pollerFactory:options=>{poller=options;return {stop(){}}}});
+ Object.assign(page.episodes.a,{status:'running',audioUrl:null,
+  render_progress:{job_id:'attempt',status:'running',stage:'synthesizing',progress_version:1}});
+ await page.navigate('#a');
+ page.episodes.a.render_progress={job_id:'attempt',status:'running',stage:'unknown',progress_version:2};
+ poller.onUpdate({id:'a',status:'running'},page.episodes.a.render_progress);
+ await new Promise(resolve=>setImmediate(resolve));
+ const refresh=page.card().children.find(child=>child.textContent==='Обновить статус');
+ assert.equal(refresh.hidden,false);
+});
+
+test('queued status remains visible when progress is unavailable',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{status:'queued',audioUrl:null,render_progress:null});
+ await page.navigate('#a');
+ const card=page.card(),status=card.children.find(child=>child.className==='status'&&child.textContent==='В очереди');
+ assert.equal(status.hidden,false);
+ assert.equal(card.children.find(child=>child.textContent==='Обновить статус').hidden,false);
+});
+
+for(const mode of ['LOCAL','CLOUD'])for(const status of ['draft','failed'])test(`${mode} ${status} heading render action selects Speech SDK`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{
+  mode,localDevelopment:true,metadataWritable:true,status,
+  script:{version:1,title:'Short test',categories:[],utterances:[{id:'one',locale:'ja-JP',text:'今日はいい天気ですね。'}]}
+ });
+ await page.navigate('#a');
+ const card=page.card(),actions=card.children[0].children[1],menu=episodeMenu(card).children[1];
+ assert.deepEqual(menu.children.map(child=>child.className==='episode-delete'?'delete':child.textContent),['Изменить','delete']);
+ const button=actions.children[0];
+ assert.equal(button.className,'episode-render');
+ assert.equal(button.textContent,status==='failed'?'Повторить озвучивание':'Озвучить');
+ assert.equal(actions.children[1],episodeMenu(card));
+ if(status==='draft')assert.equal(card.children.some(child=>child.className==='status'&&child.textContent==='Черновик'),false);
+ else assert.equal(card.children.some(child=>child.className==='status'&&child.textContent==='Ошибка озвучивания'),true);
+ assert.ok(button);
+ button.disabled=true;await button.onclick();assert.equal(page.renderRequests.length,0);button.disabled=false;
+ await button.onclick();
+ assert.deepEqual(page.renderRequests,[{id:'a',retry:status==='failed',transport:'speech-sdk'}]);
+});
+
+test('heading render action reports errors and prevents duplicate submissions',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{mode:'LOCAL',localDevelopment:true,status:'draft',audioUrl:null});
+ await page.navigate('#a');
+ const card=page.card(),button=card.children[0].children[1].children[0],notice=card.children.find(child=>child.className==='status episode-render-notice');
+ page.setMode('render-deferred');
+ const pending=button.onclick();await button.onclick();
+ assert.equal(page.renderRequests.length,1);assert.equal(button.disabled,true);
+ page.releasePending();await pending;
+ assert.equal(button.disabled,false);assert.equal(notice.textContent,'Озвучивание недоступно.');
+ assert.equal(card.children.find(child=>child.className==='render-progress').hidden,true);
+});
+
+for(const status of ['draft','failed'])test(`starting a ${status} render preserves heading space until queued progress loads`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{mode:'LOCAL',localDevelopment:true,status,audioUrl:null});
+ await page.navigate('#a');
+ const card=page.card(),button=card.children[0].children[1].children[0],starting=card.children.find(child=>child.className==='render-progress');
+ page.setMode('render-refresh-deferred');const pending=button.onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.card(),card);assert.equal(page.host.inert,true);assert.equal(button.disabled,true);
+ assert.equal(starting.hidden,false);assert.equal(starting.children[0].textContent,'Запуск озвучивания…');
+ Object.assign(page.episodes.a,{status:'queued',render_progress:{job_id:'attempt',status:'queued',stage:'queued',progress_version:1}});
+ page.releasePending();await pending;
+ assert.equal(page.host.inert,false);assert.notEqual(page.card(),card);
+ assert.equal(page.card().children.find(child=>child.className==='render-progress').children[0].textContent,'В очереди');
+ const placeholder=page.card().children[0].children[1].children[0];
+ assert.equal(placeholder.className,'episode-render episode-render-placeholder');
+ assert.equal(placeholder.textContent,button.textContent);assert.equal(placeholder.disabled,true);assert.equal(placeholder.getAttribute('aria-hidden'),'true');
+ assert.equal(page.card().children.some(child=>child.className==='status episode-render-placeholder'),status==='failed');
+ Object.assign(page.episodes.a,{status:'running',render_progress:{job_id:'attempt',status:'running',stage:'synthesizing',progress_version:2}});
+ page.setMode('ok');await page.navigate('#a');
+ assert.equal(page.card().children[0].children[1].children[0].className,'episode-render episode-render-placeholder');
+ Object.assign(page.episodes.a,{status:'ready',render_progress:{job_id:'attempt',status:'ready',stage:'ready',progress_version:3}});
+ await page.navigate('#a');
+ assert.equal(page.card().children[0].children[1].children.some(child=>child.className==='episode-render episode-render-placeholder'),false);
+});
+
+test('an editor opened while a render starts retains changes until it closes',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{mode:'LOCAL',localDevelopment:true,metadataWritable:true,status:'draft',audioUrl:null});
+ await page.navigate('#a');
+ const card=page.card(),button=card.children[0].children[1].children[0],menu=episodeMenu(card);
+ page.setMode('render-accepted-deferred');const pending=button.onclick();
+ menu.children[1].children[0].onclick();
+ const panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),input=panel.children[1].children[0].children[0];
+ input.value='Unsaved title';
+ Object.assign(page.episodes.a,{status:'queued',render_progress:{job_id:'attempt',status:'queued',stage:'queued',progress_version:1}});
+ page.setMode('ok');page.releasePending();await pending;
+ assert.equal(page.card(),card);assert.equal(panel.open,true);assert.equal(input.value,'Unsaved title');assert.equal(button.disabled,true);
+ page.window.confirm=()=>true;page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.notEqual(page.card(),card);assert.equal(panel.open,false);
+});
+
+for(const mode of ['LOCAL','CLOUD','MOCK','DEV'])test(`${mode} add lesson availability is consistent on library and episode pages`,async()=>{
+ const page=await globalPlayerPage();page.setLibraryMode(mode);await page.navigate('');
+ const writable=['LOCAL','CLOUD'].includes(mode);
+ assert.equal(page.addLesson.hidden,!writable);
+ await page.navigate('#a');
+ assert.equal(page.addLesson.hidden,!writable);
+ if(writable){
+  page.listen();page.addLesson.onclick();assert.equal(page.authoringPanel.open,true);
+  assert.equal(page.audio.paused,false);
+  page.scriptImportJson.value='{"version":1,"title":"From episode","categories":[],"utterances":[]}';
+  await page.scriptImportForm.onsubmit({preventDefault(){}});
+  assert.equal(page.importRequests[0].script.title,'From episode');
+  assert.equal(page.authoringPanel.open,false);assert.equal(page.location.hash,'created-episode');
+ }
+});
+
+test('episode refresh does not dismiss an open import with unsaved input',async()=>{
+ let poller;
+ const page=await globalPlayerPage({values:new Map(),windows:[],signals:0,pollerFactory:options=>{poller=options;return {stop(){}}}});
+ Object.assign(page.episodes.a,{status:'running',audioUrl:null,
+  render_progress:{job_id:'attempt',status:'running',stage:'synthesizing',progress_version:1}});
+ await page.navigate('#a');page.addLesson.onclick();page.scriptImportJson.value='{"title":"Unsaved"}';
+ Object.assign(page.episodes.a,{status:'failed',render_progress:{job_id:'attempt',status:'failed',stage:'failed',progress_version:2}});
+ poller.onUpdate({id:'a',status:'failed'},page.episodes.a.render_progress);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.authoringPanel.open,true);assert.equal(page.scriptImportJson.value,'{"title":"Unsaved"}');
+});
+
+test('render completion waits for an open editor and refreshes after closing',async()=>{
+ let poller;
+ const page=await globalPlayerPage({values:new Map(),windows:[],signals:0,pollerFactory:options=>{poller=options;return {stop(){}}}});
+ Object.assign(page.episodes.a,{status:'running',audioUrl:null,metadataWritable:true,
+  render_progress:{job_id:'attempt',status:'running',stage:'synthesizing',progress_version:1}});
+ await page.navigate('#a');
+ const card=page.card(),panel=card.children.find(child=>child.className==='authoring-panel episode-editor');
+ episodeMenu(card).children[1].children[0].onclick();
+ const input=panel.children[1].children[0].children[0];input.value='Unsaved title';
+ Object.assign(page.episodes.a,{status:'failed',render_progress:{job_id:'attempt',status:'failed',stage:'failed',progress_version:2}});
+ poller.onUpdate({id:'a',status:'failed'},page.episodes.a.render_progress);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.card(),card);assert.equal(panel.open,true);assert.equal(input.value,'Unsaved title');
+ page.window.confirm=()=>true;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.notEqual(page.card(),card);assert.equal(panel.open,false);
+ assert.equal(page.card().children.some(child=>child.className==='status'&&child.textContent==='Ошибка озвучивания'),true);
+});
+
+test('Escape closes the JSON import dialog before underlying menus',async()=>{
+ const page=await globalPlayerPage();page.setLibraryMode('LOCAL');await page.navigate('');
+ const category=page.host.children[1].children[1].children[0];
+ category.open=true;page.addLesson.onclick();
+ page.window.confirm=()=>{throw Error('An empty import should not need confirmation')};
+ let prevented=false;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(page.authoringPanel.open,false);assert.equal(category.open,true);assert.equal(prevented,true);
+});
+
+test('Escape confirms closing an unsaved JSON import and preserves its contents',async()=>{
+ const page=await globalPlayerPage();await page.navigate('');page.addLesson.onclick();
+ page.scriptImportJson.value='{"title":"Draft"}';
+ let confirmations=0,prevented=false;
+ page.window.confirm=()=>{confirmations++;return false};
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(confirmations,1);assert.equal(page.authoringPanel.open,true);
+ page.window.confirm=()=>{confirmations++;return true};
+ page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ assert.equal(page.authoringPanel.open,false);assert.equal(confirmations,2);
+ page.addLesson.onclick();assert.equal(page.scriptImportJson.value,'{"title":"Draft"}');
+ page.scriptImportJson.value='';page.scriptImportFile.files=[{size:10}];
+ page.window.confirm=()=>{confirmations++;return false};
+ page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ assert.equal(confirmations,3);assert.equal(page.authoringPanel.open,true);
+});
+
+test('import dialog handles Escape before a later window listener and ignores it while saving',async()=>{
+ const page=await globalPlayerPage();await page.navigate('');page.addLesson.onclick();
+ page.scriptImportJson.value='{"title":"Draft"}';
+ let confirmations=0;
+ page.window.confirm=()=>{confirmations++;return false};
+ const event={key:'Escape',defaultPrevented:false,preventDefault(){event.defaultPrevented=true}};
+ page.authoringPanel.emit('keydown',event);page.window.emit('keydown',event);
+ assert.equal(confirmations,1);assert.equal(page.authoringPanel.open,true);
+ page.scriptImportButton.disabled=true;
+ const savingEvent={key:'Escape',defaultPrevented:false,preventDefault(){savingEvent.defaultPrevented=true}};
+ page.authoringPanel.emit('keydown',savingEvent);page.window.emit('keydown',savingEvent);
+ assert.equal(confirmations,1);assert.equal(page.authoringPanel.open,true);
+ page.scriptImportButton.disabled=false;
+ let cancelled=false;
+ page.window.confirm=()=>{confirmations++;return true};
+ page.authoringPanel.emit('cancel',{preventDefault(){cancelled=true}});
+ assert.equal(cancelled,true);assert.equal(confirmations,2);assert.equal(page.authoringPanel.open,false);
+ assert.equal(page.scriptImportJson.value,'{"title":"Draft"}');
+});
+
+test('pasted JSON creates an episode and closes the import dialog',async()=>{
+ const page=await globalPlayerPage();await page.navigate('');page.addLesson.onclick();
+ page.scriptImportJson.value='{"version":1,"title":"Pasted","categories":[],"utterances":[]}';
+ await page.scriptImportForm.onsubmit({preventDefault(){}});
+ assert.equal(page.importRequests[0].script.title,'Pasted');
+ assert.equal(page.authoringPanel.open,false);assert.equal(page.location.hash,'created-episode');
+});
+
+test('JSON import retries an uncertain response with the same idempotency key',async()=>{
+ const page=await globalPlayerPage();
+ await page.navigate('');page.addLesson.onclick();
+ const script={version:1,title:'Imported lesson',categories:['Practice'],
+  utterances:[{id:'line-1',locale:'ja-JP',text:'今日はいい天気ですね。'}]};
+ const json=JSON.stringify(script);
+ page.scriptImportFile.files=[{size:json.length,text:async()=>json}];
+ await page.scriptImportFile.onchange();
+ assert.equal(page.scriptImportJson.value,json);
+ page.setMode('import-network-once');
+ await page.scriptImportForm.onsubmit({preventDefault(){}});
+ assert.equal(page.scriptImportStatus.textContent,'offline');
+ assert.equal(page.authoringPanel.open,true);
+ const firstKey=page.importRequests[0].idempotency_key;
+ assert.match(firstKey,/^ui_[a-f0-9]{32}$/);
+ await page.scriptImportForm.onsubmit({preventDefault(){}});
+ assert.equal(page.importRequests.length,2);
+ assert.equal(page.importRequests[1].idempotency_key,firstKey);
+ assert.deepEqual(page.importRequests[1].script,script);
+ assert.equal(page.location.hash,'created-episode');
+ assert.equal(page.authoringPanel.open,false);
+ assert.equal(page.scriptImportJson.value,'');
+ assert.equal(page.scriptImportStatus.textContent,'');
+});
+
 test('permanent delete requires an explicit danger dialog and clears episode playback state',async()=>{
  const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
- const menu=page.card().children[0].children[1],section=menu.children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ const menu=episodeMenu(page.card()),section=menu.children[1].children[1],trigger=section.children[0],dialog=section.children[1];
  assert.equal(menu.children[0].attributes['aria-label'],'Действия с уроком');
  assert.equal(page.deletions.length,0);assert.match(dialog.children[0].textContent,/навсегда/);assert.match(dialog.children[0].textContent,/аудио/);
  trigger.onclick();assert.equal(dialog.open,true);dialog.children[2].children[0].onclick();assert.equal(page.deletions.length,0);
@@ -506,9 +809,22 @@ test('permanent delete requires an explicit danger dialog and clears episode pla
  assert.equal(page.values.get('hibiki.playbackPositions'),'{}');
 });
 
+test('delete dialog handles Escape and stays open while deletion is in flight',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ const section=episodeMenu(page.card()).children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ const escape=()=>{let prevented=false;dialog.emit('keydown',{key:'Escape',preventDefault:()=>{prevented=true}});assert.equal(prevented,true)};
+ trigger.onclick();escape();assert.equal(dialog.open,false);
+ trigger.onclick();let prevented=false;dialog.emit('cancel',{preventDefault:()=>{prevented=true}});
+ assert.equal(prevented,true);assert.equal(dialog.open,false);
+ page.setMode('delete-deferred-success');trigger.onclick();
+ const pending=dialog.children[2].children[1].onclick();
+ escape();assert.equal(dialog.open,true);
+ page.releasePending();await pending;assert.equal(dialog.open,false);
+});
+
 test('failed cleanup is explicit, stops playback and offers retry without claiming success',async()=>{
  const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
- const section=page.card().children[0].children[1].children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ const section=episodeMenu(page.card()).children[1].children[1],trigger=section.children[0],dialog=section.children[1];
  page.setMode('delete-pending');trigger.onclick();await dialog.children[2].children[1].onclick();
  assert.equal(page.location.hash,'#a');assert.equal(page.audio.paused,true);
  assert.equal(page.audio.src,'');
@@ -523,7 +839,7 @@ test('failed cleanup is explicit, stops playback and offers retry without claimi
 for(const mode of ['delete-invalid-json','delete-invalid-id','delete-invalid-deleted','delete-empty']){
  test(`malformed successful deletion response (${mode}) is uncertain, not success`,async()=>{
   const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');page.listen();
-  const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+  const dialog=episodeMenu(page.card()).children[1].children[1].children[1];
   page.setMode(mode);dialog.showModal();await dialog.children[2].children[1].onclick();
   assert.equal(page.location.hash,'#a');assert.equal(page.audio.paused,false);
   assert.equal(page.values.has('hibiki.episodeDeleted'),false);
@@ -539,7 +855,7 @@ for(const mode of ['delete-deferred-success','delete-deferred-pending']){
   await unrelated.navigate('#b');unrelated.listen();
   other.listen();page.listen();
   page.audio.emit('loadedmetadata');page.audio.currentTime=2;page.audio.emit('timeupdate');
-  const dialog=page.card().children[0].children[1].children[1].children[1].children[1];
+  const dialog=episodeMenu(page.card()).children[1].children[1].children[1];
   page.setMode(mode);dialog.showModal();const deleting=dialog.children[2].children[1].onclick();
   await page.navigate('#b');page.listen();page.audio.emit('loadedmetadata');page.audio.currentTime=3;page.audio.emit('timeupdate');
   page.releasePending();await deleting;
@@ -558,7 +874,7 @@ for(const mode of ['delete-deferred-success','delete-deferred-pending']){
 
 test('local read-only mode previews the deletion warning but disables confirmation',async()=>{
  const page=await globalPlayerPage();await page.navigate('#a');
- const section=page.card().children[0].children[1].children[1].children[1],trigger=section.children[0],dialog=section.children[1];
+ const section=episodeMenu(page.card()).children[1].children[1],trigger=section.children[0],dialog=section.children[1];
  assert.equal(dialog.children[2].children[1].disabled,true);
  assert.match(dialog.attributes['aria-description'],/Удаление недоступно/);
  trigger.onclick();
@@ -569,17 +885,145 @@ test('local read-only mode previews the deletion warning but disables confirmati
 
 test('episode title menu opens the editor and dismisses outside or with Escape',async()=>{
  const page=await globalPlayerPage();await page.navigate('#a');
- const heading=page.card().children[0],menu=heading.children[1],summary=menu.children[0],edit=menu.children[1].children[0];
- const editor=page.card().children.find(child=>child.className==='metadata-editor');
- assert.equal(heading.children[0].textContent,'Episode A');assert.equal(editor.hidden,true);
+ const heading=page.card().children[0],menu=episodeMenu(page.card()),summary=menu.children[0],edit=menu.children[1].children[0];
+ const editor=page.card().children.find(child=>child.className==='authoring-panel episode-editor');
+ assert.equal(heading.children[0].textContent,'Episode A');assert.notEqual(editor.open,true);
  menu.open=true;edit.onclick();
- assert.equal(menu.open,false);assert.equal(editor.hidden,false);assert.equal(editor.children[0].children[0].children[0].focused,true);
- editor.children[0].children[3].children[1].onclick();
- assert.equal(editor.hidden,true);assert.equal(summary.focused,true);
+ assert.equal(menu.open,false);assert.equal(editor.open,true);assert.equal(editor.children[1].children[0].children[0].focused,true);
+ editor.children[1].children[3].children[1].onclick();
+ assert.equal(editor.open,false);assert.equal(summary.focused,true);
  menu.open=true;page.window.emit('pointerdown',{target:page.host});assert.equal(menu.open,false);
  menu.open=true;let prevented=false;
  page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
  assert.equal(menu.open,false);assert.equal(prevented,true);assert.equal(summary.focused,true);
+});
+
+test('editor Cancel confirms before discarding changes',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ const card=page.card(),menu=episodeMenu(card),panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),form=panel.children[1];
+ menu.children[1].children[0].onclick();
+ const input=form.children[0].children[0],cancel=form.children[3].children[1];input.value='Unsaved title';
+ page.window.confirm=()=>false;cancel.onclick();
+ assert.equal(panel.open,true);assert.equal(input.value,'Unsaved title');
+ page.window.confirm=()=>true;cancel.onclick();
+ assert.equal(panel.open,false);assert.equal(input.value,'Episode A');
+});
+
+for(const [status,writable,hasScript,editable] of [
+ ['draft',true,true,true],['failed',true,true,true],['ready',true,true,false],
+ ['queued',true,true,false],['running',true,true,false],['draft',false,true,false],['draft',true,false,false]
+])test(`script editing visibility for ${status}, writable=${writable}, script=${hasScript}`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:writable,status,script:hasScript?{version:1,title:'Draft',categories:[],utterances:[]}:null});
+ await page.navigate('#a');
+ const card=page.card(),form=card.children.find(child=>child.className==='authoring-panel episode-editor').children[1];
+ assert.equal(form.children.some(child=>child.children?.[0]?.className==='script-json'),editable);
+ assert.equal(episodeMenu(card).children[1].children.some(child=>child.textContent==='Изменить сценарий'),false);
+});
+
+for(const kind of ['metadata','script','both'])test(`unified episode editor saves ${kind} changes`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:true,status:'draft',script_token:'original-token',script:{version:1,title:'Draft',categories:[],utterances:[]}});
+ await page.navigate('#a');
+ const card=page.card(),form=card.children.find(child=>child.className==='authoring-panel episode-editor').children[1];
+ episodeMenu(card).children[1].children[0].onclick();
+ if(kind!=='script')form.children[0].children[0].value='Updated title';
+ if(kind!=='metadata')form.children[3].children[0].value=JSON.stringify({...page.episodes.a.script,title:'Updated script'});
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(page.writes.length,kind==='script'?0:1);
+ assert.equal(page.scriptWrites.length,kind==='metadata'?0:1);
+ if(kind!=='metadata')assert.equal(page.scriptWrites[0].expected_script_token,'original-token');
+});
+
+test('invalid script JSON prevents metadata writes',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:true,status:'draft',script_token:'original-token',script:{version:1,title:'Draft',categories:[],utterances:[]}});
+ await page.navigate('#a');
+ const card=page.card(),form=card.children.find(child=>child.className==='authoring-panel episode-editor').children[1];
+ episodeMenu(card).children[1].children[0].onclick();
+ form.children[0].children[0].value='Updated title';form.children[3].children[0].value='{';
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(page.writes.length,0);assert.equal(page.scriptWrites.length,0);
+ assert.match(form.children[5].textContent,/синтаксис JSON/);
+});
+
+test('partial save preserves the script and retries without rewriting normalized metadata',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:true,status:'draft',script_token:'original-token',script:{version:1,title:'Draft',categories:[],utterances:[]}});
+ await page.navigate('#a');
+ const card=page.card(),panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),form=panel.children[1];
+ episodeMenu(card).children[1].children[0].onclick();
+ form.children[0].children[0].value='  Updated title  ';
+ const editedScript=JSON.stringify({...page.episodes.a.script,title:'Updated script'});
+ form.children[3].children[0].value=editedScript;page.setMode('script-conflict');
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(panel.open,true);assert.equal(form.children[0].children[0].value,'Updated title');
+ assert.equal(form.children[3].children[0].value,editedScript);
+ assert.match(form.children[5].textContent,/Данные урока сохранены.*Сценарий изменился/);
+ page.setMode('ok');await form.onsubmit({preventDefault(){}});
+ assert.equal(page.writes.length,1);assert.equal(page.scriptWrites.length,2);
+ assert.equal(page.scriptWrites[1].expected_script_token,'original-token');
+});
+
+for(const field of ['title','description','categories','script'])test(`Escape protects unsaved episode ${field} edits`,async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:true,status:'draft',script:{version:1,title:'Draft',categories:[],utterances:[]}});
+ await page.navigate('#a');
+ const card=page.card(),menu=episodeMenu(card),summary=menu.children[0];
+ const script=field==='script',action=menu.children[1].children[0];
+ const panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),form=panel.children[1];
+ const input=form.children[script?3:['title','description','categories'].indexOf(field)].children[0];
+ const original=input.value;
+ let confirmations=0,prevented=false;
+ page.window.confirm=()=>{confirmations++;return false};
+ action.onclick();input.value+=' changed';
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(confirmations,1);assert.equal(panel.open,true);
+ assert.equal(input.value,original+' changed');
+ page.window.confirm=()=>{confirmations++;return true};
+ page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ assert.equal(panel.open,false);assert.equal(summary.focused,true);assert.equal(confirmations,2);
+ action.onclick();assert.equal(input.value,original+' changed');
+ input.value=original;
+ page.window.confirm=()=>{throw Error('An unchanged editor should not need confirmation')};
+ page.window.emit('keydown',{key:'Escape',preventDefault(){}});
+ assert.equal(panel.open,false);
+});
+
+test('Escape does not consume an open delete dialog Escape',async()=>{
+ const page=await globalPlayerPage();
+ Object.assign(page.episodes.a,{metadataWritable:true,status:'draft',script:{version:1,title:'Draft',categories:[],utterances:[]}});
+ await page.navigate('#a');
+ const menu=episodeMenu(page.card());
+ menu.open=true;menu.querySelector=selector=>selector==='dialog[open]'?{}:null;
+ let prevented=false;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(prevented,false);assert.equal(menu.open,true);
+});
+
+test('Escape leaves the episode editor open while a save is in flight',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ const card=page.card(),menu=episodeMenu(card),panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),form=panel.children[1];
+ menu.children[1].children[0].onclick();form.children[0].children[0].value='Unsaved title';
+ page.window.confirm=()=>{throw Error('Saving should not prompt or close the editor')};
+ page.setMode('patch-deferred');const saving=form.onsubmit({preventDefault(){}});
+ let prevented=false;
+ page.window.emit('keydown',{key:'Escape',preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(panel.open,true);
+ page.releasePending();await saving;
+ assert.match(form.children[4].textContent,/Урок изменился/);assert.equal(panel.open,true);
+});
+
+test('editor handles Escape before a later window listener can consume it',async()=>{
+ const page=await globalPlayerPage();page.episodes.a.metadataWritable=true;await page.navigate('#a');
+ const card=page.card(),menu=episodeMenu(card),panel=card.children.find(child=>child.className==='authoring-panel episode-editor'),input=panel.children[1].children[0].children[0];
+ menu.children[1].children[0].onclick();input.value='Unsaved title';
+ let confirmations=0;
+ page.window.confirm=()=>{confirmations++;return false};
+ const event={key:'Escape',defaultPrevented:false,preventDefault(){event.defaultPrevented=true}};
+ panel.emit('keydown',event);
+ page.window.emit('keydown',event);
+ assert.equal(confirmations,1);assert.equal(panel.open,true);
 });
 
 test('library retains a visually hidden heading and its episode controls',async()=>{
@@ -807,7 +1251,7 @@ test('failed library episode without audio shows creation date and error togethe
  assert.equal(failed.children.length,2);
 });
 
-test('playable episode header keeps navigation and categories without completed progress',async()=>{
+test('playable episode header shows categories as separate chips without completed progress',async()=>{
  const page=await globalPlayerPage();
  Object.assign(page.episodes.a,{categories:['Grammar','Lesson 26'],description:'Description',
   render_progress:{job_id:'attempt',status:'ready',stage:'ready',progress_version:1}});
@@ -817,8 +1261,16 @@ test('playable episode header keeps navigation and categories without completed 
  assert.match(html,/<a href="#" aria-label="Hibiki · 響き — библиотека">Hibiki · 響き<\/a>/);
  assert.equal(page.host.children.length,1);
  assert.equal(card.children.find(child=>child.className==='episode-description').textContent,'Description');
- assert.match(card.children.find(child=>child.className==='meta').textContent,/Grammar · Lesson 26/);
+ const categories=card.children.find(child=>child.className==='episode-categories');
+ assert.equal(categories.tag,'ul');
+ assert.equal(categories.getAttribute('aria-label'),'Категории');
+ assert.deepEqual(categories.children.map(child=>[child.tag,child.className,child.textContent]),[
+  ['li','tag','Grammar'],['li','tag','Lesson 26']
+ ]);
+ assert.doesNotMatch(card.children.find(child=>child.className==='meta')?.textContent??'',/Grammar|Lesson 26/);
  assert.equal(card.children.some(child=>child.className==='render-progress'),false);
+ page.episodes.a.categories=[];await page.navigate('#a');
+ assert.equal(page.card().children.some(child=>child.className==='episode-categories'),false);
 });
 
 test('episode navigation stops playback and prepares each lesson paused at its saved position',async()=>{
@@ -1728,16 +2180,19 @@ test('queued status stays accurate during polling',async()=>{
  const status=card.children.find(child=>child.className==='status');
  const progress=card.children.find(child=>child.className==='render-progress');
  assert.equal(status.textContent,'В очереди');
+ assert.equal(status.hidden,true);
  const initialBar=progress.children.find(child=>child.className==='progress-track').children[0];
- assert.equal(progress.children[0].textContent,'Ожидание начала озвучивания…');
+ assert.equal(progress.children[0].textContent,'В очереди');
  assert.equal(progress.attributes['data-indeterminate'],'true');
  assert.equal(initialBar.hidden,true);
  let poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'В очереди');
+ assert.equal(status.hidden,true);
  assert.equal(requests.at(-1),'/api/library?id=episode-a&progress=1');
  episodeStatus='running';
  poll=[...timers.values()][0];timers.clear();await poll();
  assert.equal(status.textContent,'Озвучивается');
+ assert.equal(status.hidden,true);
  const measuredProgress=progress.children.find(child=>child.className==='progress-track').children[0];
  assert.equal(progress.attributes['data-indeterminate'],'false');
  assert.equal(measuredProgress.hidden,false);
@@ -1777,6 +2232,7 @@ test('running detail without a job offers manual status refresh',async()=>{
  await new Promise(resolve=>setImmediate(resolve));
  const card=host.children.find(child=>child.tag==='article');
  assert.ok(card);
+ assert.equal(card.children.find(child=>child.className==='status'&&child.textContent==='Озвучивается').hidden,false);
  assert.ok(card.children.find(child=>child.tag==='button'&&child.textContent==='Обновить статус'));
  location.hash='';
  hashchange();
@@ -1818,7 +2274,7 @@ test('initial render exposes the playable episode without autoplay',async()=>{
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{mediaSession},MediaMetadata:class {constructor(value){Object.assign(this,value)}},addEventListener(){}},
     location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
@@ -1880,7 +2336,7 @@ test('ready without an audio URL stays manually refreshable until audio is avail
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(){}},location:{hash:'#episode-a'},fetch,
     setTimeout(callback){const id=++nextTimer;timers.set(id,callback);return id},
     clearTimeout(id){timers.delete(id)},
@@ -1934,7 +2390,7 @@ for(const leaveBeforeMetadata of [false,true]) test(`manual refresh never overwr
   .match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace('import {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds} from "./ui.mjs";',
    'const {formatDuration,formatGeneratedAt,transcriptBlocks,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}=helpers;'),{
-    document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag)},
+    document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag)},
     window:{navigator:{},addEventListener(_name,handler){hashchange=handler}},
     location,
     fetch,helpers:{formatDuration,formatGeneratedAt,transcriptBlocks,configureMediaSession,mergeRenderProgress,formatRenderProgress,setProgressBarWidth,createRenderProgressPoller,transcriptTimeline,configureTranscriptNavigation,configureGlobalPlayer,playbackSpeeds}
@@ -2001,7 +2457,7 @@ test('furigana renders as safe ruby, toggles accessibly, and persists the displa
  const render=async()=>{
   playerHost.replaceChildren();
   runInNewContext(script,{
-   document:{querySelector:selector=>selector==='#player'?playerHost:host,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
+   document:{querySelector:selector=>selector==='#player'?playerHost:selector==='#library'?host:null,createElement:tag=>new Element(tag),createTextNode:text=>({tag:'#text',textContent:String(text)})},
    window,location:{hash:'#episode'},fetch:async()=>({ok:true,json:async()=>response}),
    setTimeout:()=>1,clearTimeout(){},helpers
   });

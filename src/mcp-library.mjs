@@ -28,9 +28,10 @@ async function cleanupFailedAttempt(sql,store,id){
   if(!cleaned.length)throw Error('Render unavailable: failed attempt changed during cleanup');
 }
 
-export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storage=audioStorage,startLongRender,wait=sleep}={}){
+export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storage=audioStorage,startLongRender,wait=sleep,allowLocalDevelopment=false}={}){
   const c=catalog(sql);
   const link=id=>origin+'/#'+id;
+  const renderingAllowed=()=>env.VERCEL_ENV==='preview'||allowLocalDevelopment;
   const publicRow=row=>{const {audio_key,legacy_resume_key,...safe}=row;return {...safe,url:link(row.id)};};
   return {
     async list_episodes(args){return (await c.list(args)).map(publicRow);},
@@ -58,18 +59,18 @@ export function libraryOps(sql,{origin,env=process.env,render=renderAzure,storag
       return publicRow(rows[0]);
     },
     async delete_episode({id,confirm_title}){
-      if(env.VERCEL_ENV!=='preview')throw Error('Deletion disabled outside Preview');
+      if(!renderingAllowed())throw Error('Deletion disabled outside Preview');
       return permanentlyDeleteEpisode(sql,storage(env),{id,expectedTitle:confirm_title});
     },
     async prepare_render({id,transport='rest'}){
-      if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');
+      if(!renderingAllowed())throw Error('Rendering disabled outside Preview');
       const episode=await c.get(id);
       if(!episode)throw Error('Episode not found');
       if(!['draft','failed'].includes(episode.status))throw Error('Render unavailable: episode is not renderable');
       return {...longRenderPlan(episode.script,transport,env),id:episode.id};
     },
     async render_episode({id,transport='rest',retry=false}){
-      if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');
+      if(!renderingAllowed())throw Error('Rendering disabled outside Preview');
       if(!startLongRender&&transport!=='rest')throw Error('Rendering disabled: selected transport requires long rendering');
       const episode=await c.get(id);
       if(!episode)throw Error('Episode not found');

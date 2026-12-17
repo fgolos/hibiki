@@ -1,5 +1,3 @@
-import { createServer } from 'node:https';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createLocalBackend } from '../src/local-backend.mjs';
@@ -10,6 +8,17 @@ import {
   localPaths, readDatabaseManifest, readLocalState
 } from './local-database.mjs';
 import { createLocalHandler } from './local-web.mjs';
+import { createDevelopmentRenderQueue } from './dev-render-queue.mjs';
+import { listenDevelopmentServers } from './dev-server.mjs';
+
+const CLOUD_VARIABLES = /^(DATABASE_URL|HIBIKI_READONLY_DATABASE_URL|HIBIKI_AUDIO_BUCKET|AWS_|NEON_|VERCEL_)/;
+
+export function validateLocalModeEnvironment(env) {
+  if (env.HIBIKI_MODE !== 'LOCAL') throw new Error('LOCAL mode must be selected explicitly');
+  const configuredCloudVariables = Object.keys(env).filter(name => CLOUD_VARIABLES.test(name) && env[name]);
+  if (configuredCloudVariables.length)
+    throw new Error('LOCAL mode refuses cloud credentials or Vercel configuration; use only local data and Azure Speech settings');
+}
 
 async function verifyWorkingCopy(paths, state) {
   const snapshot = join(paths.snapshots, state.snapshotId);
@@ -24,64 +33,47 @@ async function verifyWorkingCopy(paths, state) {
 }
 
 export async function startLocalServer(env = process.env) {
+  validateLocalModeEnvironment(env);
   const paths = localPaths(env);
   const release = await acquireLocalLock(paths, 'dev:local');
-  let pool;
-  const servers = [];
+  let pool, servers, renderQueue;
   try {
     const state = await readLocalState(paths);
     if (!state) throw new Error('No verified local library exists; run npm run local:refresh first');
     await ensureLocalPostgres(paths, env);
     await verifyWorkingCopy(paths, state);
     pool = createLocalPool(databaseName(state.workingId));
-    const backend = createLocalBackend(
-      createSqlTag(pool),
-      join(paths.working, state.workingId, 'audio')
-    );
+    const sql = createSqlTag(pool);
+    const audioRoot = join(paths.working, state.workingId, 'audio');
+    const store = createLocalAudioStore(audioRoot);
+    renderQueue = createDevelopmentRenderQueue({ sql, store, env, root: paths.root });
+    const backend = createLocalBackend(sql, audioRoot, {
+      env, startLongRender: renderQueue.startLongRender
+    });
     const address = env.HIBIKI_LOCAL_ADDRESS;
     const port = Number(env.HIBIKI_LOCAL_PORT || 3443);
     if (!env.HIBIKI_TLS_KEY || !env.HIBIKI_TLS_CERT)
       throw new Error('Local HTTPS certificate paths are missing');
-    const [key, cert] = await Promise.all([
-      readFile(env.HIBIKI_TLS_KEY),
-      readFile(env.HIBIKI_TLS_CERT)
-    ]);
     const handler = createLocalHandler({ address, port, backend });
-    for (const bindAddress of [address, '127.0.0.1']) {
-      const server = createServer({ key, cert, minVersion: 'TLSv1.2' }, handler);
-      servers.push(server);
-      await new Promise((resolve, reject) => {
-        const onError = error => {
-          server.off('listening', onListening);
-          reject(error);
-        };
-        const onListening = () => {
-          server.off('error', onError);
-          resolve();
-        };
-        server.once('error', onError);
-        server.once('listening', onListening);
-        server.listen(port, bindAddress);
-      });
-    }
-    console.log(`Hibiki offline local: https://127.0.0.1:${port}`);
+    servers = await listenDevelopmentServers(handler, {
+      address, port, keyPath: env.HIBIKI_TLS_KEY, certPath: env.HIBIKI_TLS_CERT
+    });
+    console.log(`Hibiki LOCAL: https://127.0.0.1:${port}`);
     console.log(`Trusted-LAN Safari: https://${address}:${port}`);
-    console.warn('Unauthenticated write access is available to devices that can reach this trusted LAN server.');
+    console.warn('Unauthenticated LOCAL write access is available to devices that can reach this trusted LAN server.');
     console.warn('PostgreSQL is bound to 127.0.0.1 only. Stop this server before refresh or reset.');
     return {
-      server: servers[0],
+      servers,
       async close() {
-        await Promise.all(servers.map(server =>
-          new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-        ));
+        await servers.close();
+        await renderQueue.close();
         await pool.end();
         await release();
       }
     };
   } catch (error) {
-    await Promise.all(servers.filter(server => server.listening).map(server =>
-      new Promise(resolve => server.close(resolve))
-    ));
+    if (servers) await servers.close();
+    if (renderQueue) await renderQueue.close();
     if (pool) await pool.end();
     await release();
     throw error;
@@ -99,4 +91,4 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch(error => { console.error(`Offline local startup failed: ${error.message}`); process.exitCode = 1; });
+  main().catch(error => { console.error(`LOCAL startup failed: ${error.message}`); process.exitCode = 1; });

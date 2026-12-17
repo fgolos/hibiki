@@ -28,25 +28,27 @@ async function withServer(run, options) {
   finally { await new Promise(resolve => server.close(resolve)); }
 }
 
-test('default local server stays offline, read-only, and serves only its mock episode', async () => {
+test('default server is offline, read-only MOCK and serves only its fixture episode', async () => {
   await withServer(async base => {
     const list = await fetch(base + '/api/library');
     assert.equal(list.status, 200);
     const data = await list.json();
     assert.equal(data.episodes.length, 1);
+    assert.equal(data.mode, 'MOCK');
+    assert.equal(data.localDevelopment, false);
     assert.equal(data.nextOffset, null);
     const later = await (await fetch(base + '/api/library?offset=50')).json();
     assert.deepEqual(later.episodes, []);
     assert.equal(later.nextOffset, null);
     assert.equal((await fetch(base + '/api/library?offset=bad')).status, 400);
-    assert.equal(data.episodes[0].title.startsWith('LOCAL MOCK'), true);
-    const search = await fetch(base + '/api/library?search=local%20mock');
+    assert.equal(data.episodes[0].title.startsWith('MOCK'), true);
+    const search = await fetch(base + '/api/library?search=mock');
     assert.equal((await search.json()).episodes.length, 1);
     const noMatches = await fetch(base + '/api/library?search=not%20in%20the%20library');
     assert.deepEqual((await noMatches.json()).episodes, []);
     assert.equal((await fetch(base + '/api/library?search=' + 'x'.repeat(161))).status, 400);
     const category = data.categories[0].category;
-    const matchingCategory = await (await fetch(base + '/api/library?search=local%20mock&category=' + encodeURIComponent(category))).json();
+    const matchingCategory = await (await fetch(base + '/api/library?search=mock&category=' + encodeURIComponent(category))).json();
     assert.equal(matchingCategory.episodes.length, 1);
     const missingCategory = await (await fetch(base + '/api/library?category=missing-category')).json();
     assert.equal(missingCategory.episodes.length, 0);
@@ -55,8 +57,9 @@ test('default local server stays offline, read-only, and serves only its mock ep
     const detail = await fetch(base + '/api/library?id=00000000-0000-4000-8000-000000000001');
     assert.equal(detail.status, 200);
     const episode=await detail.json();
-    assert.equal(episode.audioUrl, '/mock-audio.wav');
-    assert.equal(episode.audio_timeline_revision,episode.active_revision);
+    assert.equal(episode.mode, 'MOCK');
+    assert.equal(episode.metadataWritable, false);
+    assert.match(episode.audioUrl, /^\/api\/audio\?id=.*&sha256=[a-f0-9]{64}$/);
     assert.deepEqual(episode.audio_timeline.segments.map(segment=>segment.utteranceId),episode.script.utterances.map(utterance=>utterance.id));
 
     const unavailable = await fetch(base + '/api/library?id=11111111-1111-4111-8111-111111111111');
@@ -64,11 +67,11 @@ test('default local server stays offline, read-only, and serves only its mock ep
     const previewAudio = await fetch(base + '/api/audio?id=11111111-1111-4111-8111-111111111111');
     assert.equal(previewAudio.status, 404);
 
-    const range=await fetch(base+'/mock-audio.wav',{headers:{Range:'bytes=10-19'}});
+    const range=await fetch(base+episode.audioUrl,{headers:{Range:'bytes=10-19'}});
     assert.equal(range.status,206);
     assert.match(range.headers.get('content-range'),/^bytes 10-19\//);
     assert.equal((await range.arrayBuffer()).byteLength,10);
-    const invalid=await fetch(base+'/mock-audio.wav',{headers:{Range:'bytes=999999-'}});
+    const invalid=await fetch(base+episode.audioUrl,{headers:{Range:'bytes=999999-'}});
     assert.equal(invalid.status,416);
 
     const artwork = await fetch(base + '/hibiki-artwork.svg?v=2');
@@ -78,6 +81,7 @@ test('default local server stays offline, read-only, and serves only its mock ep
 
     const write = await fetch(base + '/api/library', {method:'POST'});
     assert.equal(write.status, 405);
+    assert.equal((await fetch(base + '/api/render', {method:'POST'})).status, 405);
   });
 });
 

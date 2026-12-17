@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { combineWav, readWav } from '../src/wav.mjs';
-import { applyAdaptivePauses, assembleBookmarkedWav, combineAudioTimelines, ticksToFrames, validateBookmarkEvents } from '../src/audio-timeline.mjs';
+import { applyAdaptivePauses, assembleBookmarkedWav, bindRequestAudioTimeline, combineAudioTimelines, ticksToFrames, validateBookmarkEvents, validateRequestAudioTimeline } from '../src/audio-timeline.mjs';
 import { planSdkRequests, renderSdkRequests, SDK_LIMITS } from '../src/azure-sdk-tts.mjs';
 
 const env={AZURE_SPEECH_REGION:'westeurope',AZURE_SPEECH_KEY:'offline-test-key'};
@@ -149,10 +149,29 @@ test('bookmark validation rejects missing, duplicate, reordered and out-of-range
     [expected[0],expected[1],expected[2],{...expected[3],id:'b_1_s'}],
     [expected[1],expected[0],expected[2],expected[3]],
     [expected[0],expected[1],expected[2],{...expected[3],ticks:-1}],
-    [expected[0],expected[1],{...expected[2],ticks:ticks(50)},expected[3]],
+    [expected[0],{...expected[1],ticks:ticks(1400)},{...expected[2],ticks:ticks(199)},{...expected[3],ticks:ticks(1500)}],
     [expected[0],expected[1],expected[2],{...expected[3],ticks:NaN}],
-    [expected[0],expected[1],expected[2],{...expected[3],ticks:ticks(501)}]
-  ])assert.throws(()=>validateBookmarkEvents(utterances,events,500));
+    [expected[0],expected[1],expected[2],{...expected[3],ticks:ticks(2001)}]
+  ])assert.throws(()=>validateBookmarkEvents(utterances,events,2000));
+});
+
+test('50 ms adjacent bookmark overlap preserves PCM, authored pause and validated timeline',()=>{
+  const request=planSdkRequests(script())[0],raw=providerWav();
+  const events=makeEvents(request,[100,4000,2800,8000]);
+  const assembled=assembleBookmarkedWav(raw,request.utterances,events,0);
+  const metadata={episodeId:'episode',jobId:'job',requestIndex:0,planFingerprint:'plan'};
+  const timeline=bindRequestAudioTimeline(assembled.timeline,assembled.bytes,metadata);
+  validateRequestAudioTimeline(timeline,assembled.bytes,request.utterances,metadata);
+  assert.equal(timeline.segments[1].providerStartTicks,events[2].ticks);
+  assert.equal(timeline.segments[1].providerStartFrame,4000);
+  const insertedFrames=1344+96,output=readWav(assembled.bytes).data;
+  assert.deepEqual(Buffer.concat([output.subarray(0,8000),output.subarray((4000+insertedFrames)*2)]),readWav(raw).data);
+  assert.equal(timeline.segments[1].startFrame,4000+insertedFrames);
+  assert.throws(()=>validateBookmarkEvents(request.utterances,makeEvents(request,[100,4000,2799,8000]),10000));
+  assert.throws(()=>validateBookmarkEvents(request.utterances,makeEvents(request,[100,4000,2800,3900]),10000));
+  const tampered=structuredClone(timeline);
+  tampered.segments[1].providerStartTicks=events[2].ticks-1;
+  assert.throws(()=>validateRequestAudioTimeline(tampered,assembled.bytes,request.utterances,metadata));
 });
 
 test('bookmarked assembly inserts cue and pause at estimated frames without changing provider samples',()=>{

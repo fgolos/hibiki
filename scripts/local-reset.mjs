@@ -6,7 +6,7 @@ import {
   newWorkId, readDatabaseManifest, readLocalState, restoreDatabase, writeLocalState
 } from './local-database.mjs';
 import {
-  copySnapshotAudio, manifestFingerprint, readSnapshotManifest,
+  assertNoUnsyncedEpisodes, copySnapshotAudio, manifestFingerprint, readSnapshotManifest,
   snapshotAssetsFromDatabase, snapshotAssetsMatch
 } from './local-snapshot.mjs';
 
@@ -21,6 +21,8 @@ export async function resetLocalLibrary(env = process.env) {
 
     const snapshot = join(paths.snapshots, state.snapshotId);
     const manifest = await readSnapshotManifest(snapshot);
+    const working = await readDatabaseManifest(databaseName(state.workingId));
+    assertNoUnsyncedEpisodes(working, manifest);
     const workingId = newWorkId();
     stagedDb = databaseName(workingId);
     stageRoot = join(paths.staging, workingId);

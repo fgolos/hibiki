@@ -94,7 +94,7 @@ async function sendLocalAudio(req, res, path) {
   }
 }
 
-async function routeLocalWrite(req, res, url, backend, origin) {
+async function routeDevelopmentWrite(req, res, url, backend, origin) {
   if (!validWriteOrigin(req, origin)) return sendJson(res, 403, { error: 'Local write origin rejected' });
   let body;
   try {
@@ -111,6 +111,8 @@ async function routeLocalWrite(req, res, url, backend, origin) {
         return sendJson(res, error.status ?? 400, { error: error.message || 'Unable to save local changes' });
       }
     }
+    if (url.pathname === '/api/library' && req.method === 'PUT')
+      return sendJson(res, 200, await backend.updateScript(body));
     if (url.pathname === '/api/library' && req.method === 'DELETE') {
       const result = await backend.deleteEpisode(body);
       return sendJson(res, 200, result);
@@ -119,11 +121,12 @@ async function routeLocalWrite(req, res, url, backend, origin) {
       const result = await backend.createEpisode(body);
       return sendJson(res, 201, result);
     }
-    if (url.pathname === '/api/local/render' && req.method === 'POST') {
+    if (url.pathname === '/api/render' && req.method === 'POST') {
       if (typeof body.id !== 'string' || !uuid.test(body.id) ||
-          (body.retry !== undefined && typeof body.retry !== 'boolean'))
-        return sendJson(res, 400, { error: 'Invalid local render request' });
-      return sendJson(res, 200, await backend.simulateRender(body));
+          (body.retry !== undefined && typeof body.retry !== 'boolean') ||
+          (body.transport !== undefined && !['rest', 'speech-sdk'].includes(body.transport)))
+        return sendJson(res, 400, { error: 'Invalid render request' });
+      return sendJson(res, 200, await backend.renderEpisode(body));
     }
   } catch (error) {
     if (url.pathname === '/api/library' && req.method === 'DELETE') {
@@ -142,17 +145,40 @@ async function routeLocalWrite(req, res, url, backend, origin) {
         ...(pending ? { deletionPending: true } : {})
       });
     }
-    return sendJson(res, 400, { error: error.message || 'Local operation failed' });
+    return sendJson(res, Number.isInteger(error.status) ? error.status : 400,
+      { error: error.message || 'Development operation failed' });
   }
   return sendJson(res, 404, { error: 'Not found' });
+}
+
+function sendBufferAudio(req, res, bytes) {
+  const range = parseRange(req.headers.range, bytes.length);
+  if (range?.invalid) {
+    res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}`, 'Content-Length': '0' });
+    return res.end();
+  }
+  const start = range?.start ?? 0;
+  const end = range?.end ?? bytes.length - 1;
+  const headers = {
+    'Content-Type': 'audio/wav',
+    'Content-Length': String(end - start + 1),
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store'
+  };
+  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${bytes.length}`;
+  res.writeHead(range ? 206 : 200, headers);
+  res.end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
 }
 
 export function createLocalHandler({ address, port, backend, fetchImpl = fetch, reload = createDevReload() }) {
   if (!isPrivateAddress(address) || !Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Specify a private IPv4 address and a valid port');
+  if (!['MOCK', 'LOCAL', 'CLOUD'].includes(backend.mode))
+    throw new Error('Specify MOCK, LOCAL or CLOUD development mode');
   const authority = `${address}:${port}`;
-  const offline = backend.mode === 'offline';
-  const allowedAuthorities = new Set([authority, ...(offline ? [`127.0.0.1:${port}`] : [])]);
+  const writable = backend.mode !== 'MOCK';
+  const localAudio = backend.mode === 'LOCAL';
+  const allowedAuthorities = new Set([authority, `127.0.0.1:${port}`]);
 
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -162,23 +188,24 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const requestAuthority = req.headers.host ?? '';
     const origin = `https://${requestAuthority}`;
-    const externalNavigation = offline && req.method === 'GET' && urlPath(req.url) === '/' &&
+    const externalNavigation = req.method === 'GET' && urlPath(req.url) === '/' &&
+      ['same-site', 'cross-site'].includes(req.headers['sec-fetch-site']) &&
       req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
     const denied = !allowedAuthorities.has(requestAuthority) ? 'host' :
-      (req.headers.origin && req.headers.origin !== origin) ? 'origin' :
+      (req.headers.origin && req.headers.origin !== origin && !externalNavigation) ? 'origin' :
       (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']) && !externalNavigation) ? 'fetch-site' : null;
     if (denied) {
       console.warn(`Local access denied: ${denied}`);
       return sendJson(res, 403, { error: 'Local access denied' });
     }
     const writablePath = urlPath(req.url);
-    const writeMethod = ['PATCH', 'DELETE', 'POST'].includes(req.method);
-    const localWrite = offline && writeMethod &&
-      ((writablePath === '/api/library' && ['PATCH', 'DELETE', 'POST'].includes(req.method)) ||
-        (writablePath === '/api/local/render' && req.method === 'POST'));
-    if (!['GET', 'HEAD'].includes(req.method) && !localWrite)
-      return sendJson(res, 405, { error: offline ? 'Unsupported local method' : 'Local UI is read-only' });
-    if (localWrite) return routeLocalWrite(req, res, new URL(req.url, origin), backend, origin);
+    const developmentWrite = writable && (
+      (writablePath === '/api/library' && ['PATCH', 'PUT', 'DELETE', 'POST'].includes(req.method)) ||
+      (writablePath === '/api/render' && req.method === 'POST')
+    );
+    if (!['GET', 'HEAD'].includes(req.method) && !developmentWrite)
+      return sendJson(res, 405, { error: writable ? 'Unsupported development method' : 'MOCK mode is read-only' });
+    if (developmentWrite) return routeDevelopmentWrite(req, res, new URL(req.url, origin), backend, origin);
 
     const url = new URL(req.url, origin);
     if (url.pathname === '/__dev/version' || url.pathname === '/__dev/reload.js') {
@@ -200,7 +227,15 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
     if (Object.hasOwn(files, url.pathname)) {
       try {
         const [file, type] = files[url.pathname];
-        const content = url.pathname === '/' ? await reload.html() : await readFile(new URL(file, import.meta.url));
+        let content;
+        if (url.pathname === '/') {
+          content = await reload.html();
+          const marker = 'class="environment">MOCK</span>';
+          if (content.includes(marker))
+            content = content.replace(marker, `class="environment">${backend.mode}</span>`);
+        } else {
+          content = await readFile(new URL(file, import.meta.url));
+        }
         const data = Buffer.isBuffer(content) ? content : Buffer.from(content);
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length });
         return res.end(req.method === 'HEAD' ? undefined : data);
@@ -212,50 +247,62 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
     if (url.pathname === '/api/library') {
       try {
         if (!id) {
+          const search = url.searchParams.get('search') ?? '';
+          const category = url.searchParams.get('category') ?? '';
+          const sort = url.searchParams.get('sort') ?? 'newest';
+          const offset = url.searchParams.get('offset');
+          if (search.length > 160 || category.length > 80 ||
+              !['newest', 'oldest', 'title'].includes(sort) ||
+              (offset !== null && !/^\d+$/.test(offset)))
+            return sendJson(res, 400, { error: 'Invalid library search' });
           const [page, categories] = await Promise.all([
-            backend.list({ search: url.searchParams.get('search') ?? '', category: url.searchParams.get('category') ?? '',
-              sort: url.searchParams.get('sort') ?? 'newest', offset: url.searchParams.get('offset') ?? 0 }),
+            backend.list({ search, category, sort, offset: offset ?? 0 }),
             backend.listCategories()
           ]);
-          return sendJson(res, 200, { ...page, categories, ...(offline ? { localDevelopment: true } : {}) });
+          return sendJson(res, 200, {
+            ...page, categories, mode: backend.mode, localDevelopment: writable
+          });
         }
         if (!uuid.test(id)) return sendJson(res, 404, { error: 'Episode unavailable' });
         const progressOnly = url.searchParams.get('progress') === '1';
         const episode = progressOnly ? await backend.getRenderProgress(id) : await backend.get(id);
         if (!episode) {
-          if (offline) {
+          if (writable) {
             const deleted = await backend.getDeleted(id);
             if (deleted) return sendJson(res, 200, {
-              id, title: deleted.title, deletionPending: true, metadataWritable: true, localDevelopment: true
+              id, title: deleted.title, deletionPending: true, metadataWritable: true,
+              localDevelopment: true, mode: backend.mode
             });
           }
           return sendJson(res, 404, { error: 'Episode unavailable' });
         }
         if (progressOnly)
-          return sendJson(res, 200, { ...episode, ...(offline ? { localDevelopment: true } : {}) });
+          return sendJson(res, 200, { ...episode, mode: backend.mode, localDevelopment: writable });
         const { audio_key, ...data } = episode;
         const audioUrl = episode.status === 'ready' && audio_key
           ? `/api/audio?id=${encodeURIComponent(id)}&sha256=${episode.audio_sha256}` : null;
         return sendJson(res, 200, {
-          ...data, audioUrl,
-          ...(offline ? { metadataWritable: true, localDevelopment: true } : {})
+          ...data, audioUrl, mode: backend.mode,
+          metadataWritable: writable, localDevelopment: writable
         });
       } catch {
-        return sendJson(res, 503, { error: offline ? 'Local library unavailable' : 'DEV library unavailable' });
+        return sendJson(res, 503, { error: localAudio ? 'Local library unavailable' :
+          backend.mode === 'CLOUD' ? 'DEV library unavailable' : 'MOCK library unavailable' });
       }
     }
     if (url.pathname === '/api/audio') {
       const digest = url.searchParams.get('sha256');
       if (!id || !uuid.test(id) || !/^[a-f0-9]{64}$/.test(digest ?? ''))
         return sendJson(res, 404, { error: 'Audio unavailable' });
-      const controller = offline ? null : new AbortController();
+      const controller = localAudio || backend.mode === 'MOCK' ? null : new AbortController();
       if (controller)
         res.once('close', () => { if (!res.writableFinished) controller.abort(); });
       try {
         const episode = await backend.get(id);
         if (episode?.status !== 'ready' || !episode.audio_key || episode.audio_sha256 !== digest)
           return sendJson(res, 404, { error: 'Audio unavailable; refresh the episode' });
-        if (offline) return sendLocalAudio(req, res, await backend.audioPath(episode));
+        if (localAudio) return sendLocalAudio(req, res, await backend.audioPath(episode));
+        if (backend.mode === 'MOCK') return sendBufferAudio(req, res, await backend.audioBytes());
         const signedUrl = await backend.audioUrl(episode);
         if (controller.signal.aborted) return;
         const headers = {};
@@ -279,8 +326,9 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
       } catch {
         if (controller?.signal.aborted) return;
         if (!res.headersSent && !res.destroyed)
-          return sendJson(res, 503, { error: offline ? 'Local audio unavailable' : 'DEV audio unavailable' });
-        if (!offline) console.error('DEV audio stream failed');
+          return sendJson(res, 503, { error: localAudio ? 'Local audio unavailable' :
+            backend.mode === 'CLOUD' ? 'DEV audio unavailable' : 'MOCK audio unavailable' });
+        if (backend.mode === 'CLOUD') console.error('DEV audio stream failed');
         if (!res.destroyed) res.destroy();
       }
     }

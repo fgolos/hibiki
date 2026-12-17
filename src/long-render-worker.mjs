@@ -13,7 +13,7 @@ import { calculateAdaptivePauseMs,isAdaptiveRecallCue } from './adaptive-recall.
 const batchKey=(id,jobId,index)=>`render-parts/${id}/${jobId}/${index}.wav`;
 const timelineKey=(id,jobId,index)=>`render-parts/${id}/${jobId}/${index}.json`;
 const evidenceKey=(id,jobId,index)=>`render-evidence/${id}/${jobId}/${index}`;
-const ensurePreview=env=>{if(env.VERCEL_ENV!=='preview')throw Error('Rendering disabled outside Preview');};
+const ensurePreview=(env,allowLocalDevelopment)=>{if(env.VERCEL_ENV!=='preview'&&!allowLocalDevelopment)throw Error('Rendering disabled outside Preview');};
 const deadlineError=()=>Object.assign(Error('Render step deadline exceeded'),{statusCode:'render_deadline'});
 function storageOperation(deadline,operation){
   const timeoutMs=Math.min(STORAGE_LIMITS.requestTimeoutMs,deadline-Date.now());
@@ -65,8 +65,8 @@ function deadlineOperation(deadline,operation,controller=new AbortController()){
 }
 
 export async function renderBatch(sql,id,jobId,index,{env=process.env,storage=audioStorage,render=renderAzureFragments,renderSdk=renderSdkRequests,wait=sleep,
-  stepTimeoutMs=LONG_RENDER_LIMITS.maxProcessingMs,sdkWindowMs,cooldownOverrideMs}={}){
-  ensurePreview(env);
+  stepTimeoutMs=LONG_RENDER_LIMITS.maxProcessingMs,sdkWindowMs,cooldownOverrideMs,allowLocalDevelopment=false}={}){
+  ensurePreview(env,allowLocalDevelopment);
   const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxProcessingMs)
     throw Error('Invalid render batch timeout');
@@ -192,8 +192,8 @@ export async function renderBatch(sql,id,jobId,index,{env=process.env,storage=au
   }
 }
 
-export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audioStorage,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs}={}){
-  ensurePreview(env);
+export async function finalizeRender(sql,id,jobId,{env=process.env,storage=audioStorage,stepTimeoutMs=LONG_RENDER_LIMITS.maxFinalizationMs,allowLocalDevelopment=false}={}){
+  ensurePreview(env,allowLocalDevelopment);
   const limits={...LONG_RENDER_LIMITS,maxDurationMs:episodeDurationLimit(env)};
   if(!Number.isInteger(stepTimeoutMs)||stepTimeoutMs<1||stepTimeoutMs>LONG_RENDER_LIMITS.maxFinalizationMs)
     throw Error('Invalid render finalization timeout');
