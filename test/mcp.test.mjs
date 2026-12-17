@@ -5,13 +5,15 @@ import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {makeServer,makeHandler,boundedMcpBody} from '../api/mcp.mjs';
 import {authConfig,READ,WRITE,CLIENT,COPILOT_CLIENT,REDIRECT,hash,bindCodeChallenge,authorizationRequest,tokenRequest,now} from '../src/mcp-auth.mjs';
 import {renderAzure} from '../src/azure-tts.mjs';
-import {libraryOps} from '../src/mcp-library.mjs';
+import {libraryOps as createLibraryOps} from '../src/mcp-library.mjs';
 import {validateScript} from '../src/script.mjs';
 import {setupSingleEpisodeDb} from './fixtures/single-episode-db.mjs';
+import {encodeFakeMp3} from './fixtures/fake-mp3-encoder.mjs';
 const env={VERCEL_ENV:'preview',HIBIKI_MCP_ORIGIN:'https://example.test',HIBIKI_MCP_KEY:'unit-test-key-not-a-real-secret-12345'};
 const config=authConfig(env);
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const script={version:1,title:'Test',categories:['Test'],utterances:[{id:'a',locale:'ja-JP',text:'日本語'},{id:'b',locale:'ru-RU',text:'Японский язык'}]};
+const libraryOps=(sql,options={})=>createLibraryOps(sql,{encodeAudio:encodeFakeMp3,...options});
 test('OAuth fails closed in production/unconfigured, checks PKCE and callback',()=>{
   assert.equal(authConfig({...env,VERCEL_ENV:'production'}),null);
   assert.equal(authConfig({...env,HIBIKI_MCP_KEY:'short'}),null);

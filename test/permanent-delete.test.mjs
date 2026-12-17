@@ -10,7 +10,7 @@ const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const job='550f22e6-64f0-4879-9741-6c7d93c2ac28';
 const script={version:1,title:'Lesson',categories:[],utterances:[{id:'one',locale:'ja-JP',text:'日本語'}]};
 const audio=`episodes/${id}/${job}.wav`;
-const keys=[audio,`render-parts/${id}/${job}/0.wav`,`render-parts/${id}/${job}/0.json`,
+const keys=[audio,`episodes/${id}/${job}.mp3`,`render-parts/${id}/${job}/0.wav`,`render-parts/${id}/${job}/0.json`,
   `render-evidence/${id}/${job}/0.bin`,`render-evidence/${id}/${job}/0.json`];
 
 async function setup({running=false,retained=false,audioKey=audio}={}){
@@ -91,6 +91,15 @@ test('invalid published object metadata fails before hiding the episode',async()
   await assert.rejects(permanentlyDeleteEpisode(sql,{async delete(){calls++}},{id,expectedTitle:'Lesson'}),/metadata is invalid/);
   assert.equal(calls,0);
   assert.equal((await sql`SELECT deleted_at FROM episodes WHERE id=${id}::uuid`)[0].deleted_at,null);
+ }finally{await db.close()}
+});
+
+test('permanent deletion accepts a published MP3 object key',async()=>{
+ const mp3=`episodes/${id}/${job}.mp3`;
+ const {db,sql}=await setup({audioKey:mp3}),deleted=[];
+ try{
+ await permanentlyDeleteEpisode(sql,{async delete(key){deleted.push(key)}},{id,expectedTitle:'Lesson'});
+ assert.ok(deleted.includes(mp3));
  }finally{await db.close()}
 });
 

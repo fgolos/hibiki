@@ -12,7 +12,7 @@ export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
     sql`SELECT j.id FROM render_jobs j JOIN episodes e ON e.id=j.episode_id
       WHERE j.episode_id=${id}::uuid AND e.title=${expectedTitle} FOR UPDATE OF j`,
     sql`SELECT EXISTS(SELECT 1 FROM episodes e WHERE e.id=${id}::uuid AND e.audio_key IS NOT NULL
-      AND e.audio_key !~ ('^episodes/'||e.id::text||'/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]wav$')) AS invalid`,
+      AND e.audio_key !~ ('^episodes/'||e.id::text||'/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.](wav|mp3)$')) AS invalid`,
     sql`SELECT EXISTS(SELECT 1 FROM episodes WHERE id=${id}::uuid AND status IN ('queued','running'))
       OR EXISTS(SELECT 1 FROM render_jobs WHERE episode_id=${id}::uuid AND
         (status IN ('queued','running') OR stage='unknown')) AS active`,
@@ -24,7 +24,7 @@ export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
         AND NOT EXISTS(SELECT 1 FROM render_jobs j WHERE j.episode_id=e.id AND
           (j.status IN ('queued','running') OR j.stage='unknown'))
         AND (e.audio_key IS NULL OR e.audio_key ~
-          ('^episodes/'||e.id::text||'/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]wav$'))
+          ('^episodes/'||e.id::text||'/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.](wav|mp3)$'))
       RETURNING e.id`,
     sql`SELECT e.audio_key,j.id AS job_id,j.batch_count,j.transport,j.cleanup_pending
       FROM episodes e LEFT JOIN render_jobs j ON j.episode_id=e.id WHERE e.id=${id}::uuid`
@@ -44,6 +44,7 @@ export async function permanentlyDeleteEpisode(sql,store,{id,expectedTitle}){
   if(row.job_id){
     const attempt=attemptKeys(id,row.job_id,Number(row.batch_count),row.transport);
     keys.add(attempt.candidate);
+    keys.add(attempt.legacyCandidate);
     if(row.cleanup_pending)for(const key of attempt.parts)keys.add(key);
   }
   const failures=[],pending=[...keys];

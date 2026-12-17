@@ -62,7 +62,7 @@ function parseRange(value, size) {
   return { start, end: Math.min(end, size - 1) };
 }
 
-async function sendLocalAudio(req, res, path) {
+async function sendLocalAudio(req, res, path, contentType) {
   let info;
   try {
     info = await stat(path);
@@ -78,7 +78,7 @@ async function sendLocalAudio(req, res, path) {
   const start = range?.start ?? 0;
   const end = range?.end ?? info.size - 1;
   const headers = {
-    'Content-Type': 'audio/wav',
+    'Content-Type': contentType,
     'Content-Length': String(end - start + 1),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store'
@@ -301,7 +301,8 @@ export function createLocalHandler({ address, port, backend, fetchImpl = fetch, 
         const episode = await backend.get(id);
         if (episode?.status !== 'ready' || !episode.audio_key || episode.audio_sha256 !== digest)
           return sendJson(res, 404, { error: 'Audio unavailable; refresh the episode' });
-        if (localAudio) return sendLocalAudio(req, res, await backend.audioPath(episode));
+        if (localAudio) return sendLocalAudio(req, res, await backend.audioPath(episode),
+          episode.audio_key.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav');
         if (backend.mode === 'MOCK') return sendBufferAudio(req, res, await backend.audioBytes());
         const signedUrl = await backend.audioUrl(episode);
         if (controller.signal.aborted) return;

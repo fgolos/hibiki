@@ -47,7 +47,9 @@ async function withServer(run, list, fetchImpl) {
     address: '192.168.10.1', port, backend,
     fetchImpl: fetchImpl ?? (async (url, options) => {
       calls.push({ url, range: options.headers.Range });
-      return new Response('123', { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
+      return new Response('123', { status: 206, headers: {
+        'Content-Range': 'bytes 2-4/10', 'Content-Type': 'audio/mpeg'
+      } });
     })
   });
   const headers = { host: `192.168.10.1:${port}` };
@@ -146,6 +148,7 @@ test('real audio is proxied without exposing storage keys and pinned to its dige
     const audio = await localRequest(base + episode.audioUrl, { headers: { ...headers, range: 'bytes=2-4' } });
     assert.equal(audio.status, 206);
     assert.equal(audio.headers.get('content-range'), 'bytes 2-4/10');
+    assert.equal(audio.headers.get('content-type'), 'audio/mpeg');
     assert.equal(await audio.text(), '123');
     assert.equal(calls.at(-1).range, 'bytes=2-4');
   });

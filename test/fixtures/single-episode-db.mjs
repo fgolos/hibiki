@@ -22,11 +22,11 @@ export async function setupSingleEpisodeDb(){
     try{for(const query of queries)results.push(await execute(query.query,query.values));await db.exec('COMMIT');return results}
     catch(error){await db.exec('ROLLBACK');throw error}
   };
-  const objects=new Map();
+  const objects=new Map(),contentTypes=new Map();
   const store=()=>({
-    async put(key,value){objects.set(key,Buffer.from(value))},
+    async put(key,value,contentType){objects.set(key,Buffer.from(value));if(contentType)contentTypes.set(key,contentType)},
     async get(key){if(!objects.has(key))throw Error('Missing fixture object');return objects.get(key)},
-    async delete(key){objects.delete(key)}
+    async delete(key){objects.delete(key);contentTypes.delete(key)}
   });
-  return {db,sql,objects,store};
+  return {db,sql,objects,contentTypes,store};
 }

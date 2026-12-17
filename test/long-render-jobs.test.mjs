@@ -1,23 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {setupSingleEpisodeDb} from './fixtures/single-episode-db.mjs';
 import {longRenderPlan} from '../src/long-render-plan.mjs';
 import {SDK_TRANSPORT,planSdkRequests} from '../src/azure-sdk-tts.mjs';
 import {assembleBookmarkedWav} from '../src/audio-timeline.mjs';
 import {claimRenderJob,claimRenderBatch,updateRenderProgress} from '../src/long-render-jobs.mjs';
-import {renderBatch,finalizeRender} from '../src/long-render-worker.mjs';
+import {renderBatch,finalizeRender as finalizeRenderImpl} from '../src/long-render-worker.mjs';
 import {combineWav} from '../src/wav.mjs';
 import {libraryOps} from '../src/mcp-library.mjs';
 import {hash} from '../src/mcp-auth.mjs';
 import {makeServer} from '../api/mcp.mjs';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
+import {FAKE_MP3_BYTES,encodeFakeMp3} from './fixtures/fake-mp3-encoder.mjs';
 
 const id='350f22e6-64f0-4879-9741-6c7d93c2ac28';
 const other='450f22e6-64f0-4879-9741-6c7d93c2ac28';
 const job='550f22e6-64f0-4879-9741-6c7d93c2ac28';
 const otherJob='650f22e6-64f0-4879-9741-6c7d93c2ac28';
 const env={VERCEL_ENV:'preview'};
+const finalizeRender=(sql,episodeId,jobId,options={})=>finalizeRenderImpl(sql,episodeId,jobId,{encodeAudio:encodeFakeMp3,...options});
 const script={version:1,title:'Lesson',categories:[],utterances:[
  {id:'a',locale:'ru-RU',text:'Скажи.',pauseAfterMs:4000,responseCueBeforePause:true},
  {id:'b',locale:'ja-JP',text:'日本語。'}
@@ -39,11 +42,11 @@ async function setup(){
  return {db,sql,script:rows[0].script};
 }
 function memoryStorage(){
- const objects=new Map();
- return {objects,adapter:()=>({
-  put:async(k,b)=>{objects.set(k,Buffer.from(b));},
+ const objects=new Map(),contentTypes=new Map();
+ return {objects,contentTypes,adapter:()=>({
+  put:async(k,b,type)=>{objects.set(k,Buffer.from(b));if(type)contentTypes.set(k,type);},
   get:async k=>{if(!objects.has(k))throw Error('Missing object');return objects.get(k);},
-  delete:async k=>{objects.delete(k);}
+  delete:async k=>{objects.delete(k);contentTypes.delete(k);}
  })};
 }
 test('one active job and a batch may be claimed only once',async()=>{
@@ -358,15 +361,34 @@ test('SDK request evidence and job-bound answer timeline activate atomically',as
   const result=await finalizeRender(sql,id,job,{env,storage:store.adapter});
   assert.equal(result.status,'ready');
   row=(await sql`SELECT e.audio_key,e.audio_timeline,e.audio_key FROM episodes e  WHERE e.id=${id}::uuid`)[0];
-  assert.ok(row.audio_key);
+  assert.equal(row.audio_key,`episodes/${id}/${job}.mp3`);
   assert.equal(row.audio_timeline.answerSpans[0].answerUtteranceId,'answer');
   assert.equal(row.audio_timeline.answerSpans[0].frames,12000);
   assert.equal(row.audio_timeline.totalFrames,assembled.timeline.totalFrames);
-  assert.equal(row.audio_timeline.audioSha256.length,64);
+  assert.equal(row.audio_timeline.audioSha256,createHash('sha256').update(FAKE_MP3_BYTES).digest('hex'));
+  assert.equal(store.contentTypes.get(row.audio_key),'audio/mpeg');
   const detail=await libraryOps(sql,{origin:'https://example.test',env}).get_episode({id});
   assert.equal(detail.audio_timeline.totalFrames,assembled.timeline.totalFrames);
   assert.equal(store.objects.size,1);
   assert.ok(store.objects.has(row.audio_key));
+ }finally{await db.close();}
+});
+
+test('MP3 encoding failure cannot publish or activate a long render',async()=>{
+ const {db,sql,script:s}=await setup(),store=memoryStorage();
+ try{
+  await claimRenderJob(sql,id,job,s,longRenderPlan(s));
+  await renderBatch(sql,id,job,0,{env,storage:store.adapter,render:async fragments=>({
+   ...combineWav(fragments.map(f=>({bytes:wav(),pauseAfterMs:f.pauseAfterMs,responseCueBeforePause:f.responseCueBeforePause}))),
+   warnings:[]
+  })});
+  await assert.rejects(finalizeRender(sql,id,job,{env,storage:store.adapter,
+   encodeAudio:async()=>{throw Error('encoder unavailable')}}),/failed during encoding/);
+  const row=(await sql`SELECT e.audio_key,e.status,e.audio_sha256 FROM episodes e WHERE e.id=${id}::uuid`)[0];
+  assert.equal(row.audio_key,null);
+  assert.equal(row.audio_sha256,null);
+  assert.equal(row.status,'failed');
+  assert.equal(store.objects.has(`episodes/${id}/${job}.mp3`),false);
  }finally{await db.close();}
 });
 
@@ -418,7 +440,7 @@ test('adaptive pause uses an answer span from another SDK batch without another 
   assert.equal(result.status,'ready');
   assert.equal(result.durationMs,9556);
   const row=(await sql`SELECT e.audio_key,e.audio_timeline FROM episodes e  WHERE e.id=${id}::uuid`)[0];
-  assert.ok(row.audio_key);
+  assert.equal(row.audio_key,`episodes/${id}/${job}.mp3`);
   assert.equal(row.audio_timeline.answerSpans[0].frames,64800);
   assert.equal(row.audio_timeline.totalFrames,229344);
   assert.equal(row.audio_timeline.segments[49].endFrame-row.audio_timeline.segments[49].cueEndFrame,132000);

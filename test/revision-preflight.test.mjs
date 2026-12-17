@@ -45,9 +45,10 @@ test('preflight inventories exact active content, history, unresolved jobs and k
     assert.equal(selected.has_unresolved_job,true);
     assert.deepEqual(selected.referenced_audio_keys,['old/selected.wav']);
     assert.ok(selected.candidate_object_keys.includes(`episodes/${first}/2.wav`));
+    assert.ok(selected.candidate_object_keys.includes(`episodes/${first}/2.mp3`));
     assert.ok(selected.candidate_object_keys.includes(`render-parts/${first}/2/0.wav`));
     assert.ok(selected.candidate_object_keys.includes(`render-evidence/${first}/2/1.json`));
-    assert.equal(selected.candidate_object_keys.length,10);
+    assert.equal(selected.candidate_object_keys.length,12);
     assert.equal(selected.has_running_revision,false);
     assert.equal(rows.find(row=>row.episode.id===second).classification,'active_not_ready');
     const missing=rows.find(row=>row.episode.id===third);

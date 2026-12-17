@@ -42,12 +42,12 @@ function localRequest(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function withLocalServer(run) {
+async function withLocalServer(run,{audioKey=`episodes/${id}/audio.wav`,audioBytes=pcmWav(Buffer.alloc(48000),24000,1)}={}) {
   const directory = await mkdtemp(join(tmpdir(), 'hibiki-local-web-'));
   const audioRoot = join(directory, 'audio');
   const store = createLocalAudioStore(audioRoot);
-  const key = `episodes/${id}/audio.wav`;
-  const bytes = pcmWav(Buffer.alloc(48000), 24000, 1);
+  const key = audioKey;
+  const bytes = audioBytes;
   const audioDigest = createHash('sha256').update(bytes).digest('hex');
   await store.put(key, bytes);
   const calls = [];
@@ -124,6 +124,7 @@ test('LOCAL HTTPS enables guarded writes and serves verified local audio ranges'
       headers: { ...headers, range: 'bytes=44-51' }
     });
     assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get('content-type'),'audio/wav');
     assert.equal(audio.headers.get('content-range'), 'bytes 44-51/48044');
     assert.equal((await audio.arrayBuffer()).byteLength, 8);
     const invalid = await localRequest(base + detail.audioUrl, {
@@ -170,6 +171,19 @@ test('LOCAL HTTPS enables guarded writes and serves verified local audio ranges'
     assert.deepEqual(calls.map(call => call[0]), ['patch', 'create', 'script', 'render', 'delete']);
     assert.equal(upstreamCalls(), 0);
   });
+});
+
+test('LOCAL serves MP3 audio with its MIME type and preserves byte-range responses',async()=>{
+  const bytes=Buffer.from('fake-mp3-object-for-range');
+  await withLocalServer(async({base,headers,audioDigest})=>{
+    const episode=await(await localRequest(`${base}/api/library?id=${id}`,{headers})).json();
+    assert.equal(episode.audio_sha256,audioDigest);
+    const audio=await localRequest(base+episode.audioUrl,{headers:{...headers,range:'bytes=0-5'}});
+    assert.equal(audio.status,206);
+    assert.equal(audio.headers.get('content-type'),'audio/mpeg');
+    assert.equal(audio.headers.get('content-range'),`bytes 0-5/${bytes.length}`);
+    assert.equal((await audio.arrayBuffer()).byteLength,6);
+  },{audioKey:`episodes/${id}/audio.mp3`,audioBytes:bytes});
 });
 
 test('external top-level navigation opens only the LOCAL entry page', async () => {
